@@ -48,6 +48,14 @@ with tempfile.TemporaryDirectory(prefix="fracture-cli-qa-") as tmp:
             assert any("\u0400" <= c <= "\u04ff" for c in report)
         assert invoke(txt, d / f"report-{lang}.txt", lang, 2) is None
         assert (d / f"report-{lang}.txt").read_text(encoding="utf-8") == report
+    # Linux cannot run the Windows scanner path, and no vendor scan may be
+    # invoked without the explicit consent switch.
+    for suffix in ([], ["--consent-vendor-policy"], ["--wrong-switch"]):
+        output = d / "vendor-rejected.txt"
+        p = subprocess.run([str(cli),"--inspect-av",str(txt),str(output),"en",*suffix],
+                           capture_output=True,timeout=30)
+        assert p.returncode == 2 and not output.exists()
+        cases += 1
     # Real headless discovery entry point; on Linux explicitly reports that
     # Windows engines were not checked instead of fabricating their absence.
     for lang in ("ru", "en"):
@@ -72,6 +80,22 @@ with tempfile.TemporaryDirectory(prefix="fracture-cli-qa-") as tmp:
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30, check=False)
         assert p.returncode == 2 and not path.exists()
         cases += 1
+    # Distinguish publisher trust diagnostics from discovery, no scanner launched.
+    for lang in ("ru", "en"):
+        path = d / f"engine-trust-{lang}.txt"
+        for expected in (0,2):
+            p = subprocess.run([str(cli),"--engine-trust",str(path),lang],
+                               stdin=subprocess.DEVNULL,capture_output=True,timeout=30)
+            assert p.returncode == expected
+            cases += 1
+            report = path.read_text(encoding="utf-8")
+            token = "не проверялся" if lang=="ru" else "not checked"
+            assert report.count(token) == 4
+            assert all(name+":" in report for name in ("Microsoft Defender","ClamAV","ESET","Dr.Web v12"))
+            if expected == 0:
+                baseline = report
+            else:
+                assert baseline == report
     # Lab diagnostic is a read-only capability query, not a guest launch.
     # Linux explicitly declares Windows host readiness not checked.
     for lang in ("ru", "en"):
@@ -112,6 +136,55 @@ with tempfile.TemporaryDirectory(prefix="fracture-cli-qa-") as tmp:
                 baseline = report
             else:
                 assert baseline == report
+    # Self-check executes a known digest vector and looks up only built-in
+    # metadata; batch reads only explicitly specified harmless fixture files.
+    second = d / "second.txt"
+    second.write_bytes(b"abc")
+    for lang in ("ru", "en"):
+        output = d / f"self-check-{lang}.txt"
+        for expected in (0, 2):
+            p = subprocess.run([str(cli), "--self-test", str(output), lang],
+                               stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+            assert p.returncode == expected, (p.returncode, p.stderr)
+            cases += 1
+            report = output.read_text(encoding="utf-8")
+            assert ("Контрольный вектор SHA-256: совпал" if lang == "ru" else "SHA-256 test vector: passed") in report
+            if expected == 0:
+                baseline = report
+            else:
+                assert report == baseline
+        success = d / f"batch-{lang}.txt"
+        partial = d / f"batch-partial-{lang}.txt"
+        for dest, inputs, expected in ((success,[txt,second],0),
+                                      (success,[txt,second],2),
+                                      (partial,[txt,d/"nonexistent.txt"],3)):
+            p = subprocess.run([str(cli),"--inspect-many",str(dest),lang,*map(str,inputs)],
+                               stdin=subprocess.DEVNULL,capture_output=True,timeout=30)
+            assert p.returncode == expected, (expected,p.returncode,p.stderr)
+            cases += 1
+            report = dest.read_text(encoding="utf-8")
+            assert hashlib.sha256(txt.read_bytes()).hexdigest() in report
+            counter = "Файлов проверено" if lang=="ru" else "Files inspected"
+            if expected in (0,2):
+                assert f"{counter}: 2 / 2" in report
+                assert hashlib.sha256(second.read_bytes()).hexdigest() in report
+                if expected == 0:
+                    baseline = report
+                else:
+                    assert report == baseline
+            else:
+                assert f"{counter}: 1 / 2" in report
+                assert ("Нет заключения по этому файлу" if lang=="ru" else "No assessment for this file") in report
+    for mode, args in (
+        ("--inspect-many", ["en"]),
+        ("--inspect-many", ["en"]+[str(txt)]*9),
+        ("--inspect-many", ["fr",str(txt)]),
+        ("--self-test", ["fr"]),
+    ):
+        dest = d / "invalid-batch-or-self-test.txt"
+        p = subprocess.run([str(cli),mode,str(dest),*args],capture_output=True,timeout=30)
+        assert p.returncode == 2 and not dest.exists()
+        cases += 1
     # Benign prose containing all five static word categories. These are
     # terms, not executed commands or actual malware.
     glossary = d / "harmless-glossary.txt"

@@ -37,6 +37,28 @@ pub enum Exit {
     Error,
     Timeout,
     CleanupFailed,
+    TrustUnconfirmed,
+}
+/// Conservative exact certificate organization allowlist. The OS trust check
+/// is separate; a matching text field alone is never accepted. An unlisted
+/// legitimate publisher/version fails closed rather than bypassing validation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Publisher {
+    Microsoft,
+    CiscoClam,
+    Eset,
+    DoctorWeb,
+}
+pub fn expected_publisher(p: Publisher, organization: &str) -> bool {
+    let candidates: &[&str] = match p {
+        Publisher::Microsoft => &["Microsoft Corporation"],
+        Publisher::CiscoClam => &["Cisco Systems, Inc.", "Cisco Systems Inc."],
+        Publisher::Eset => &["ESET, spol. s r.o.", "ESET, spol. s r.o"],
+        Publisher::DoctorWeb => &["Doctor Web, Ltd.", "Doctor Web, Ltd", "Doctor Web Ltd."],
+    };
+    candidates
+        .iter()
+        .any(|candidate| organization.eq_ignore_ascii_case(candidate))
 }
 /// Real scanner milestones. No estimated percentages or dummy detection results.
 #[derive(Clone, Copy, Debug)]
@@ -57,6 +79,7 @@ pub fn defender(exit: Exit) -> Defender {
         Exit::Code(2) => Defender::AlertOrFailure,
         Exit::Timeout => Defender::TimedOut,
         Exit::CleanupFailed => Defender::CleanupFailed,
+        Exit::TrustUnconfirmed => Defender::TrustUnconfirmed,
         _ => Defender::Error,
     }
 }
@@ -66,6 +89,7 @@ pub fn clam(exit: Exit) -> Clam {
         Exit::Code(1) => Clam::Detected,
         Exit::Timeout => Clam::TimedOut,
         Exit::CleanupFailed => Clam::CleanupFailed,
+        Exit::TrustUnconfirmed => Clam::TrustUnconfirmed,
         _ => Clam::Error,
     }
 }
@@ -77,6 +101,7 @@ pub fn eset(exit: Exit) -> Eset {
         Exit::Code(10) => Eset::Incomplete,
         Exit::Timeout => Eset::TimedOut,
         Exit::CleanupFailed => Eset::CleanupFailed,
+        Exit::TrustUnconfirmed => Eset::TrustUnconfirmed,
         _ => Eset::Error,
     }
 }
@@ -121,6 +146,7 @@ pub fn drweb(exit: Exit) -> DrWeb {
         Exit::Code(255) => DrWeb::Incomplete,
         Exit::Timeout => DrWeb::TimedOut,
         Exit::CleanupFailed => DrWeb::CleanupFailed,
+        Exit::TrustUnconfirmed => DrWeb::TrustUnconfirmed,
         _ => DrWeb::Error,
     }
 }
@@ -374,5 +400,51 @@ mod tests {
         ));
         assert!(matches!(clam(Exit::CleanupFailed), Clam::CleanupFailed));
         assert!(matches!(eset(Exit::CleanupFailed), Eset::CleanupFailed));
+    }
+}
+
+#[cfg(test)]
+mod publisher_tests {
+    use super::*;
+    #[test]
+    fn exact_publisher_names_only() {
+        assert!(expected_publisher(
+            Publisher::Microsoft,
+            "Microsoft Corporation"
+        ));
+        assert!(expected_publisher(
+            Publisher::CiscoClam,
+            "Cisco Systems, Inc."
+        ));
+        assert!(expected_publisher(Publisher::Eset, "ESET, spol. s r.o."));
+        assert!(expected_publisher(Publisher::DoctorWeb, "Doctor Web, Ltd."));
+        for bad in [
+            "",
+            "Microsoft",
+            "Microsoft Corporation LLC",
+            " Microsoft Corporation",
+            "Microsoft Corporation\0",
+            "Microsoft Corporation\n",
+            "MICROSOFT CORP.",
+            "ESET, spol. s r.o.",
+        ] {
+            assert!(!expected_publisher(Publisher::Microsoft, bad));
+        }
+        assert!(matches!(
+            defender(Exit::TrustUnconfirmed),
+            Defender::TrustUnconfirmed
+        ));
+        assert!(matches!(
+            clam(Exit::TrustUnconfirmed),
+            Clam::TrustUnconfirmed
+        ));
+        assert!(matches!(
+            eset(Exit::TrustUnconfirmed),
+            Eset::TrustUnconfirmed
+        ));
+        assert!(matches!(
+            drweb(Exit::TrustUnconfirmed),
+            DrWeb::TrustUnconfirmed
+        ));
     }
 }

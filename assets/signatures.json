@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "version": "2026.12.31.2",
+  "version": "2026.12.31.3",
   "catalog_date": "2026-12-31",
   "entries": [
     {
@@ -83,7 +83,7 @@
     {
       "sha256": "1352dbb093a337eb8db9d0135adbe0542bb7e7163616e4f8962919becab171da",
       "label": "CovalentStealer malware",
-      "classification": "trojan",
+      "classification": "information_stealer",
       "family": "CovalentStealer",
       "source_id": "MAR-10365227.r1.v1",
       "source_date": "2022-09-20",
@@ -356,6 +356,17 @@
       "evidence": "malware_analysis_report"
     },
     {
+      "sha256": "52072a8f99dacd5c293fccd051eab95516d8b880cd2bc5a7e0f4a30d008e22a7",
+      "label": "HyperBro malicious DLL vftrace.dll",
+      "classification": "backdoor",
+      "family": "HyperBro",
+      "source_id": "MAR-10365227.r2.v1",
+      "source_date": "2022-09-21",
+      "source_url": "https://www.cisa.gov/sites/default/files/2023-06/mar-10365227.r2.v1.clear_.pdf",
+      "source_location": "pp. 1-4, malicious DLL findings",
+      "evidence": "malware_analysis_report"
+    },
+    {
       "sha256": "52bbc44eb451cb5e16bf98bc5b1823d2f47a18d71f14543b460395a1c1b1aeda",
       "label": "RESURGE libdsupgrade.so",
       "classification": "backdoor",
@@ -567,7 +578,7 @@
     {
       "sha256": "84164e1e8074c2565d3cd178babd93694ce54811641a77ffdc8d1084dd468afb",
       "label": "CovalentStealer malware",
-      "classification": "trojan",
+      "classification": "information_stealer",
       "family": "CovalentStealer",
       "source_id": "MAR-10365227.r1.v1",
       "source_date": "2022-09-20",
@@ -686,6 +697,17 @@
       "evidence": "malware_analysis_report"
     },
     {
+      "sha256": "a196c6b8ffcb97ffb276d04f354696e2391311db3841ae16c8c9f56f36a38e92",
+      "label": "WhisperGate destructive malware stage1.exe",
+      "classification": "destructive",
+      "family": "WhisperGate",
+      "source_id": "AA22-057A",
+      "source_date": "2022-04-28",
+      "source_url": "https://www.cisa.gov/sites/default/files/publications/AA22-057A_Destructive_Malware_Targeting_Organizations_in_Ukraine.pdf",
+      "source_location": "p. 2, table 1, revised 2022-04-28",
+      "evidence": "advisory_identified_sample"
+    },
+    {
       "sha256": "a2df5477cf924bd41241a3326060cc2f913aff2379858b148ddec455e4da67bc",
       "label": "Akira Windows ransomware",
       "classification": "ransomware",
@@ -699,7 +721,7 @@
     {
       "sha256": "b03ac5eaf2131060ee381e5e46ebc705d8d617a90cc61fa4918174545b4fbaa6",
       "label": "CovalentStealer malware",
-      "classification": "trojan",
+      "classification": "information_stealer",
       "family": "CovalentStealer",
       "source_id": "MAR-10365227.r1.v1",
       "source_date": "2022-09-20",
@@ -917,6 +939,17 @@
       "evidence": "malware_analysis_report"
     },
     {
+      "sha256": "dcbbae5a1c61dbbbb7dcd6dc5dd1eb1169f5329958d38b58c3fd9384081c9b78",
+      "label": "WhisperGate destructive malware stage2.exe",
+      "classification": "destructive",
+      "family": "WhisperGate",
+      "source_id": "AA22-057A",
+      "source_date": "2022-04-28",
+      "source_url": "https://www.cisa.gov/sites/default/files/publications/AA22-057A_Destructive_Malware_Targeting_Organizations_in_Ukraine.pdf",
+      "source_location": "p. 2, table 1, revised 2022-04-28",
+      "evidence": "advisory_identified_sample"
+    },
+    {
       "sha256": "dcfa2800754e5722acf94987bb03e814edcb9acebda37df6da1987bf48e5b05e",
       "label": "Akira Win.exe",
       "classification": "ransomware",
@@ -948,6 +981,17 @@
       "source_url": "https://www.cisa.gov/sites/default/files/2024-04/aa24-109a-stopransomware-akira-ransomware_2.pdf",
       "source_location": "p. 7, table 4",
       "evidence": "advisory_identified_sample"
+    },
+    {
+      "sha256": "e2ef455e92b3cb5a4c0f3093191d0bfb4fe3ff961e2a403feaa26060a298c70f",
+      "label": "ICONICSTEALER browser information-stealer",
+      "classification": "information_stealer",
+      "family": "ICONICSTEALER",
+      "source_id": "MAR-10435108.r1.v1",
+      "source_date": "2023-04-18",
+      "source_url": "https://www.cisa.gov/sites/default/files/2023-04/MAR-10435108.r1.v1.WHITE_.pdf",
+      "source_location": "p. 1, identified malware sample",
+      "evidence": "malware_analysis_report"
     },
     {
       "sha256": "e7baf353aa12ff2571fc5c45184631dc2692e2f0a61b799e29a1525969bf2d13",

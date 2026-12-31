@@ -1,4 +1,4 @@
-# FRACTURE: bounded machine-code inspection (0.5.6)
+# FRACTURE: bounded machine-code inspection (0.6.0)
 
 ## What is actually decoded
 
@@ -20,8 +20,10 @@ executable module and never invokes the selected file.
   reuses that entry observation rather than decoding it again.
 - For each eligible window, read at most **256 contiguous bytes**, and decode
   at most **64 valid instructions**. The window cannot cross the declared
-  image end, the selected section's raw data end, the available prefix, or an
-  intervening ambiguous virtual mapping. No extra file read is performed for
+  image end, the selected section's raw data end, its nonzero declared virtual
+  extent (avoids interpreting raw alignment padding), the available prefix,
+  or an intervening ambiguous virtual mapping. A zero virtual size leaves the
+  raw-data bound in force. No extra file read is performed for
   this feature. Across entry and section-start sampling, the upper bound is
   nine windows (2304 requested bytes, 576 valid instructions), often less.
   Distinct starts can overlap within the entry section, so never add window
@@ -86,7 +88,8 @@ Primary references:
 Tests in src/disasm.rs use only synthetic byte arrays and synthetic
 PE metadata in memory. They check genuine instruction lengths in x86/x64,
 branch classes, conservative stopping, bounds, invalid/truncated encodings,
-unsupported architecture, ambiguous mappings, section-start reuse and the section cap.
+unsupported architecture, ambiguous mappings, section-start reuse, nonzero
+virtual-extent bounds and the section cap.
 No real malware sample was
 opened or executed in these tests.
 

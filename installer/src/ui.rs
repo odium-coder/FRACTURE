@@ -55,6 +55,7 @@ const OLD7: usize = 25;
 const OLD8: usize = 26;
 const OLD9: usize = 27;
 const CLAMAV_HELP: usize = 28;
+const OLD10: usize = 29;
 const BACK: usize = 18;
 const NEXT: usize = 19;
 const EXIT: usize = 20;
@@ -99,7 +100,7 @@ struct Wizard {
     target: PathBuf,
     old: Vec<Old>,
     old_rx: Option<mpsc::Receiver<Vec<Old>>>,
-    remove: [bool; 9],
+    remove: [bool; 10],
     old_check_failed: bool,
     shown_page: Page,
     transition: Instant,
@@ -342,20 +343,20 @@ fn explain_error(l: Lang, raw: &str) -> String {
     }
     let reason = if raw.contains("already registered") {
         "Эта версия уже зарегистрирована. Удали её через Параметры Windows или используй portable."
+    } else if raw.contains("journal") || raw.contains("rollback") {
+        "Обнаружена незавершённая операция. Не удаляй файлы журнала до проверки."
+    } else if raw.contains("hash") || raw.contains("integrity") || raw.contains("SHA") {
+        "Контрольная сумма не совпала. Не запускай непроверенную сборку."
+    } else if raw.contains("shortcut") {
+        "Не удалось безопасно создать или убрать ярлык. Проверь параметры ярлыков."
+    } else if raw.contains("space") {
+        "Недостаточно свободного места на диске."
     } else if raw.contains("folder")
         || raw.contains("directory")
         || raw.contains("Destination")
         || raw.contains("path")
     {
         "Папка не прошла безопасную проверку. Выбери новый отдельный каталог, доступный только твоему аккаунту."
-    } else if raw.contains("hash") || raw.contains("integrity") || raw.contains("SHA") {
-        "Контрольная сумма не совпала. Не запускай непроверенную сборку."
-    } else if raw.contains("journal") || raw.contains("rollback") {
-        "Обнаружена незавершённая операция. Не удаляй файлы журнала до проверки."
-    } else if raw.contains("shortcut") {
-        "Не удалось безопасно создать или убрать ярлык. Проверь параметры ярлыков."
-    } else if raw.contains("space") {
-        "Недостаточно свободного места на диске."
     } else {
         "Не удалось безопасно завершить действие."
     };
@@ -473,7 +474,7 @@ fn create(l: Lang) {
             SetProcessDPIAware();
         }
         let module = GetModuleHandleW(null());
-        let class = wide("FractureNativeSetup056");
+        let class = wide("FractureNativeSetup060");
         let mut wc: WNDCLASSW = std::mem::zeroed();
         wc.hInstance = module;
         wc.lpfnWndProc = Some(wnd);
@@ -487,7 +488,7 @@ fn create(l: Lang) {
         let hwnd = CreateWindowExW(
             0,
             class.as_ptr(),
-            wide("FRACTURE Setup — 0.5.6").as_ptr(),
+            wide("FRACTURE Setup — 0.6.0").as_ptr(),
             WINDOW_STYLE,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -552,7 +553,7 @@ fn create(l: Lang) {
             target: initial,
             old: Vec::new(),
             old_rx,
-            remove: [false; 9],
+            remove: [false; 10],
             old_check_failed,
             shown_page: Page::Welcome,
             transition: Instant::now(),
@@ -583,6 +584,7 @@ fn create(l: Lang) {
             OLD7,
             OLD8,
             OLD9,
+            OLD10,
             CLAMAV_HELP,
             BACK,
             NEXT,
@@ -767,7 +769,7 @@ impl Wizard {
             CLAMAV_HELP => self.t("Подключение ClamAV", "Connect ClamAV"),
             DESKTOP => self.t("Рабочий стол", "Desktop shortcut"),
             START => self.t("Меню Пуск", "Start menu shortcut"),
-            OLD1 | OLD2 | OLD3 | OLD4 | OLD5 | OLD6 | OLD7 | OLD8 | OLD9 => {
+            OLD1 | OLD2 | OLD3 | OLD4 | OLD5 | OLD6 | OLD7 | OLD8 | OLD9 | OLD10 => {
                 self.t("Удалить потом", "Remove after install")
             }
             BACK => self.t("Назад", "Back"),
@@ -797,7 +799,7 @@ impl Wizard {
                 (DESKTOP, Page::Options) => Some((250, 188, 292, 46)),
                 (START, Page::Options) => Some((554, 188, 312, 46)),
                 (
-                    id @ (OLD1 | OLD2 | OLD3 | OLD4 | OLD5 | OLD6 | OLD7 | OLD8 | OLD9),
+                    id @ (OLD1 | OLD2 | OLD3 | OLD4 | OLD5 | OLD6 | OLD7 | OLD8 | OLD9 | OLD10),
                     Page::Options,
                 ) => {
                     let i = match id {
@@ -809,7 +811,8 @@ impl Wizard {
                         OLD6 => 5,
                         OLD7 => 6,
                         OLD8 => 7,
-                        _ => 8,
+                        OLD9 => 8,
+                        _ => 9,
                     };
                     if self.old.get(i).is_some_and(Old::removable) {
                         prior_card_geometry(self.old.len(), i)
@@ -839,7 +842,9 @@ impl Wizard {
                 if let Some((x, y, w, h)) = rect {
                     MoveWindow(*b, self.s(x), self.s(y), self.s(w), self.s(h), 1);
                     ShowWindow(*b, SW_SHOW);
-                    EnableWindow(*b, 1);
+                    let enabled =
+                        !(*id == NEXT && self.page == Page::Options && self.old_rx.is_some());
+                    EnableWindow(*b, enabled as i32);
                     InvalidateRect(*b, null(), 0);
                 } else {
                     ShowWindow(*b, SW_HIDE);
@@ -866,6 +871,7 @@ impl Wizard {
             OLD7 => self.remove[6],
             OLD8 => self.remove[7],
             OLD9 => self.remove[8],
+            OLD10 => self.remove[9],
             _ => false,
         }
     }
@@ -888,6 +894,7 @@ impl Wizard {
                 | OLD7
                 | OLD8
                 | OLD9
+                | OLD10
         );
         let primary = id == NEXT;
         let pressed = p.itemState & ODS_SELECTED != 0;
@@ -1248,8 +1255,8 @@ impl Wizard {
                     WHITE,
                     DT_WORDBREAK | DT_END_ELLIPSIS,
                 );
-                self.label(dc,self.ui.small,self.t("Через «Обзор» выбери приватную папку. В ней будет создан отдельный каталог FRACTURE-v056. Старые папки не меняются.",
-                    "Browse to a private folder. Setup will create a separate FRACTURE-v056 directory there. Older folders are untouched."),248,348,863,416,DIM,DT_WORDBREAK);
+                self.label(dc,self.ui.small,self.t("Через «Обзор» выбери приватную папку. В ней будет создан отдельный каталог FRACTURE-v060. Старые папки не меняются.",
+                    "Browse to a private folder. Setup will create a separate FRACTURE-v060 directory there. Older folders are untouched."),248,348,863,416,DIM,DT_WORDBREAK);
                 self.label(
                     dc,
                     self.ui.bold,
@@ -1322,7 +1329,7 @@ impl Wizard {
                         DT_WORDBREAK,
                     );
                 }
-                for (i, old) in self.old.iter().take(9).enumerate() {
+                for (i, old) in self.old.iter().take(10).enumerate() {
                     let Some(card) = prior_card_geometry(self.old.len(), i) else {
                         break;
                     };
@@ -1460,10 +1467,10 @@ impl Wizard {
                     );
                 }
                 self.label(dc,self.ui.small,if self.old.iter().any(|o|prior_registration_is_protected(o.key)){
-                    if self.old.len() == 9 {
-                        self.t("0.4–0.5.5 сохранены для отката. Пути сохранённых версий скрыты в компактном списке.","0.4–0.5.5 kept for rollback. Paths of protected releases omitted in compact view.")
+                    if self.old.len() >= 9 {
+                        self.t("0.4–0.5.6 сохранены для отката. Пути сохранённых версий скрыты в компактном списке.","0.4–0.5.6 kept for rollback. Paths of protected releases omitted in compact view.")
                     } else {
-                        self.t("Найденные версии 0.4–0.5.5 сохранены для отката. При необходимости удали их вручную через «Приложения» Windows.","Detected versions 0.4–0.5.5 are kept for rollback. If needed, remove their own entries through Windows Apps.")
+                        self.t("Найденные версии 0.4–0.5.6 сохранены для отката. При необходимости удали их вручную через «Приложения» Windows.","Detected versions 0.4–0.5.6 are kept for rollback. If needed, remove their own entries through Windows Apps.")
                     }
                 }else{self.t("Старые версии сохраняются, если их не выбрать. Личные данные не удаляются.","Previous versions remain unless selected. Personal data is not removed.")},248,492,865,529,DIM,DT_WORDBREAK);
             }
@@ -1853,7 +1860,7 @@ impl Wizard {
                 Ok(old) => {
                     self.old = old;
                     self.old_rx = None;
-                    self.remove = [false; 9];
+                    self.remove = [false; 10];
                     self.layout();
                 }
                 Err(mpsc::TryRecvError::Disconnected) => {
@@ -1936,7 +1943,7 @@ impl Wizard {
             }
             DESKTOP if self.page == Page::Options => self.desktop = !self.desktop,
             START if self.page == Page::Options => self.start = !self.start,
-            OLD1 | OLD2 | OLD3 | OLD4 | OLD5 | OLD6 | OLD7 | OLD8 | OLD9
+            OLD1 | OLD2 | OLD3 | OLD4 | OLD5 | OLD6 | OLD7 | OLD8 | OLD9 | OLD10
                 if self.page == Page::Options =>
             {
                 let i = match id {
@@ -1948,7 +1955,8 @@ impl Wizard {
                     OLD6 => 5,
                     OLD7 => 6,
                     OLD8 => 7,
-                    _ => 8,
+                    OLD9 => 8,
+                    _ => 9,
                 };
                 if self.old.get(i).is_some_and(Old::removable) {
                     self.remove[i] = !self.remove[i];

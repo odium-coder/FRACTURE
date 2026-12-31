@@ -1,0 +1,134 @@
+{
+  "scope": "Limited exact registry name/version metadata check; not comprehensive cargo-audit or security certification",
+  "official_snapshot_url": "https://github.com/RustSec/advisory-db/archive/refs/heads/main.tar.gz",
+  "snapshot_sha256": "d5bef23e78c880ac1495e360954db831dfdae4d85e71caca4a2a420772a5bf34",
+  "lock_sha256": {
+    "Cargo.lock": "0b48c06f925266474d432ecfca0c7ed185e551f9e358381817fda38e06d89fe6",
+    "installer/Cargo.lock": "7caf79bf8fd99cb9d55ba1ec5f2d860009b153c52112e65edfaf5dcfe9145560"
+  },
+  "distinct_lock_versions": 54,
+  "matching_advisory_version_pairs": 9,
+  "manual_review_required": 0,
+  "records": [
+    {
+      "advisory": "RUSTSEC-2020-0146",
+      "package": "generic-array",
+      "version": "0.14.7",
+      "status": "patched",
+      "informational": null,
+      "patched": [
+        ">= 0.8.4, < 0.9.0",
+        ">= 0.9.1, < 0.10.0",
+        ">= 0.10.1, < 0.11.0",
+        ">= 0.11.2, < 0.12.0",
+        ">= 0.12.4, < 0.13.0",
+        ">= 0.13.3"
+      ],
+      "unaffected": [
+        "< 0.8.0"
+      ]
+    },
+    {
+      "advisory": "RUSTSEC-2021-0068",
+      "package": "iced-x86",
+      "version": "1.21.0",
+      "status": "patched",
+      "informational": null,
+      "patched": [
+        "> 1.10.3"
+      ],
+      "unaffected": []
+    },
+    {
+      "advisory": "RUSTSEC-2019-0017",
+      "package": "once_cell",
+      "version": "1.21.4",
+      "status": "patched",
+      "informational": null,
+      "patched": [
+        ">= 1.0.1"
+      ],
+      "unaffected": [
+        "< 0.2.5"
+      ]
+    },
+    {
+      "advisory": "RUSTSEC-2026-0486",
+      "package": "rustix",
+      "version": "1.1.7",
+      "status": "patched",
+      "informational": "unsound",
+      "patched": [
+        ">= 1.1.6"
+      ],
+      "unaffected": [
+        "< 1.0.0"
+      ]
+    },
+    {
+      "advisory": "RUSTSEC-2026-0649",
+      "package": "serde_json",
+      "version": "1.0.158",
+      "status": "patched",
+      "informational": null,
+      "patched": [
+        ">= 1.0.157"
+      ],
+      "unaffected": [
+        "< 1.0.131"
+      ]
+    },
+    {
+      "advisory": "RUSTSEC-2026-0650",
+      "package": "serde_json",
+      "version": "1.0.158",
+      "status": "patched",
+      "informational": null,
+      "patched": [
+        ">= 1.0.157"
+      ],
+      "unaffected": [
+        "< 1.0.29"
+      ]
+    },
+    {
+      "advisory": "RUSTSEC-2026-0659",
+      "package": "serde_json",
+      "version": "1.0.158",
+      "status": "patched",
+      "informational": null,
+      "patched": [
+        ">= 1.0.156"
+      ],
+      "unaffected": [
+        "< 1.0.105"
+      ]
+    },
+    {
+      "advisory": "RUSTSEC-2021-0100",
+      "package": "sha2",
+      "version": "0.10.9",
+      "status": "patched",
+      "informational": null,
+      "patched": [
+        ">= 0.9.8"
+      ],
+      "unaffected": [
+        "< 0.9.7"
+      ]
+    },
+    {
+      "advisory": "RUSTSEC-2022-0008",
+      "package": "windows",
+      "version": "0.58.0",
+      "status": "patched",
+      "informational": "unsound",
+      "patched": [
+        ">= 0.32.0"
+      ],
+      "unaffected": [
+        "< 0.1.2"
+      ]
+    }
+  ]
+}

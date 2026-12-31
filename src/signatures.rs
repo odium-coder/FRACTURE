@@ -19,6 +19,8 @@ pub const LEGACY_HASHES: [&str; 4] = [
 #[serde(rename_all = "snake_case")]
 pub enum Classification {
     Ransomware,
+    InformationStealer,
+    Destructive,
     Trojan,
     Webshell,
     Backdoor,
@@ -237,12 +239,29 @@ mod tests {
     #[test]
     fn embedded_database_real_sources_and_exact_keys() {
         let db = catalog().unwrap();
-        assert_eq!(db.version(), "2026.12.31.2");
-        assert_eq!(db.count(), 96);
+        assert_eq!(db.version(), "2026.12.31.3");
+        assert_eq!(db.count(), 100);
         let record = lookup(SAMPLE).unwrap().unwrap();
         assert_eq!(record.family.as_deref(), Some("Akira"));
         assert_eq!(record.classification, Classification::Ransomware);
         assert_eq!(record.source_id, "AA24-109A");
+        let wiper = lookup("a196c6b8ffcb97ffb276d04f354696e2391311db3841ae16c8c9f56f36a38e92")
+            .unwrap()
+            .unwrap();
+        assert_eq!(wiper.classification, Classification::Destructive);
+        assert_eq!(wiper.source_id, "AA22-057A");
+        let stealer = lookup("e2ef455e92b3cb5a4c0f3093191d0bfb4fe3ff961e2a403feaa26060a298c70f")
+            .unwrap()
+            .unwrap();
+        assert_eq!(stealer.classification, Classification::InformationStealer);
+        assert_eq!(stealer.family.as_deref(), Some("ICONICSTEALER"));
+        // Mixed incident reports list legitimate/dual-use software too; explicit exclusions.
+        assert!(
+            lookup("df847abbfac55fb23715cde02ab52cbe59f14076f9e4bd15edbe28dcecb2a348")
+                .unwrap()
+                .is_none()
+        );
+
         assert_eq!(lookup(&SAMPLE.to_ascii_uppercase()).unwrap(), Some(record));
         let mut modified = SAMPLE.to_owned();
         modified.replace_range(..1, "1");

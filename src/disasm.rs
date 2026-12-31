@@ -247,7 +247,22 @@ fn inspect_location(
     if expected_offset != Some(offset) {
         return report;
     }
+    // The raw size can include file-alignment padding. When the declared
+    // virtual size is nonzero, do not interpret padding outside that extent
+    // as a code window. Mapping metadata alone is not a loader verdict.
+    let declared_remaining = if section.virtual_size == 0 {
+        raw_end - offset
+    } else {
+        let Some(remaining) = u64::from(section.virtual_size).checked_sub(delta) else {
+            return report;
+        };
+        if remaining == 0 {
+            return report;
+        }
+        remaining
+    };
     let mut length = (raw_end - offset)
+        .min(declared_remaining)
         .min(image_end - entry)
         .min(MAX_ENTRY_BYTES as u64);
 
@@ -493,6 +508,27 @@ mod tests {
         assert_eq!(outside.status, DisasmStatus::OutsidePrefix);
         assert_eq!(outside.window_bytes, 0);
         assert!(outside.instructions.is_empty());
+    }
+
+    #[test]
+    fn nonzero_virtual_size_excludes_raw_alignment_padding() {
+        let (d, mut p) = fixture(64, &[]);
+        p.section_details[0].virtual_size = 16;
+        let entry = inspect(&d, &p);
+        assert_eq!(entry.status, DisasmStatus::Available);
+        assert_eq!(entry.window_bytes, 16);
+        assert_eq!(entry.decoded_bytes, 16);
+        assert_eq!(entry.stop, Some(StopReason::WindowEnd));
+        p.entry_point_rva = 0x1010;
+        p.entry_point_file_offset = Some(0x210);
+        let padding = inspect(&d, &p);
+        assert_eq!(padding.status, DisasmStatus::InvalidMapping);
+        assert!(padding.instructions.is_empty());
+        assert!(!padding.section_samples[0].entry_reused);
+        p.section_details[0].virtual_size = 0;
+        let unspecified = inspect(&d, &p);
+        assert_eq!(unspecified.status, DisasmStatus::Available);
+        assert_eq!(unspecified.window_bytes, MAX_ENTRY_BYTES);
     }
 
     #[test]

@@ -57,6 +57,7 @@ const _: () = {
     assert!(SERVICE_PAUSED == 7);
     assert!(WHV_E_UNKNOWN_CAPABILITY == 0x80370300u32 as i32);
     assert!(std::mem::size_of::<BOOL>() == 4);
+    assert!(std::mem::size_of::<WHV_CAPABILITY>() >= std::mem::size_of::<BOOL>());
     assert!(IMAGE_FILE_MACHINE_AMD64 == 0x8664);
     assert!(IMAGE_FILE_MACHINE_ARM64 == 0xaa64);
     assert!(IMAGE_FILE_MACHINE_I386 == 0x014c);
@@ -110,6 +111,12 @@ fn hyper_v_service() -> HyperVService {
     }
     classify_service_state(status.dwCurrentState)
 }
+
+// The capability result is a SDK union, not just a BOOL. Retain the full
+// SDK layout and at least 16-byte alignment even if generated bindings
+// express a smaller native union alignment. Pass only the union's capacity.
+#[repr(C, align(16))]
+struct CapabilityBuffer(WHV_CAPABILITY);
 
 struct Module(HMODULE);
 
@@ -177,7 +184,7 @@ fn whp_capability() -> Whp {
     let get: GetCapability = unsafe { std::mem::transmute(address) };
     // SAFETY: Win32 union of integer/bitfield structures is zero-initialized,
     // properly aligned and large enough for the documented BOOL capability.
-    let mut capability: WHV_CAPABILITY = unsafe { std::mem::zeroed() };
+    let mut capability = CapabilityBuffer(unsafe { std::mem::zeroed() });
     let capacity = std::mem::size_of::<WHV_CAPABILITY>() as u32;
     let mut written = 0;
     // SAFETY: valid output and length pointers for the documented query. This
@@ -185,7 +192,7 @@ fn whp_capability() -> Whp {
     let hr = unsafe {
         get(
             WHvCapabilityCodeHypervisorPresent,
-            (&mut capability as *mut WHV_CAPABILITY).cast(),
+            (&mut capability.0 as *mut WHV_CAPABILITY).cast(),
             capacity,
             &mut written,
         )
@@ -193,7 +200,7 @@ fn whp_capability() -> Whp {
     // All bytes initialized, but only use the returned BOOL if metadata is
     // valid; otherwise pass a dummy value to the decoder which rejects it.
     let value = if hr == 0 && written >= std::mem::size_of::<BOOL>() as u32 && written <= capacity {
-        unsafe { capability.HypervisorPresent }
+        unsafe { capability.0.HypervisorPresent }
     } else {
         0
     };

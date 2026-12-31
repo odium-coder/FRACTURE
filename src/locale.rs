@@ -1,6 +1,7 @@
 use crate::analysis::{
-    EntryStatus, ExtensionStatus, FilenameObservation, Kind, KnownSampleId, OverlayMagic, PeNote,
-    PeProblem, Report, TableState, ZipEntryKind, ZipStatus, known_sample_id,
+    EntryStatus, ExtensionStatus, FilenameObservation, ImportClass, Kind, KnownSampleId,
+    OverlayMagic, PeNote, PeProblem, Report, TableState, ZipEntryKind, ZipLocalStatus, ZipStatus,
+    known_sample_id,
 };
 use crate::reputation::{Category, Reputation, Source, TimestampStatus};
 use std::fmt::Write;
@@ -33,6 +34,7 @@ impl Lang {
 pub enum Defender {
     NotRun,
     Unavailable,
+    TrustUnconfirmed,
     NoAlert,
     AlertOrFailure,
     Error,
@@ -44,6 +46,7 @@ pub enum Defender {
 pub enum Clam {
     NotRun,
     Unavailable,
+    TrustUnconfirmed,
     NoAlert,
     Detected,
     Error,
@@ -55,6 +58,7 @@ pub enum Clam {
 pub enum Eset {
     NotRun,
     Unavailable,
+    TrustUnconfirmed,
     NoAlert,
     Detected,
     Incomplete,
@@ -67,6 +71,7 @@ pub enum Eset {
 pub enum DrWeb {
     NotRun,
     Unavailable,
+    TrustUnconfirmed,
     NoAlert,
     Detected,
     Incomplete,
@@ -196,24 +201,25 @@ fn has_structural_findings(r: &Report) -> bool {
                 FilenameObservation::DoubleExtension | FilenameObservation::HiddenFormatting
             )
         })
-        || r.pe_problem.is_some()
+        || r.pe_problem
+            .is_some_and(|p| p != PeProblem::HeaderOutsidePrefix)
         || r.pe.as_ref().is_some_and(|p| {
             !p.notes.is_empty()
-                || matches!(
-                    p.certificate_state,
-                    TableState::Malformed | TableState::ReadError
-                )
-                || matches!(
-                    p.import_state,
-                    TableState::Malformed | TableState::ReadError
-                )
+                || p.certificate_state == TableState::Malformed
+                || p.import_state == TableState::Malformed
+                || p.import_functions.status == TableState::Malformed
         })
         || r.zip_inventory.as_ref().is_some_and(|z| {
             z.unsafe_paths > 0
                 || z.links_or_special > 0
                 || z.executable_suffixes > 0
                 || z.encrypted_entries > 0
-                || z.status != ZipStatus::Complete
+                || z.path_collisions > 0
+                || z.large_expansion_entries > 0
+                || z.local_headers.mismatched_entries > 0
+                || z.local_headers.overlapping_ranges > 0
+                || z.status == ZipStatus::Malformed
+                || z.local_headers.status == ZipLocalStatus::Inconsistent
         })
 }
 /// Parsing limits are coverage gaps, not structural anomalies or malware evidence.
@@ -230,10 +236,15 @@ fn pe_metadata_limit_findings(l: Lang, r: &Report) -> String {
             pe.certificate_state,
         ),
         (t("импорт библиотек", "library imports"), pe.import_state),
+        (
+            t("импорт функций", "function imports"),
+            pe.import_functions.status,
+        ),
     ] {
         let reason = match state {
             TableState::OutsidePrefix => t("вне проверенного диапазона", "outside inspected range"),
             TableState::LimitReached => t("достигнут предел разбора", "parsing limit reached"),
+            TableState::ReadError => t("ошибка чтения", "read error"),
             _ => continue,
         };
         gaps.push(format!("{label} — {reason}"));
@@ -264,6 +275,13 @@ pub fn assessment_level(
         EvidenceLevel::KnownSample
     } else if e == Eset::Detected || w == DrWeb::Detected {
         EvidenceLevel::LocalDetection
+    } else if rep.is_some_and(|p| {
+        matches!(p.source, Source::VirusTotal)
+            && p.engines.iter().any(|e| e.category == Category::Malicious)
+    }) {
+        // A retrieved historical positive is stronger than a return code that
+        // can mean failure. Imported JSON remains unverified and distinct.
+        EvidenceLevel::HistoricalMalicious
     } else if d == Defender::AlertOrFailure || c == Clam::Detected {
         EvidenceLevel::LocalAlert
     } else if rep.is_some_and(|p| p.engines.iter().any(|e| e.category == Category::Malicious)) {
@@ -273,16 +291,30 @@ pub fn assessment_level(
     } else if crate::signatures::catalog().is_err()
         || matches!(
             d,
-            Defender::Error | Defender::TimedOut | Defender::CleanupFailed
+            Defender::Error
+                | Defender::TimedOut
+                | Defender::CleanupFailed
+                | Defender::TrustUnconfirmed
         )
-        || matches!(c, Clam::Error | Clam::TimedOut | Clam::CleanupFailed)
+        || matches!(
+            c,
+            Clam::Error | Clam::TimedOut | Clam::CleanupFailed | Clam::TrustUnconfirmed
+        )
         || matches!(
             e,
-            Eset::Incomplete | Eset::Error | Eset::TimedOut | Eset::CleanupFailed
+            Eset::Incomplete
+                | Eset::Error
+                | Eset::TimedOut
+                | Eset::CleanupFailed
+                | Eset::TrustUnconfirmed
         )
         || matches!(
             w,
-            DrWeb::Incomplete | DrWeb::Error | DrWeb::TimedOut | DrWeb::CleanupFailed
+            DrWeb::Incomplete
+                | DrWeb::Error
+                | DrWeb::TimedOut
+                | DrWeb::CleanupFailed
+                | DrWeb::TrustUnconfirmed
         )
     {
         EvidenceLevel::Incomplete
@@ -293,9 +325,12 @@ pub fn assessment_level(
         || matches!(e, Eset::NoAlert)
         || matches!(w, DrWeb::NoAlert)
         || rep.is_some_and(|p| {
-            p.engines
-                .iter()
-                .any(|e| matches!(e.category, Category::Undetected | Category::Harmless))
+            // An unauthenticated imported negative must not establish even
+            // the favorable no-alert headline.
+            matches!(p.source, Source::VirusTotal)
+                && p.engines
+                    .iter()
+                    .any(|e| matches!(e.category, Category::Undetected | Category::Harmless))
         })
     {
         EvidenceLevel::NoAlerts
@@ -303,6 +338,298 @@ pub fn assessment_level(
         EvidenceLevel::Insufficient
     }
 }
+#[derive(Clone, Copy)]
+enum Outcome {
+    Detection,
+    Ambiguous,
+    NoAlert,
+    Failed,
+    Unavailable,
+    NotRequested,
+    Untrusted,
+    Cleanup,
+}
+#[derive(Default, Debug, PartialEq, Eq)]
+struct EngineTally {
+    detected: u8,
+    ambiguous: u8,
+    no_alert: u8,
+    failed: u8,
+    unavailable: u8,
+    not_requested: u8,
+    trust_unconfirmed: u8,
+    cleanup_failed: u8,
+}
+fn local_tally(d: Defender, c: Clam, e: Eset, w: DrWeb) -> EngineTally {
+    use Outcome as O;
+    let results = [
+        match d {
+            Defender::NotRun => O::NotRequested,
+            Defender::Unavailable => O::Unavailable,
+            Defender::TrustUnconfirmed => O::Untrusted,
+            Defender::NoAlert => O::NoAlert,
+            Defender::AlertOrFailure => O::Ambiguous,
+            Defender::Error | Defender::TimedOut => O::Failed,
+            Defender::CleanupFailed => O::Cleanup,
+        },
+        match c {
+            Clam::NotRun => O::NotRequested,
+            Clam::Unavailable => O::Unavailable,
+            Clam::TrustUnconfirmed => O::Untrusted,
+            Clam::NoAlert => O::NoAlert,
+            Clam::Detected => O::Ambiguous,
+            Clam::Error | Clam::TimedOut => O::Failed,
+            Clam::CleanupFailed => O::Cleanup,
+        },
+        match e {
+            Eset::NotRun => O::NotRequested,
+            Eset::Unavailable => O::Unavailable,
+            Eset::TrustUnconfirmed => O::Untrusted,
+            Eset::NoAlert => O::NoAlert,
+            Eset::Detected => O::Detection,
+            Eset::Incomplete | Eset::Error | Eset::TimedOut => O::Failed,
+            Eset::CleanupFailed => O::Cleanup,
+        },
+        match w {
+            DrWeb::NotRun => O::NotRequested,
+            DrWeb::Unavailable => O::Unavailable,
+            DrWeb::TrustUnconfirmed => O::Untrusted,
+            DrWeb::NoAlert => O::NoAlert,
+            DrWeb::Detected => O::Detection,
+            DrWeb::Incomplete | DrWeb::Error | DrWeb::TimedOut => O::Failed,
+            DrWeb::CleanupFailed => O::Cleanup,
+        },
+    ];
+    let mut v = EngineTally::default();
+    for result in results {
+        match result {
+            O::Detection => v.detected += 1,
+            O::Ambiguous => v.ambiguous += 1,
+            O::NoAlert => v.no_alert += 1,
+            O::Failed => v.failed += 1,
+            O::Unavailable => v.unavailable += 1,
+            O::NotRequested => v.not_requested += 1,
+            O::Untrusted => v.trust_unconfirmed += 1,
+            O::Cleanup => v.cleanup_failed += 1,
+        }
+    }
+    v
+}
+fn engine_coverage(l: Lang, d: Defender, c: Clam, e: Eset, w: DrWeb) -> String {
+    let t = |ru, en| l.t(ru, en);
+    let v = local_tally(d, c, e, w);
+    if v.not_requested == 4 {
+        return format!(
+            "{}\n",
+            t(
+                "Локальные антивирусы: отдельная проверка не запрошена (4 движка).",
+                "Local antivirus: separate scan not requested (4 engines)."
+            )
+        );
+    }
+    let mut s = format!(
+        "{}: {} · {}: {} · {}: {}. {}: {} · {}: {} · {}: {}.\n",
+        t("Обнаружения движков", "Engine-reported detections"),
+        v.detected,
+        t("неоднозначные коды", "ambiguous results"),
+        v.ambiguous,
+        t("без срабатывания", "no alerts"),
+        v.no_alert,
+        t("незавершённые / ошибки", "incomplete / errors"),
+        v.failed,
+        t("недоступны", "unavailable"),
+        v.unavailable,
+        t("не запрошены", "not requested"),
+        v.not_requested
+    );
+    if v.trust_unconfirmed > 0 {
+        let _ = writeln!(
+            s,
+            "{}: {}.",
+            t(
+                "Не подтверждён издатель, запуска не было",
+                "Publisher trust unconfirmed, not launched"
+            ),
+            v.trust_unconfirmed
+        );
+    }
+    if v.cleanup_failed > 0 {
+        let _ = writeln!(
+            s,
+            "{}: {}.",
+            t(
+                "Ошибки очистки, результат не подтверждён",
+                "Cleanup failures, result unconfirmed"
+            ),
+            v.cleanup_failed
+        );
+    }
+    let _ = writeln!(
+        s,
+        "{}",
+        t(
+            "Перед запуском CLI требуется автономная проверка Authenticode и точное совпадение организации издателя с ожидаемой. Актуальный отзыв сертификата не проверяется; это не подтверждение безопасности исследуемого файла.",
+            "CLI launch requires offline Authenticode verification and an exact expected signer organization match. Current certificate revocation is not checked; this does not authenticate the analyzed file."
+        )
+    );
+    s
+}
+fn coverage_section(l: Lang, r: &Report) -> String {
+    let t = |ru, en| l.t(ru, en);
+    let mut s = format!(
+        "\n{}\n{}: {}.\n{}: {} {}. {}: {} / {} {}.\n",
+        t("ОБЪЁМ ПРОВЕРКИ", "INSPECTION COVERAGE"),
+        t("Формат по содержимому", "Content-identified format"),
+        match r.kind {
+            Kind::Pe => "Windows PE",
+            Kind::Mz => t("MZ; PE не подтверждён", "MZ; PE unconfirmed"),
+            Kind::Zip => t("ZIP / контейнер на базе ZIP", "ZIP / ZIP-based container"),
+            Kind::Pdf => "PDF",
+            Kind::Elf => "ELF",
+            Kind::Png => "PNG",
+            Kind::Jpeg => "JPEG",
+            Kind::Ole => t("OLE / MSI", "OLE / MSI"),
+            Kind::Text => t("Текст", "Text"),
+            Kind::Unknown => t("неизвестно", "unknown"),
+        },
+        t(
+            "SHA-256, распределение байтов и ограниченные строки",
+            "SHA-256, byte distribution and limited strings"
+        ),
+        r.size,
+        t("байт", "bytes"),
+        t("Префикс для структуры", "Structural prefix"),
+        r.inspected_prefix_bytes,
+        r.size,
+        t("байт", "bytes")
+    );
+    if let Some(pe) = &r.pe {
+        let _ = writeln!(
+            s,
+            "{}: {} {} · {} {}.",
+            t(
+                "Дополнительные чтения метаданных PE",
+                "Additional PE metadata reads"
+            ),
+            pe.additional_metadata_bytes,
+            t("байт", "bytes"),
+            pe.additional_metadata_reads,
+            t("операций", "operations")
+        );
+    }
+    let _ = writeln!(
+        s,
+        "{}",
+        t(
+            "Статический анализ не проверяет все функции программы и не наблюдает выполнение.",
+            "Static inspection does not examine every program function or observe execution."
+        )
+    );
+    s
+}
+fn recommendations(
+    l: Lang,
+    level: EvidenceLevel,
+    rep: Option<&Reputation>,
+    d: Defender,
+    c: Clam,
+    e: Eset,
+    w: DrWeb,
+) -> String {
+    let t = |ru, en| l.t(ru, en);
+    let mut s = format!("\n{}\n", t("РЕКОМЕНДАЦИИ", "RECOMMENDATIONS"));
+    let action = match level {
+        EvidenceLevel::KnownSample => t(
+            "Ограничить запуск. Дополнительная временная копия не требуется. При необходимости использовать карантин действующего антивируса; не создавать исключений.",
+            "Restrict execution. No additional temporary copy is required. Use installed-antivirus quarantine if appropriate; do not add exclusions.",
+        ),
+        EvidenceLevel::LocalDetection => t(
+            "Запуск не рекомендуется. Уточнить журнал движка, сообщившего об обнаружении, и использовать его карантин при необходимости. Повторное сканирование не требуется для первичных мер предосторожности.",
+            "Execution is not recommended. Consult the detecting engine's log and use its quarantine if appropriate. A repeat scan is not required for initial precautions.",
+        ),
+        EvidenceLevel::LocalAlert => t(
+            "Запуск отложить до уточнения кода в журнале Defender или ClamAV: предупреждение может означать сбой или лимит. Сохранять защиту активной без исключений.",
+            "Defer execution until the Defender or ClamAV log clarifies the code: an alert may represent a fault or limit. Keep protection active without exclusions.",
+        ),
+        EvidenceLevel::HistoricalMalicious | EvidenceLevel::HistoricalSuspicious => t(
+            "Запуск отложить. Проверить происхождение и дату внешней записи; при необходимости обратиться к доверенному антивирусу. Исторические метки не подтверждают текущую активность файла.",
+            "Defer execution. Verify the source and date of the external record; consult a trusted antivirus if necessary. Historical labels do not establish current file activity.",
+        ),
+        EvidenceLevel::Incomplete => t(
+            "Результат не подтверждён. Проверить доступность движка и причину сбоя; повторная проверка имеет смысл только после устранения причины. Запуск неизвестного файла отложить.",
+            "The result is unconfirmed. Check engine availability and the cause of failure; repeat only after resolving it. Defer execution of unknown files.",
+        ),
+        EvidenceLevel::StaticIndicators => t(
+            "Проверить происхождение файла, заявленного издателя и опубликованный контрольный хеш. При необходимости выполнить отдельную проверку доверенным антивирусом. Наблюдения сами по себе не доказывают вредоносность.",
+            "Verify the file's origin, claimed publisher and published checksum. Request a separate trusted antivirus scan if needed. Observations alone do not establish maliciousness.",
+        ),
+        EvidenceLevel::NoAlerts => t(
+            "Доступный результат без срабатываний не является разрешением на запуск. Для неизвестного файла рекомендуется проверить происхождение, издателя и контрольный хеш.",
+            "Available no-alert results are not permission to execute a file. Verify the origin, publisher and published checksum of unknown files.",
+        ),
+        EvidenceLevel::Insufficient => t(
+            "Проверить происхождение и издателя файла. Если остаются сомнения, выполнить отдельную проверку установленным антивирусом. Статического анализа недостаточно для разрешения запуска.",
+            "Verify the file's origin and publisher. If concerns remain, request a separate scan using installed antivirus. Static inspection is insufficient to authorize execution.",
+        ),
+    };
+    let _ = writeln!(s, "{action}");
+    if rep.is_some_and(|p| matches!(p.source, Source::Imported)) {
+        let _ = writeln!(
+            s,
+            "{}",
+            t(
+                "Импортированный JSON не удостоверен; его положительные и отрицательные метки следует сверить с исходным сервисом.",
+                "Imported JSON is unauthenticated; its positive and negative labels should be checked against the original service."
+            )
+        );
+    }
+    let tally = local_tally(d, c, e, w);
+    if tally.cleanup_failed > 0 {
+        let _ = writeln!(
+            s,
+            "{}",
+            t(
+                "ВНИМАНИЕ: временная копия может сохраняться после ошибки очистки. Открывать, переносить или запускать её не рекомендуется; следует обратиться к действующему антивирусу или администратору.",
+                "CAUTION: a cleanup failure can leave a temporary file behind. Opening, moving or executing it is not recommended; consult the installed antivirus or an administrator."
+            )
+        );
+    }
+    if tally.trust_unconfirmed > 0 {
+        let _ = writeln!(
+            s,
+            "{}",
+            t(
+                "Подлинность одного или нескольких CLI не подтверждена. Не обходить проверку издателя; восстановить утилиту из официального источника либо обратиться к администратору.",
+                "Publisher trust for one or more CLIs is unconfirmed. Do not bypass publisher verification; obtain the utility from the official vendor or consult an administrator."
+            )
+        );
+    }
+    if matches!(
+        level,
+        EvidenceLevel::KnownSample
+            | EvidenceLevel::LocalDetection
+            | EvidenceLevel::HistoricalMalicious
+    ) {
+        let _ = writeln!(
+            s,
+            "{}",
+            t(
+                "Если файл уже запускался и есть основания подозревать компрометацию, рекомендуется изоляция устройства от сети, полная проверка доверенным антивирусом, смена важных паролей и отзыв сессий с чистого устройства. Наличие ущерба этим отчётом не установлено.",
+                "If the file already ran and compromise is suspected, isolate the device from the network, perform a full trusted-antivirus scan, change important passwords and revoke sessions from a clean device. This report does not establish actual compromise."
+            )
+        );
+    }
+    let _ = writeln!(
+        s,
+        "{}",
+        t(
+            "FRACTURE не удаляет выбранный файл автоматически и не удостоверяет подлинность цифровой подписи.",
+            "FRACTURE does not automatically delete the selected file or authenticate digital signatures."
+        )
+    );
+    s
+}
+
 /// Independent offline signature-catalog diagnostics. No lookup leaves the process.
 pub fn describe_database(l: Lang) -> String {
     let t = |ru, en| l.t(ru, en);
@@ -394,6 +721,14 @@ fn public_signature_details(l: Lang, record: &crate::signatures::AdvisorySignatu
     use crate::signatures::{Classification as C, Evidence as E};
     let t = |ru, en| l.t(ru, en);
     let class = match record.classification {
+        C::InformationStealer => t(
+            "Похититель информации: может собирать данные пользователя и файлы; конкретные цели определяет исходная запись, а не факт запуска.",
+            "Information stealer: may collect user data and files; the source record describes the specific type, not proof of execution.",
+        ),
+        C::Destructive => t(
+            "Разрушительное вредоносное ПО: предназначено для повреждения или уничтожения данных. Это не обязательно вымогатель.",
+            "Destructive malware: intended to damage or erase data. It is not necessarily ransomware.",
+        ),
         C::Ransomware => t(
             "Вымогатель: может шифровать данные и нарушать их доступность.",
             "Ransomware: may encrypt data and disrupt availability.",
@@ -517,6 +852,16 @@ fn render_summary(
         }
     );
     s.push_str(&signature_check_line(l, r));
+    s.push_str(&engine_coverage(l, d, c, e, w));
+    s.push_str(&recommendations(
+        l,
+        level,
+        matching_reputation(r, rep),
+        d,
+        c,
+        e,
+        w,
+    ));
     if let Some(id) = known_sample_id(&r.sha256) {
         let _ = writeln!(
             s,
@@ -609,43 +954,6 @@ fn render_summary(
             "{}: {red} malicious, {amber} suspicious / {}. {provenance}",
             t("Загруженный внешний отчёт", "Loaded external report"),
             p.engines.len()
-        );
-    }
-    let _ = writeln!(
-        s,
-        "{}\n{}",
-        t("РЕКОМЕНДАЦИИ", "RECOMMENDATIONS"),
-        match level {
-            EvidenceLevel::KnownSample => t(
-                "Открытие и запуск файла не рекомендуются. Точное совпадение является достаточным основанием для ограничения запуска; дополнительная временная копия не требуется. Следует сохранять действующие средства защиты и не создавать исключения. При необходимости рекомендуется карантин средствами установленного антивируса. Автоматическое удаление выбранного файла не выполняется.",
-                "Opening or execution is not recommended. The exact match provides sufficient reason to restrict execution; no additional temporary copy is required. Existing security protection should remain active without exclusions. Quarantine through the installed antivirus is recommended if necessary. The selected file is not automatically deleted."
-            ),
-            EvidenceLevel::LocalDetection
-            | EvidenceLevel::LocalAlert
-            | EvidenceLevel::HistoricalMalicious
-            | EvidenceLevel::HistoricalSuspicious => t(
-                "До уточнения результата открытие и запуск файла не рекомендуются. Средства защиты следует сохранять активными, без исключений. Рекомендуется проверка установленным антивирусом; при обнаружении целесообразно применение карантина. Автоматическое удаление выбранного файла не выполняется.",
-                "Opening or execution is not recommended pending clarification. Security protection should remain active without exclusions. Scanning with the installed antivirus is recommended; quarantine is appropriate if a threat is detected. The selected file is not automatically deleted."
-            ),
-            _ => t(
-                "До установления происхождения запуск неизвестного файла не рекомендуется. Рекомендуется проверить источник и издателя; при необходимости выполнить отдельную проверку установленным антивирусом. FRACTURE не удостоверяет подлинность цифровой подписи и не удаляет выбранный файл автоматически.",
-                "Execution of an unknown file is not recommended until its origin is established. Verification of source and publisher and, if necessary, a separate scan by installed antivirus engines are recommended. FRACTURE does not authenticate digital signatures or automatically delete the selected file."
-            ),
-        }
-    );
-    if matches!(
-        level,
-        EvidenceLevel::KnownSample
-            | EvidenceLevel::LocalDetection
-            | EvidenceLevel::HistoricalMalicious
-    ) {
-        let _ = writeln!(
-            s,
-            "{}",
-            t(
-                "При наличии факта запуска и оснований подозревать компрометацию рекомендуется изоляция устройства от сети, полная проверка доверенным антивирусом, смена важных паролей и отзыв сессий с чистого устройства. Целесообразно обращение к администратору.",
-                "If execution has occurred and compromise is suspected, recommended measures include network isolation, a full scan with a trusted antivirus, changing important passwords and revoking sessions from a clean device, and consultation with an administrator."
-            )
         );
     }
     s
@@ -804,6 +1112,8 @@ pub fn render_indicators(l: Lang, r: &Report) -> String {
     }
     s.push_str(&filename_findings(l, r));
     s.push_str(&pe_metadata_limit_findings(l, r));
+    s.push_str(&import_function_findings(l, r, true));
+    s.push_str(&zip_local_findings(l, r, true));
     if has_structural_findings(r) {
         let _ = writeln!(
             s,
@@ -820,6 +1130,181 @@ pub fn render_indicators(l: Lang, r: &Report) -> String {
         t(
             "Перечисленные наблюдения не являются антивирусными обнаружениями. Совпадения строк не подтверждают фактическое поведение и не образуют самостоятельного заключения о вредоносности.",
             "These observations are not antivirus detections. String matches do not establish actual behavior or independently determine maliciousness."
+        )
+    );
+    s
+}
+
+fn import_class_label(l: Lang, c: ImportClass) -> &'static str {
+    match c {
+        ImportClass::Network => l.t("сеть", "network"),
+        ImportClass::Process => l.t("процессы", "processes"),
+        ImportClass::ProtectedData => l.t("защищённые данные", "protected data"),
+        ImportClass::Registry => l.t("реестр", "registry"),
+        ImportClass::FileOperations => l.t("файлы", "file operations"),
+    }
+}
+fn import_function_findings(l: Lang, r: &Report, detailed: bool) -> String {
+    let Some(pe) = &r.pe else {
+        return String::new();
+    };
+    let t = |ru, en| l.t(ru, en);
+    let f = &pe.import_functions;
+    let status = match f.status {
+        TableState::Absent => t("таблица не заявлена", "table not declared"),
+        TableState::Present => t("метаданные разобраны", "metadata parsed"),
+        TableState::OutsidePrefix => t("вне доступного диапазона", "outside available range"),
+        TableState::Malformed => t("структура некорректна", "malformed structure"),
+        TableState::LimitReached => t("достигнут предел разбора", "parsing limit reached"),
+        TableState::ReadError => t("ошибка чтения", "read error"),
+    };
+    let mut s = format!(
+        "{}: {status}. {}: {}; {}: {}; {}: {}.\n",
+        t("ИМПОРТ ФУНКЦИЙ PE", "PE FUNCTION IMPORTS"),
+        t("именных записей", "named entries"),
+        f.named_entries,
+        t("по ординалам", "ordinal entries"),
+        f.ordinal_entries,
+        t(
+            "библиотек без доступной таблицы поиска",
+            "libraries without lookup"
+        ),
+        f.libraries_without_lookup
+    );
+    for class in [
+        ImportClass::Network,
+        ImportClass::Process,
+        ImportClass::ProtectedData,
+        ImportClass::Registry,
+        ImportClass::FileOperations,
+    ] {
+        let n = f.observations.iter().filter(|x| x.class == class).count();
+        if n > 0 {
+            let _ = writeln!(s, "  • {}: {n}", import_class_label(l, class));
+        }
+    }
+    if f.libraries_without_lookup > 0 {
+        let _ = writeln!(
+            s,
+            "{}",
+            t(
+                "Для части библиотек независимая таблица поиска недоступна; связанная IAT не интерпретируется как надёжный список имён.",
+                "Some libraries lack an independent lookup table; a bound IAT is not treated as a reliable name list."
+            )
+        );
+    }
+    if detailed {
+        let _ = writeln!(
+            s,
+            "{}",
+            t(
+                "Ограничение разбора: до 128 библиотек и 512 именных/ординальных записей, общий лимит дополнительных чтений PE; показаны выбранные категории точных имён.",
+                "Parsing bounds: up to 128 libraries and 512 named/ordinal entries, shared PE extra-read budget; listed names are selected exact-name categories."
+            )
+        );
+    }
+    if detailed {
+        for obs in &f.observations {
+            let _ = writeln!(
+                s,
+                "  {}!{} — {}",
+                crate::analysis::sanitize_display(&obs.library, 96),
+                crate::analysis::sanitize_display(&obs.function, 128),
+                import_class_label(l, obs.class)
+            );
+        }
+    }
+    let _ = writeln!(
+        s,
+        "{}",
+        t(
+            "Это заявленные имена из таблицы импорта, а не произвольные совпадения строк. Они указывают на возможные зависимости, но не доказывают вызов функций. Динамическая загрузка и неизвестные имена могут быть не видны.",
+            "These are declared names from the import lookup table, not arbitrary string matches. They indicate possible dependencies, not observed API calls. Dynamically loaded or unknown names may be absent."
+        )
+    );
+    s
+}
+fn zip_local_findings(l: Lang, r: &Report, detailed: bool) -> String {
+    let Some(z) = &r.zip_inventory else {
+        return String::new();
+    };
+    let t = |ru, en| l.t(ru, en);
+    let v = &z.local_headers;
+    let directory_status = match z.status {
+        ZipStatus::Complete => t("каталог разобран", "directory parsed"),
+        ZipStatus::PartialLimit => t("частично, предел разбора", "partial, parsing limit"),
+        ZipStatus::UnsupportedZip64 => t("ZIP64 не поддерживается", "ZIP64 unsupported"),
+        ZipStatus::UnsupportedMultiDisk => t(
+            "многотомный ZIP не поддерживается",
+            "multi-disk ZIP unsupported",
+        ),
+        ZipStatus::UnsupportedDirectory => t(
+            "вариант каталога не поддерживается",
+            "directory variant unsupported",
+        ),
+        ZipStatus::Malformed => t("структура каталога некорректна", "directory malformed"),
+        ZipStatus::ReadError => t("ошибка чтения", "read error"),
+    };
+    let status = match v.status {
+        ZipLocalStatus::NotChecked => t("не проверялись", "not checked"),
+        ZipLocalStatus::Complete => t("проверка метаданных завершена", "metadata check complete"),
+        ZipLocalStatus::PartialLimit => t("частично, достигнут предел", "partial, limit reached"),
+        ZipLocalStatus::Inconsistent => t("обнаружены несоответствия", "inconsistencies observed"),
+        ZipLocalStatus::ReadError => t("ошибка чтения", "read error"),
+    };
+    let mut s = format!(
+        "{}: {directory_status}. {}: {}.\n{}: {status}. {}: {} / {}; {}: {}; {}: {}; {}: {}.\n",
+        t("Центральный каталог ZIP", "ZIP central directory"),
+        t("прочитано записей", "entries read"),
+        z.inspected_entries,
+        t("ЛОКАЛЬНЫЕ ЗАГОЛОВКИ ZIP", "ZIP LOCAL HEADERS"),
+        t("проверено записей", "entries checked"),
+        v.checked_entries,
+        z.inspected_entries,
+        t("согласованы", "consistent"),
+        v.consistent_entries,
+        t("несоответствия", "mismatches"),
+        v.mismatched_entries,
+        t("пересечения диапазонов", "overlapping ranges"),
+        v.overlapping_ranges
+    );
+    if v.checked_entries < z.inspected_entries {
+        let _ = writeln!(
+            s,
+            "{}",
+            t(
+                "Объём локальных проверок неполон, даже если уже выявлены несоответствия.",
+                "Local-header coverage is incomplete, even if inconsistencies have already been found."
+            )
+        );
+    }
+    let _ = writeln!(
+        s,
+        "{}: {}; {}: {}.",
+        t("Коллизии путей", "Path collisions"),
+        z.path_collisions,
+        t(
+            "Записи с большим заявленным расширением",
+            "Entries with high declared expansion"
+        ),
+        z.large_expansion_entries
+    );
+    if detailed || z.path_collisions > 0 || z.large_expansion_entries > 0 {
+        let _ = writeln!(
+            s,
+            "{}",
+            t(
+                "Коллизии по ASCII-регистру и нормализации разделителей; большое расширение — от 16 МиБ и 100:1 либо нулевой сжатый размер. Это не доказательство ZIP-бомбы.",
+                "Collisions use ASCII case folding and separator normalization; high expansion means at least 16 MiB and a ratio of 100:1 or a zero compressed size. This does not establish a ZIP bomb."
+            )
+        );
+    }
+    let _ = writeln!(
+        s,
+        "{}",
+        t(
+            "Только сопоставление метаданных, включая поля CRC там, где они доступны. Данные не распаковывались, CRC содержимого и дескрипторы данных не проверялись; пересечения относятся к диапазонам записей. Безопасность извлечения не подтверждена.",
+            "Metadata consistency only, including available CRC fields. Contents were not decompressed, payload CRC and data descriptors were not checked; overlaps refer to entry ranges. Safe extraction is not established."
         )
     );
     s
@@ -845,12 +1330,12 @@ fn disassembly_findings(l: Lang, r: &Report, detailed: bool) -> String {
     }
     let status = match report.status {
         D::Available if report.instructions.is_empty() => t(
-            "окно получено, ни одной инструкции не декодировано",
-            "window available, no instruction decoded",
+            "окно получено, ни одной корректной инструкции не декодировано",
+            "window available, no valid instruction decoded",
         ),
         D::Available => t(
-            "ограниченное окно инструкций декодировано",
-            "bounded instruction window decoded",
+            "получены инструкции из ограниченного окна",
+            "instructions decoded from a bounded window",
         ),
         D::UnsupportedArchitecture => t(
             "архитектура или разрядность не поддерживается",
@@ -888,12 +1373,12 @@ fn disassembly_findings(l: Lang, r: &Report, detailed: bool) -> String {
         };
         let _ = writeln!(
             out,
-            "{} / {} {}; {} {}. {}: {stop}.",
+            "{} / {} {}; {}: {}. {}: {stop}.",
             report.decoded_bytes,
             report.window_bytes,
             t("байт декодировано", "bytes decoded"),
+            t("Инструкций", "Instructions"),
             report.instructions.len(),
-            t("инструкций", "instructions"),
             t("Причина остановки", "Stop reason")
         );
         if detailed {
@@ -1025,12 +1510,12 @@ fn disassembly_findings(l: Lang, r: &Report, detailed: bool) -> String {
                 };
                 let _ = writeln!(
                     out,
-                    "    {} / {} {}; {} {}. {}: {stop}.",
+                    "    {} / {} {}; {}: {}. {}: {stop}.",
                     sample.decoded_bytes,
                     sample.window_bytes,
                     t("байт декодировано", "bytes decoded"),
+                    t("Инструкций", "Instructions"),
                     sample.instructions.len(),
-                    t("инструкций", "instructions"),
                     t("Причина остановки", "Stop reason")
                 );
                 for obs in sample
@@ -1067,6 +1552,24 @@ fn disassembly_findings(l: Lang, r: &Report, detailed: bool) -> String {
             )
         );
     }
+    let count_valid = usize::from(!report.instructions.is_empty())
+        + report
+            .section_samples
+            .iter()
+            .filter(|sample| !sample.entry_reused && !sample.instructions.is_empty())
+            .count();
+    let _ = writeln!(
+        out,
+        "{}: {count_valid}. {}",
+        t(
+            "Окон с декодированными инструкциями (повтор точки входа исключён)",
+            "Windows with decoded instructions (exact entry reuse excluded)"
+        ),
+        t(
+            "Количество окон и мнемоники не являются признаком безопасности или вредоносности.",
+            "Window counts and mnemonics are not indicators of safety or maliciousness."
+        )
+    );
     let _ = writeln!(
         out,
         "{}",
@@ -1169,6 +1672,16 @@ pub fn render_overview(
         }
     );
     s.push_str(&signature_check_line(l, r));
+    s.push_str(&engine_coverage(l, d, c, e, w));
+    s.push_str(&recommendations(
+        l,
+        level,
+        matching_reputation(r, rep),
+        d,
+        c,
+        e,
+        w,
+    ));
     if let Some(id) = known_sample_id(&r.sha256) {
         let _ = writeln!(
             s,
@@ -1251,6 +1764,10 @@ pub fn render_overview(
                 "Scan not requested; this does not mean Windows protection is disabled."
             ),
             Defender::Unavailable => unavailable,
+            Defender::TrustUnconfirmed => t(
+                "Подлинность издателя CLI не подтверждена; сканер не запускался",
+                "CLI publisher trust not confirmed; scanner was not launched"
+            ),
             Defender::NoAlert => no_alert,
             Defender::AlertOrFailure => t(
                 "Код 2: возможное обнаружение или сбой",
@@ -1263,6 +1780,10 @@ pub fn render_overview(
         match c {
             Clam::NotRun => not_requested,
             Clam::Unavailable => unavailable,
+            Clam::TrustUnconfirmed => t(
+                "Подлинность издателя CLI не подтверждена; сканер не запускался",
+                "CLI publisher trust not confirmed; scanner was not launched"
+            ),
             Clam::NoAlert => no_alert,
             Clam::Detected => t(
                 "Срабатывание или превышен лимит",
@@ -1275,6 +1796,10 @@ pub fn render_overview(
         match e {
             Eset::NotRun => not_requested,
             Eset::Unavailable => unavailable,
+            Eset::TrustUnconfirmed => t(
+                "Подлинность издателя CLI не подтверждена; сканер не запускался",
+                "CLI publisher trust not confirmed; scanner was not launched"
+            ),
             Eset::NoAlert => no_alert,
             Eset::Detected => t(
                 "Обнаружение сообщено движком; уточнение по его журналу",
@@ -1292,6 +1817,10 @@ pub fn render_overview(
         match w {
             DrWeb::NotRun => not_requested,
             DrWeb::Unavailable => unavailable,
+            DrWeb::TrustUnconfirmed => t(
+                "Подлинность издателя CLI не подтверждена; сканер не запускался",
+                "CLI publisher trust not confirmed; scanner was not launched"
+            ),
             DrWeb::NoAlert => t(
                 "Нет срабатывания в пределах проверки; не гарантия безопасности",
                 "No alert within scan limits; not a safety guarantee"
@@ -1368,6 +1897,22 @@ pub fn render_overview(
                     ),
                 }
             );
+            let date = match p.timestamp_status {
+                TimestampStatus::Reported => p
+                    .analyzed_unix
+                    .and_then(|v| u64::try_from(v).ok())
+                    .and_then(utc_timestamp),
+                _ => None,
+            };
+            let _ = writeln!(
+                s,
+                "{}: {}.",
+                t(
+                    "Дата внешнего анализа (UTC)",
+                    "External analysis date (UTC)"
+                ),
+                date.unwrap_or_else(|| t("не подтверждена", "unconfirmed").into())
+            );
             // Show a few actual vendor entries, retaining raw labels. Never count
             // the different labels as distinct viruses. Full render has every entry.
             for entry in p
@@ -1414,6 +1959,7 @@ pub fn render_overview(
             }
         }
     }
+    s.push_str(&coverage_section(l, r));
     let _ = writeln!(
         s,
         "\n{}",
@@ -1454,6 +2000,8 @@ pub fn render_overview(
     }
     s.push_str(&filename_findings(l, r));
     s.push_str(&pe_metadata_limit_findings(l, r));
+    s.push_str(&import_function_findings(l, r, false));
+    s.push_str(&zip_local_findings(l, r, false));
     s.push_str(&disassembly_findings(l, r, false));
     if let Some(pe) = &r.pe {
         if !matches!(
@@ -1504,32 +2052,10 @@ pub fn render_overview(
     );
     let _ = writeln!(
         s,
-        "\n{}\n{}",
-        t("РЕКОМЕНДАЦИИ", "RECOMMENDATIONS"),
-        match level {
-            EvidenceLevel::KnownSample => t(
-                "Запуск не рекомендуется. Дополнительная временная копия не требуется. При необходимости целесообразен карантин средствами действующего антивируса. При подозрении на компрометацию после запуска рекомендуются изоляция сети, полная проверка и изменение паролей с чистого устройства.",
-                "Execution is not recommended. No additional temporary copy is required. Antivirus quarantine is appropriate if necessary. If compromise is suspected following execution, network isolation, a full scan and password changes from a clean device are recommended."
-            ),
-            EvidenceLevel::LocalDetection
-            | EvidenceLevel::LocalAlert
-            | EvidenceLevel::HistoricalMalicious
-            | EvidenceLevel::HistoricalSuspicious => t(
-                "Запуск не рекомендуется до уточнения результата. Средства защиты следует сохранять активными; при обнаружении целесообразен карантин.",
-                "Execution is not recommended pending clarification. Security protection should remain active; quarantine is appropriate if a threat is detected."
-            ),
-            _ => t(
-                "Рекомендуется проверка источника и издателя, при необходимости — отдельное сканирование установленным антивирусом.",
-                "Verification of the source and publisher, and a separate scan by the installed antivirus if necessary, are recommended."
-            ),
-        }
-    );
-    let _ = writeln!(
-        s,
         "{}",
         t(
-            "FRACTURE не удаляет выбранный файл автоматически. Полные метаданные и исходные метки движков доступны в расширенном отчёте.",
-            "FRACTURE does not automatically delete the selected file. Complete metadata and raw vendor labels remain in the detailed report."
+            "Полные метаданные и исходные метки движков доступны в расширенном отчёте.",
+            "Complete metadata and raw vendor labels remain in the detailed report."
         )
     );
     s
@@ -1561,11 +2087,15 @@ pub fn render(
             "Составной документ OLE / MSI",
             "Compound OLE document / MSI",
         ),
-        Kind::Text => t("Текст UTF-8", "UTF-8 text"),
+        Kind::Text => t(
+            "Текст (UTF-8 / UTF-16 с BOM)",
+            "Text (UTF-8 / BOM-marked UTF-16)",
+        ),
         Kind::Unknown => t("Неизвестно", "Unknown"),
     };
     s.push_str(&report_preamble(l, r));
     s.push_str(&render_summary(l, r, rep, d, c, e, w));
+    s.push_str(&coverage_section(l, r));
     s.push_str(&render_indicators(l, r));
     let _ = writeln!(
         s,
@@ -1575,6 +2105,10 @@ pub fn render(
             Defender::NotRun => t(
                 "Проверка не запрошена: отдельное сканирование Microsoft Defender в рамках анализа данного файла не инициировалось. Из этого статуса не следует, что системная защита Windows отключена или что файл безопасен.",
                 "Scan not requested: a separate Microsoft Defender scan was not initiated for this file. This status does not indicate that Windows protection is disabled or that the file is safe."
+            ),
+            Defender::TrustUnconfirmed => t(
+                "Подлинность издателя CLI не подтверждена; сканер не запускался",
+                "CLI publisher trust not confirmed; scanner was not launched"
             ),
             Defender::Unavailable => t(
                 "локальная утилита недоступна; результата проверки нет",
@@ -1610,13 +2144,17 @@ pub fn render(
                 "Проверка не запрошена: отдельное сканирование данного файла не инициировалось",
                 "Scan not requested: no separate scan was initiated for this file"
             ),
+            Clam::TrustUnconfirmed => t(
+                "Подлинность издателя CLI не подтверждена; сканер не запускался",
+                "CLI publisher trust not confirmed; scanner was not launched"
+            ),
             Clam::Unavailable => t(
                 "установленный движок не найден или недоступен; результата нет",
                 "installed engine not found or unavailable; no scan result"
             ),
             Clam::NoAlert => t(
-                "сканирование завершено, угрозы не обнаружены",
-                "scan completed, no threats detected"
+                "движок не сообщил о срабатывании в пределах проверки; безопасность не подтверждена",
+                "engine reported no alert within the scan scope; safety is not established"
             ),
             Clam::Detected => t(
                 "срабатывание движка или превышение лимита",
@@ -1643,6 +2181,10 @@ pub fn render(
             Eset::NotRun => t(
                 "Проверка не запрошена: отдельное сканирование данного файла не инициировалось",
                 "Scan not requested: no separate scan was initiated for this file"
+            ),
+            Eset::TrustUnconfirmed => t(
+                "Подлинность издателя CLI не подтверждена; сканер не запускался",
+                "CLI publisher trust not confirmed; scanner was not launched"
             ),
             Eset::Unavailable => t(
                 "локальный CLI-движок недоступен; результата нет",
@@ -1681,6 +2223,10 @@ pub fn render(
             DrWeb::NotRun => t(
                 "Проверка не запрошена: отдельное сканирование данного файла не инициировалось",
                 "Scan not requested: no separate scan was initiated for this file"
+            ),
+            DrWeb::TrustUnconfirmed => t(
+                "Подлинность издателя CLI не подтверждена; сканер не запускался",
+                "CLI publisher trust not confirmed; scanner was not launched"
             ),
             DrWeb::Unavailable => t(
                 "Совместимый локальный Console Scanner v12 недоступен; результата проверки нет",
@@ -1827,10 +2373,10 @@ pub fn render(
                 let _ = writeln!(
                     s,
                     "  {}: {desc}{}",
-                    e.name,
+                    crate::analysis::sanitize_display(&e.name, 160),
                     e.result
                         .as_ref()
-                        .map(|x| format!(" ({x})"))
+                        .map(|x| format!(" ({})", crate::analysis::sanitize_display(x, 240)))
                         .unwrap_or_default()
                 );
                 if matches!(e.category, Category::Malicious | Category::Suspicious) {
@@ -2584,6 +3130,245 @@ mod tests {
         r
     }
     #[test]
+    fn trust_block_is_never_scan_success_and_remediation_is_early() {
+        let r = harmless_report();
+        let tally = local_tally(
+            Defender::TrustUnconfirmed,
+            Clam::NoAlert,
+            Eset::NotRun,
+            DrWeb::CleanupFailed,
+        );
+        assert_eq!(tally.trust_unconfirmed, 1);
+        assert_eq!(tally.no_alert, 1);
+        assert_eq!(tally.not_requested, 1);
+        assert_eq!(tally.cleanup_failed, 1);
+        assert_eq!(tally.detected, 0);
+        for l in [Lang::Ru, Lang::En] {
+            for report in [
+                render(
+                    l,
+                    &r,
+                    None,
+                    Defender::TrustUnconfirmed,
+                    Clam::TrustUnconfirmed,
+                    Eset::TrustUnconfirmed,
+                    DrWeb::TrustUnconfirmed,
+                ),
+                render_overview(
+                    l,
+                    &r,
+                    None,
+                    Defender::TrustUnconfirmed,
+                    Clam::TrustUnconfirmed,
+                    Eset::TrustUnconfirmed,
+                    DrWeb::TrustUnconfirmed,
+                ),
+            ] {
+                assert!(report.contains(EvidenceLevel::Incomplete.headline(l)));
+                assert_eq!(
+                    report
+                        .matches(l.t("сканер не запускался", "scanner was not launched"))
+                        .count(),
+                    4
+                );
+                assert!(report.contains(l.t(
+                    "Актуальный отзыв сертификата не проверяется",
+                    "Current certificate revocation is not checked"
+                )));
+                assert!(
+                    report.find(l.t("РЕКОМЕНДАЦИИ", "RECOMMENDATIONS")).unwrap()
+                        < report
+                            .find(l.t("РЕЗУЛЬТАТЫ АНТИВИРУСНОЙ ПРОВЕРКИ", "ANTIVIRUS RESULTS"))
+                            .unwrap()
+                );
+            }
+        }
+    }
+    #[test]
+    fn imported_negative_cannot_raise_headline_and_live_positive_outranks_ambiguous_code() {
+        let r = harmless_report();
+        let mut rep = Reputation {
+            source: Source::Imported,
+            sha256: r.sha256.clone(),
+            analyzed_unix: None,
+            timestamp_status: TimestampStatus::Missing,
+            engines: vec![crate::reputation::Engine {
+                name: "Test".into(),
+                category: Category::Undetected,
+                result: None,
+            }],
+        };
+        let assess = |p: &Reputation, d: Defender| {
+            assessment_level(&r, Some(p), d, Clam::NotRun, Eset::NotRun, DrWeb::NotRun)
+        };
+        assert_eq!(assess(&rep, Defender::NotRun), EvidenceLevel::Insufficient);
+        rep.source = Source::VirusTotal;
+        assert_eq!(assess(&rep, Defender::NotRun), EvidenceLevel::NoAlerts);
+        rep.engines[0].category = Category::Malicious;
+        assert_eq!(
+            assess(&rep, Defender::AlertOrFailure),
+            EvidenceLevel::HistoricalMalicious
+        );
+        rep.source = Source::Imported;
+        assert_eq!(
+            assess(&rep, Defender::AlertOrFailure),
+            EvidenceLevel::LocalAlert
+        );
+    }
+
+    #[test]
+    fn parsed_import_categories_are_declared_dependencies_not_a_detection() {
+        let mut r = harmless_report();
+        let mut bytes = vec![0u8; 0x400];
+        bytes[..2].copy_from_slice(b"MZ");
+        bytes[0x3c..0x40].copy_from_slice(&0x80u32.to_le_bytes());
+        bytes[0x80..0x84].copy_from_slice(b"PE\0\0");
+        for (at, value) in [
+            (0x84, 0x8664u16),
+            (0x86, 1),
+            (0x94, 240),
+            (0x96, 2),
+            (0x98, 0x20b),
+            (0x98 + 68, 3),
+        ] {
+            bytes[at..at + 2].copy_from_slice(&value.to_le_bytes());
+        }
+        for (at, value) in [
+            (0x98 + 32, 0x1000u32),
+            (0x98 + 36, 0x200),
+            (0x98 + 56, 0x2000),
+            (0x98 + 60, 0x200),
+            (0x98 + 240 + 8, 0x180),
+            (0x98 + 240 + 12, 0x1000),
+            (0x98 + 240 + 16, 0x200),
+            (0x98 + 240 + 20, 0x200),
+            (0x98 + 240 + 36, 0x60000020),
+        ] {
+            bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        let mut pe = crate::analysis::parse_pe_detailed(&bytes, bytes.len() as u64).unwrap();
+        pe.import_functions = crate::analysis::PeImportFunctions {
+            status: TableState::Present,
+            named_entries: 2,
+            ordinal_entries: 1,
+            libraries_without_lookup: 1,
+            observations: vec![crate::analysis::ImportObservation {
+                library: "WINHTTP.dll".into(),
+                function: "WinHttpOpen".into(),
+                class: ImportClass::Network,
+            }],
+        };
+        r.pe = Some(pe);
+        assert_eq!(
+            assessment_level(
+                &r,
+                None,
+                Defender::NotRun,
+                Clam::NotRun,
+                Eset::NotRun,
+                DrWeb::NotRun
+            ),
+            EvidenceLevel::Insufficient
+        );
+        for l in [Lang::Ru, Lang::En] {
+            let full = render(
+                l,
+                &r,
+                None,
+                Defender::NotRun,
+                Clam::NotRun,
+                Eset::NotRun,
+                DrWeb::NotRun,
+            );
+            let brief = render_overview(
+                l,
+                &r,
+                None,
+                Defender::NotRun,
+                Clam::NotRun,
+                Eset::NotRun,
+                DrWeb::NotRun,
+            );
+            assert!(
+                full.contains("WINHTTP.dll!WinHttpOpen")
+                    && !brief.contains("WINHTTP.dll!WinHttpOpen")
+            );
+            for text in [brief, full] {
+                assert!(text.contains(l.t("ИМПОРТ ФУНКЦИЙ PE", "PE FUNCTION IMPORTS")));
+                assert!(
+                    text.contains(l.t("не доказывают вызов функций", "not observed API calls"))
+                );
+                assert!(text.contains(l.t(
+                    "библиотек без доступной таблицы поиска: 1",
+                    "libraries without lookup: 1"
+                )));
+            }
+        }
+    }
+
+    #[test]
+    fn zip_local_inconsistency_and_incomplete_coverage_are_distinct() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip = dir.path().join("empty.zip");
+        let mut bytes = b"PK\x05\x06".to_vec();
+        bytes.extend([0u8; 18]);
+        std::fs::write(&zip, bytes).unwrap();
+        let mut r = crate::analysis::inspect(&zip).unwrap();
+        let z = r.zip_inventory.as_mut().unwrap();
+        z.inspected_entries = 3;
+        z.local_headers.status = ZipLocalStatus::Inconsistent;
+        z.local_headers.checked_entries = 2;
+        z.local_headers.consistent_entries = 1;
+        z.local_headers.mismatched_entries = 1;
+        z.path_collisions = 1;
+        z.large_expansion_entries = 1;
+        assert_eq!(
+            assessment_level(
+                &r,
+                None,
+                Defender::NotRun,
+                Clam::NotRun,
+                Eset::NotRun,
+                DrWeb::NotRun
+            ),
+            EvidenceLevel::StaticIndicators
+        );
+        for l in [Lang::Ru, Lang::En] {
+            for text in [
+                render(
+                    l,
+                    &r,
+                    None,
+                    Defender::NotRun,
+                    Clam::NotRun,
+                    Eset::NotRun,
+                    DrWeb::NotRun,
+                ),
+                render_overview(
+                    l,
+                    &r,
+                    None,
+                    Defender::NotRun,
+                    Clam::NotRun,
+                    Eset::NotRun,
+                    DrWeb::NotRun,
+                ),
+            ] {
+                assert!(text.contains(l.t(
+                    "Объём локальных проверок неполон",
+                    "Local-header coverage is incomplete"
+                )));
+                assert!(text.contains(l.t("Коллизии путей: 1", "Path collisions: 1")));
+                assert!(text.contains(l.t(
+                    "не доказательство ZIP-бомбы",
+                    "does not establish a ZIP bomb"
+                )));
+                assert!(text.contains(l.t("CRC содержимого", "payload CRC")));
+            }
+        }
+    }
+
+    #[test]
     fn public_signature_provenance_and_no_fabricated_av_count() {
         let digest = "0b5b31af5956158bfbd14f6cbf4f1bca23c5d16a40dbf3758f3289146c565f43";
         let r = report_with_hash(digest);
@@ -2642,7 +3427,14 @@ mod tests {
                 );
             }
             let db = describe_database(l);
-            assert!(db.contains("2026.12.31.2") && db.contains("100") && db.contains("96"));
+            let catalog = crate::signatures::catalog().unwrap();
+            assert!(db.contains(catalog.version()));
+            assert!(
+                db.contains(
+                    &(catalog.count() + crate::signatures::LEGACY_HASHES.len()).to_string()
+                )
+            );
+            assert!(db.contains(&catalog.count().to_string()));
             let harmless = harmless_report();
             let brief = render_overview(
                 l,

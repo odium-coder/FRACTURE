@@ -413,7 +413,7 @@ fn preflight_parent(target: &Path) -> io::Result<PathBuf> {
 }
 fn current_destination(p: &Path) -> io::Result<()> {
     if !p.to_str().is_some_and(core::valid_install_destination) {
-        return Err(err("Choose a new separate FRACTURE-v056 folder"));
+        return Err(err("Choose a new separate FRACTURE-v060 folder"));
     }
     local_tree(p)?;
     preflight_parent(p)?;
@@ -497,7 +497,7 @@ fn registry_exists(key: &str) -> io::Result<bool> {
 fn def_registration() -> io::Result<bool> {
     registry_exists(THIS_KEY)
 }
-fn register(target: &Path) -> io::Result<()> {
+fn register(target: &Path, installed_bytes: u64) -> io::Result<()> {
     let mut h: HKEY = null_mut();
     let mut disposition = 0;
     let k = wide(THIS_KEY);
@@ -521,7 +521,7 @@ fn register(target: &Path) -> io::Result<()> {
         unsafe {
             RegCloseKey(h);
         }
-        return Err(err("FRACTURE v0.5.6 is already registered"));
+        return Err(err("FRACTURE v0.6.0 is already registered"));
     }
     let path = target.to_string_lossy();
     let cmd = format!("\"{}\" --uninstall", target.join("Uninstall.exe").display());
@@ -544,6 +544,25 @@ fn register(target: &Path) -> io::Result<()> {
             Err(io::Error::from_raw_os_error(c as i32))
         }
     };
+    let write_dword = |name: &str, value: u32| -> io::Result<()> {
+        let name = wide(name);
+        let bytes = value.to_le_bytes();
+        let code = unsafe {
+            RegSetValueExW(
+                h,
+                name.as_ptr(),
+                0,
+                REG_DWORD,
+                bytes.as_ptr(),
+                bytes.len() as u32,
+            )
+        };
+        if code == ERROR_SUCCESS {
+            Ok(())
+        } else {
+            Err(io::Error::from_raw_os_error(code as i32))
+        }
+    };
     let result = (|| {
         write("DisplayName", DISPLAY_NAME)?;
         write("DisplayVersion", VERSION)?;
@@ -553,6 +572,12 @@ fn register(target: &Path) -> io::Result<()> {
         write(
             "DisplayIcon",
             &target.join("FRACTURE.exe").to_string_lossy(),
+        )?;
+        write_dword("NoModify", 1)?;
+        write_dword("NoRepair", 1)?;
+        write_dword(
+            "EstimatedSize",
+            (installed_bytes.div_ceil(1024)).min(u32::MAX as u64) as u32,
         )?;
         Ok(())
     })();
@@ -686,6 +711,9 @@ fn detect_one(key: &'static str) -> Option<Old> {
             .map(PathBuf::from)
     };
     let owned = path.as_ref().and_then(|p| {
+        if !core::legacy_removal_allowed(key, &version) {
+            return None; // Protected modern releases are read-only registrations.
+        }
         if !display.starts_with("FRACTURE")
             || !expect_reg(key, "Publisher", "Odium")
             || !expect_reg(
@@ -756,7 +784,7 @@ pub fn pick_folder(hwnd: HWND) -> Option<PathBuf> {
 pub fn check_destination(path: &Path) -> io::Result<()> {
     if def_registration()? {
         return Err(err(
-            "FRACTURE v0.5.6 is already registered; remove it through Windows Apps first",
+            "FRACTURE v0.6.0 is already registered; remove it through Windows Apps first",
         ));
     }
     if pending_journal()?.is_some() {
@@ -784,14 +812,22 @@ fn link_targets(path: &Path, exe: &Path) -> bool {
         f().unwrap_or(false)
     }
 }
+fn require_missing_link(path: &Path) -> io::Result<()> {
+    if core::path_absent(path)? {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "A shortcut with this name already exists",
+        ))
+    }
+}
 fn create_shortcut(folder: &Path, exe: &Path) -> io::Result<PathBuf> {
     let _pins = pin_tree(folder, true, false)?;
     let dest = folder.join(SHORTCUT);
-    if fs::symlink_metadata(&dest).is_ok() {
-        return Err(err("A shortcut with this name already exists"));
-    }
+    require_missing_link(&dest)?;
     let stage = tempfile::Builder::new()
-        .prefix(".fracture-v056-link-")
+        .prefix(".fracture-v060-link-")
         .tempdir_in(folder)?
         .keep();
     let linkpath = stage.join("new.lnk");
@@ -813,9 +849,7 @@ fn create_shortcut(folder: &Path, exe: &Path) -> io::Result<PathBuf> {
     if !link_targets(&linkpath, exe) {
         return Err(err("Shortcut verification failed"));
     }
-    if dest.exists() {
-        return Err(err("Shortcut appeared during setup"));
-    }
+    require_missing_link(&dest)?;
     core::rename_no_replace(&linkpath, &dest)?;
     let _ = fs::remove_dir(&stage);
     Ok(dest)
@@ -823,7 +857,7 @@ fn create_shortcut(folder: &Path, exe: &Path) -> io::Result<PathBuf> {
 fn remove_matching_link(folder: &Path, name: &str, exe: &Path) -> io::Result<()> {
     let _pins = pin_tree(folder, true, false)?;
     let p = folder.join(name);
-    if !p.exists() {
+    if core::path_absent(&p)? {
         return Ok(());
     }
     if !link_targets(&p, exe) {
@@ -832,7 +866,7 @@ fn remove_matching_link(folder: &Path, name: &str, exe: &Path) -> io::Result<()>
     fs::remove_file(p)
 }
 fn remove_old(old: &Old) -> io::Result<()> {
-    // v0.4 and v0.5.0–0.5.4 are deliberately read-only in this release. No previous native executable
+    // v0.4 and v0.5.0–0.5.6 are deliberately read-only in this release. No previous native executable
     // is launched; only opt-in exact-file removal of independently known v0.1–v0.3.
     if !core::legacy_removal_allowed(old.key, &old.version) || !old.removable() {
         return Err(err("This previous release is preserved"));
@@ -968,7 +1002,7 @@ fn write_log(lines: &[String]) -> Option<PathBuf> {
     let folder = known(&FOLDERID_LocalAppData).ok()?;
     let _pins = pin_tree(&folder, true, false).ok()?;
     let mut log = tempfile::Builder::new()
-        .prefix("FRACTURE-v056-setup-")
+        .prefix("FRACTURE-v060-setup-")
         .suffix(".log")
         .tempfile_in(folder)
         .ok()?;
@@ -987,7 +1021,7 @@ pub fn install(
     progress(12, "verified");
     if def_registration()? {
         return Err(err(
-            "FRACTURE v0.5.6 is already registered. Uninstall it through Windows Apps first.",
+            "FRACTURE v0.6.0 is already registered. Uninstall it through Windows Apps first.",
         ));
     }
     current_destination(&o.target)?;
@@ -1016,9 +1050,7 @@ pub fn install(
     let mut _link_pins = Vec::new();
     for folder in desktop.iter().chain(start.iter()) {
         _link_pins.push(pin_tree(folder, true, false)?);
-        if folder.join(SHORTCUT).exists() {
-            return Err(err("A FRACTURE v0.5.6 shortcut already exists"));
-        }
+        require_missing_link(&folder.join(SHORTCUT))?;
     }
     progress(28, "staging");
     let language = o.lang.code().as_bytes();
@@ -1066,7 +1098,10 @@ pub fn install(
         for folder in desktop.iter().chain(start.iter()) {
             links.push(create_shortcut(folder, &exe)?);
         }
-        register(&o.target)
+        register(
+            &o.target,
+            files.iter().map(|(_, data, _)| data.len() as u64).sum(),
+        )
     })();
     if let Err(e) = created {
         let mut leftovers = false;
@@ -1133,7 +1168,7 @@ pub fn install(
 
 pub fn validate_uninstall(path: &Path) -> io::Result<(Manifest, Vec<Owned>)> {
     if !path.to_str().is_some_and(core::valid_install_destination) {
-        return Err(err("Not a dedicated FRACTURE-v056 folder"));
+        return Err(err("Not a dedicated FRACTURE-v060 folder"));
     }
     local_tree(path)?;
     let parent = path
@@ -1151,8 +1186,13 @@ pub fn validate_uninstall(path: &Path) -> io::Result<(Manifest, Vec<Owned>)> {
         || !expect_reg(THIS_KEY, "DisplayVersion", VERSION)
         || !expect_reg(THIS_KEY, "InstallLocation", &path.to_string_lossy())
         || !expect_reg(THIS_KEY, "Publisher", "Odium")
+        || !expect_reg(
+            THIS_KEY,
+            "UninstallString",
+            &format!("\"{}\" --uninstall", path.join("Uninstall.exe").display()),
+        )
     {
-        return Err(err("Not a registered FRACTURE v0.5.6 installation"));
+        return Err(err("Not a registered FRACTURE v0.6.0 installation"));
     }
     let json = core::read_bounded(&path.join("installation.json"))?;
     let manifest: Manifest = serde_json::from_slice(&json).map_err(io::Error::other)?;

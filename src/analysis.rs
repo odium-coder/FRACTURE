@@ -133,6 +133,41 @@ pub struct PeSection {
     /// Only present if this section's complete raw range is in the bounded prefix.
     pub entropy_hundredths: Option<u16>,
 }
+/// Exact declared API names from the import lookup table, not evidence of calls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImportClass {
+    Network,
+    Process,
+    ProtectedData,
+    Registry,
+    FileOperations,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ImportObservation {
+    pub library: String,
+    pub function: String,
+    pub class: ImportClass,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PeImportFunctions {
+    pub status: TableState,
+    pub named_entries: u32,
+    pub ordinal_entries: u32,
+    pub libraries_without_lookup: u32,
+    pub observations: Vec<ImportObservation>,
+}
+impl PeImportFunctions {
+    fn new(status: TableState) -> Self {
+        Self {
+            status,
+            named_entries: 0,
+            ordinal_entries: 0,
+            libraries_without_lookup: 0,
+            observations: Vec::new(),
+        }
+    }
+}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Pe {
     pub machine: u16,
@@ -156,6 +191,7 @@ pub struct Pe {
     pub certificate_range: Option<(u32, u32)>,
     pub import_state: TableState,
     pub import_libraries: Vec<String>,
+    pub import_functions: PeImportFunctions,
     pub timestamp: u32,
     pub size_of_image: u32,
     pub aslr_declared: bool,
@@ -197,6 +233,34 @@ pub struct ZipEntry {
     pub executable_suffix: bool,
     pub approximate_name: bool,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ZipLocalStatus {
+    NotChecked,
+    Complete,
+    PartialLimit,
+    Inconsistent,
+    ReadError,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ZipLocalChecks {
+    pub status: ZipLocalStatus,
+    pub checked_entries: u32,
+    pub consistent_entries: u32,
+    pub mismatched_entries: u32,
+    pub overlapping_ranges: u32,
+}
+impl ZipLocalChecks {
+    fn new() -> Self {
+        Self {
+            status: ZipLocalStatus::NotChecked,
+            checked_entries: 0,
+            consistent_entries: 0,
+            mismatched_entries: 0,
+            overlapping_ranges: 0,
+        }
+    }
+}
 #[derive(Clone, Debug, Serialize)]
 pub struct ZipInventory {
     pub status: ZipStatus,
@@ -211,6 +275,11 @@ pub struct ZipInventory {
     pub approximate_names: u32,
     pub directories: u32,
     pub displayed_entries: Vec<ZipEntry>,
+    pub local_headers: ZipLocalChecks,
+    /// Collisions by conservative ASCII case folding and slash normalization.
+    pub path_collisions: u32,
+    /// Declared >= 16 MiB uncompressed AND >=100:1 expansion, or zero compressed.
+    pub large_expansion_entries: u32,
 }
 impl ZipInventory {
     fn new(status: ZipStatus) -> Self {
@@ -227,6 +296,9 @@ impl ZipInventory {
             approximate_names: 0,
             directories: 0,
             displayed_entries: Vec::new(),
+            local_headers: ZipLocalChecks::new(),
+            path_collisions: 0,
+            large_expansion_entries: 0,
         }
     }
 }
@@ -743,8 +815,21 @@ pub fn parse_pe_detailed(data: &[u8], file_size: u64) -> Result<Pe, PeProblem> {
     let mut reader = PeReader::new(data, file_size, None);
     let certificate_state =
         check_certificate_table(&mut reader, hdr_size, &raw_ranges, certificate_range);
-    let (import_state, import_libraries) =
-        read_import_libraries(&mut reader, hdr_size, &section_details, import_range);
+    let (import_state, import_libraries) = read_import_libraries(
+        &mut reader,
+        hdr_size,
+        size_of_image,
+        &section_details,
+        import_range,
+    );
+    let import_functions = read_import_functions(
+        &mut reader,
+        hdr_size,
+        size_of_image,
+        &section_details,
+        import_range,
+        bitness,
+    );
     let overlay = file_size
         .checked_sub(max_data)
         .filter(|&n| n > 0)
@@ -787,6 +872,7 @@ pub fn parse_pe_detailed(data: &[u8], file_size: u64) -> Result<Pe, PeProblem> {
         certificate_range,
         import_state,
         import_libraries,
+        import_functions,
         timestamp: u32_at(header, 8).ok_or(PeProblem::InvalidOptionalHeader)?,
         size_of_image,
         aslr_declared: dll_flags & 0x0040 != 0,
@@ -993,12 +1079,23 @@ fn rva_range(rva: u32, hdr_size: u32, sections: &[PeSection]) -> Option<(usize, 
         .unwrap_or(end);
     Some((offset, usize::try_from(unique_end - rva as u64).ok()?))
 }
+fn rva_range_in_image(
+    rva: u32,
+    hdr_size: u32,
+    image_size: u32,
+    sections: &[PeSection],
+) -> Option<(usize, usize)> {
+    let remaining = image_size.checked_sub(rva).filter(|&n| n > 0)? as usize;
+    let (start, span) = rva_range(rva, hdr_size, sections)?;
+    Some((start, span.min(remaining)))
+}
 /// Read only imported library names, not functions or instructions. A partial
 /// result is explicitly marked when the prefix or conservative descriptor cap
 /// prevents a complete enumeration.
 fn read_import_libraries(
     reader: &mut PeReader<'_>,
     hdr_size: u32,
+    image_size: u32,
     sections: &[PeSection],
     range: Option<(u32, u32)>,
 ) -> (TableState, Vec<String>) {
@@ -1015,7 +1112,7 @@ fn read_import_libraries(
     if rva == 0 || size < 20 {
         return (TableState::Malformed, libraries);
     }
-    let Some((start, span)) = rva_range(rva, hdr_size, sections) else {
+    let Some((start, span)) = rva_range_in_image(rva, hdr_size, image_size, sections) else {
         return (TableState::Malformed, libraries);
     };
     if size as usize > span {
@@ -1039,7 +1136,9 @@ fn read_import_libraries(
         let Some(name_rva) = u32_at(&desc, 12).filter(|&x| x != 0) else {
             return (TableState::Malformed, libraries);
         };
-        let Some((name_offset, name_span)) = rva_range(name_rva, hdr_size, sections) else {
+        let Some((name_offset, name_span)) =
+            rva_range_in_image(name_rva, hdr_size, image_size, sections)
+        else {
             return (TableState::Malformed, libraries);
         };
         let limit = MAX_NAME.min(name_span);
@@ -1051,6 +1150,8 @@ fn read_import_libraries(
             return (
                 if checked.len() < limit {
                     TableState::OutsidePrefix
+                } else if name_span > limit {
+                    TableState::LimitReached
                 } else {
                     TableState::Malformed
                 },
@@ -1067,6 +1168,223 @@ fn read_import_libraries(
         }
     }
     (TableState::LimitReached, libraries)
+}
+
+// Microsoft PE format, .idata: import directory, lookup table and hint/name.
+// Read only declared, independent ILTs. An absent OriginalFirstThunk is
+// explicitly reported; the IAT may be bound and is not interpreted as names.
+const PE_IMPORT_FUNCTION_LIMIT: u32 = 512;
+const PE_IMPORT_DESCRIPTOR_LIMIT: usize = 128;
+const PE_IMPORT_NAME_LIMIT: usize = 256;
+fn read_import_name(
+    reader: &mut PeReader<'_>,
+    hdr_size: u32,
+    image_size: u32,
+    sections: &[PeSection],
+    rva: u32,
+    skip: usize,
+) -> Result<String, TableState> {
+    let (start, span) =
+        rva_range_in_image(rva, hdr_size, image_size, sections).ok_or(TableState::Malformed)?;
+    let span = span
+        .checked_sub(skip)
+        .filter(|x| *x > 0)
+        .ok_or(TableState::Malformed)?;
+    let start = start.checked_add(skip).ok_or(TableState::Malformed)?;
+    let limit = PE_IMPORT_NAME_LIMIT.min(span);
+    let bytes = reader.read(start as u64, limit, true)?;
+    let nul = bytes.iter().position(|&b| b == 0).ok_or_else(|| {
+        if bytes.len() < limit {
+            TableState::OutsidePrefix
+        } else if span > limit {
+            TableState::LimitReached
+        } else {
+            TableState::Malformed
+        }
+    })?;
+    let raw = &bytes[..nul];
+    if raw.is_empty() || !raw.iter().all(|b| b.is_ascii_graphic() || *b == b' ') {
+        return Err(TableState::Malformed);
+    }
+    String::from_utf8(raw.to_vec()).map_err(|_| TableState::Malformed)
+}
+fn classify_import(library: &str, function: &str) -> Option<ImportClass> {
+    // DLL names are case-insensitive; PE-exported symbol names are case-sensitive.
+    // These are ordinary documented API categories, not suspicious call chains.
+    let dll = library.to_ascii_lowercase();
+    let class = match (dll.as_str(), function) {
+        (
+            "winhttp.dll",
+            "WinHttpOpen" | "WinHttpConnect" | "WinHttpOpenRequest" | "WinHttpSendRequest"
+            | "WinHttpReadData",
+        )
+        | (
+            "wininet.dll",
+            "InternetOpenA" | "InternetOpenW" | "InternetConnectA" | "InternetConnectW"
+            | "HttpOpenRequestA" | "HttpOpenRequestW" | "HttpSendRequestA" | "HttpSendRequestW",
+        )
+        | ("ws2_32.dll", "connect" | "WSAConnect" | "send" | "WSASend" | "recv" | "WSARecv") => {
+            ImportClass::Network
+        }
+        ("kernel32.dll" | "kernelbase.dll", "CreateProcessA" | "CreateProcessW")
+        | (
+            "shell32.dll",
+            "ShellExecuteA" | "ShellExecuteW" | "ShellExecuteExA" | "ShellExecuteExW",
+        ) => ImportClass::Process,
+        ("crypt32.dll", "CryptProtectData" | "CryptUnprotectData") => ImportClass::ProtectedData,
+        (
+            "advapi32.dll",
+            "RegCreateKeyExA" | "RegCreateKeyExW" | "RegSetValueExA" | "RegSetValueExW"
+            | "RegDeleteValueA" | "RegDeleteValueW" | "RegDeleteKeyA" | "RegDeleteKeyW",
+        ) => ImportClass::Registry,
+        (
+            "kernel32.dll" | "kernelbase.dll",
+            "CreateFileA" | "CreateFileW" | "WriteFile" | "DeleteFileA" | "DeleteFileW"
+            | "MoveFileA" | "MoveFileW" | "MoveFileExA" | "MoveFileExW",
+        ) => ImportClass::FileOperations,
+        _ => return None,
+    };
+    Some(class)
+}
+fn read_import_functions(
+    reader: &mut PeReader<'_>,
+    hdr_size: u32,
+    image_size: u32,
+    sections: &[PeSection],
+    range: Option<(u32, u32)>,
+    bitness: u8,
+) -> PeImportFunctions {
+    let mut out = PeImportFunctions::new(TableState::Absent);
+    let Some((dir_rva, dir_size)) = range else {
+        return out;
+    };
+    if dir_rva == 0 && dir_size == 0 {
+        return out;
+    }
+    out.status = TableState::Malformed;
+    let Some((dir_start, dir_span)) = rva_range_in_image(dir_rva, hdr_size, image_size, sections)
+    else {
+        return out;
+    };
+    if dir_rva == 0 || dir_size < 20 || dir_size as usize > dir_span {
+        return out;
+    }
+    let width = match bitness {
+        32 => 4usize,
+        64 => 8usize,
+        _ => return out,
+    };
+    let ordinal_flag = if width == 4 { 1u64 << 31 } else { 1u64 << 63 };
+    let mut seen = BTreeSet::new();
+    // Distinguish any unexamined remainder from a successfully terminated ILT.
+    let mut status = TableState::LimitReached;
+    'descriptors: for i in 0..PE_IMPORT_DESCRIPTOR_LIMIT {
+        let at = i * 20;
+        if at + 20 > dir_size as usize {
+            status = TableState::Malformed;
+            break;
+        }
+        let desc = match reader.read(dir_start as u64 + at as u64, 20, false) {
+            Ok(v) => v,
+            Err(e) => {
+                status = e;
+                break;
+            }
+        };
+        if desc.iter().all(|&b| b == 0) {
+            status = TableState::Present;
+            break;
+        }
+        let name_rva = u32_at(&desc, 12).unwrap_or(0);
+        if name_rva == 0 {
+            status = TableState::Malformed;
+            break;
+        }
+        let library = match read_import_name(reader, hdr_size, image_size, sections, name_rva, 0) {
+            Ok(n) => n,
+            Err(e) => {
+                status = e;
+                break;
+            }
+        };
+        let ilt_rva = u32_at(&desc, 0).unwrap_or(0);
+        if ilt_rva == 0 {
+            out.libraries_without_lookup += 1;
+            continue;
+        }
+        let Some((ilt_start, ilt_span)) =
+            rva_range_in_image(ilt_rva, hdr_size, image_size, sections)
+        else {
+            status = TableState::Malformed;
+            break;
+        };
+        let mut offset = 0usize;
+        loop {
+            if offset.checked_add(width).is_none_or(|end| end > ilt_span) {
+                status = TableState::Malformed;
+                break 'descriptors;
+            }
+            let value = match reader.read(ilt_start as u64 + offset as u64, width, false) {
+                Ok(v) => {
+                    if width == 4 {
+                        u32_at(&v, 0).map(u64::from)
+                    } else {
+                        v.as_slice().try_into().ok().map(u64::from_le_bytes)
+                    }
+                }
+                Err(e) => {
+                    status = e;
+                    break 'descriptors;
+                }
+            };
+            let Some(value) = value else {
+                status = TableState::Malformed;
+                break 'descriptors;
+            };
+            if value == 0 {
+                break;
+            }
+            if out.named_entries + out.ordinal_entries >= PE_IMPORT_FUNCTION_LIMIT {
+                status = TableState::LimitReached;
+                break 'descriptors;
+            }
+            if value & ordinal_flag != 0 {
+                if value & !(ordinal_flag | 0xffff) != 0 {
+                    status = TableState::Malformed;
+                    break 'descriptors;
+                }
+                out.ordinal_entries += 1;
+            } else {
+                // PE32 and PE32+ name RVAs occupy only the low 31 bits.
+                if value > 0x7fff_ffff {
+                    status = TableState::Malformed;
+                    break 'descriptors;
+                }
+                let function =
+                    match read_import_name(reader, hdr_size, image_size, sections, value as u32, 2)
+                    {
+                        Ok(n) => n,
+                        Err(e) => {
+                            status = e;
+                            break 'descriptors;
+                        }
+                    };
+                out.named_entries += 1;
+                if let Some(class) = classify_import(&library, &function) {
+                    if seen.insert((library.to_ascii_lowercase(), function.clone())) {
+                        out.observations.push(ImportObservation {
+                            library: library.clone(),
+                            function,
+                            class,
+                        });
+                    }
+                }
+            }
+            offset += width;
+        }
+    }
+    out.status = status;
+    out
 }
 
 fn overlay_magic(data: &[u8]) -> OverlayMagic {
@@ -1107,8 +1425,13 @@ fn enrich_pe_metadata(pe: &mut Pe, reader: &mut PeReader<'_>) {
         );
     }
     if pe.import_state == TableState::OutsidePrefix {
-        let (status, names) =
-            read_import_libraries(reader, pe.header_size, &pe.section_details, pe.import_range);
+        let (status, names) = read_import_libraries(
+            reader,
+            pe.header_size,
+            pe.size_of_image,
+            &pe.section_details,
+            pe.import_range,
+        );
         pe.import_state = status;
         pe.import_libraries = names;
     }
@@ -1153,6 +1476,18 @@ fn enrich_pe_metadata(pe: &mut Pe, reader: &mut PeReader<'_>) {
             }
         }
     }
+    // Preserve priority of existing table/overlay checks; function lookups use
+    // the remaining shared additional metadata budget, never a larger read cap.
+    if pe.import_functions.status == TableState::OutsidePrefix {
+        pe.import_functions = read_import_functions(
+            reader,
+            pe.header_size,
+            pe.size_of_image,
+            &pe.section_details,
+            pe.import_range,
+            pe.bitness,
+        );
+    }
     pe.additional_metadata_bytes = reader.bytes_read;
     pe.additional_metadata_reads = reader.reads;
 }
@@ -1186,8 +1521,8 @@ fn extension_status(extension: &str, kind: Kind) -> ExtensionStatus {
     }
 }
 
-// ZIP APPNOTE §§4.3.12 and 4.3.16: only the end record and central directory
-// are inspected. Nothing is inflated, extracted, decrypted, CRC-checked or run.
+// ZIP APPNOTE §§4.3.7, 4.3.12 and 4.3.16: bounded end/directory/local-header
+// metadata only. Nothing is inflated, extracted, decrypted, CRC-verified or run.
 const ZIP_TAIL_CAP: usize = 22 + 65535 + 20;
 const ZIP_DIRECTORY_CAP: usize = 2 * 1024 * 1024;
 const ZIP_ENTRY_CAP: u32 = 1000;
@@ -1204,6 +1539,167 @@ fn read_zip_range(file: &mut File, size: u64, start: u64, length: usize) -> io::
     file.seek(SeekFrom::Start(start))?;
     file.read_exact(&mut bytes)?;
     Ok(bytes)
+}
+// Limit secondary metadata reads independently from directory size.
+const ZIP_LOCAL_BYTE_CAP: usize = 512 * 1024;
+const ZIP_LOCAL_READ_CAP: u32 = 2 * ZIP_ENTRY_CAP;
+const ZIP_LOCAL_NAME_CAP: usize = 4096;
+struct ZipLocalReader<'a> {
+    file: &'a mut File,
+    file_size: u64,
+    cd_start: u64,
+    budget_used: usize,
+    reads: u32,
+    partial: bool,
+    read_error: bool,
+    ranges: Vec<(u64, u64)>,
+    result: ZipLocalChecks,
+}
+impl<'a> ZipLocalReader<'a> {
+    fn new(file: &'a mut File, file_size: u64, cd_start: u64) -> Self {
+        Self {
+            file,
+            file_size,
+            cd_start,
+            budget_used: 0,
+            reads: 0,
+            partial: false,
+            read_error: false,
+            ranges: Vec::new(),
+            result: ZipLocalChecks::new(),
+        }
+    }
+    fn read(&mut self, begin: u64, len: usize) -> Option<Vec<u8>> {
+        if self.reads >= ZIP_LOCAL_READ_CAP
+            || self
+                .budget_used
+                .checked_add(len)
+                .is_none_or(|n| n > ZIP_LOCAL_BYTE_CAP)
+        {
+            self.partial = true;
+            return None;
+        }
+        self.reads += 1;
+        self.budget_used += len;
+        match read_zip_range(self.file, self.file_size, begin, len) {
+            Ok(v) => Some(v),
+            Err(_) => {
+                self.read_error = true;
+                None
+            }
+        }
+    }
+    fn mismatch(&mut self) {
+        self.result.checked_entries += 1;
+        self.result.mismatched_entries += 1;
+    }
+    fn observe(
+        &mut self,
+        central: &[u8],
+        name: &[u8],
+        offset: u32,
+        compressed: u32,
+        uncompressed: u32,
+    ) {
+        let start = offset as u64;
+        let central_flags = u16_at(central, 8).unwrap_or(0);
+        // Masked local headers (central-directory encryption) and very long
+        // names require more parsing than this limited metadata check supports.
+        if central_flags & 0x2000 != 0 || name.len() > ZIP_LOCAL_NAME_CAP {
+            self.partial = true;
+            return;
+        }
+        if start + 30 > self.cd_start {
+            self.mismatch();
+            return;
+        }
+        let Some(header) = self.read(start, 30) else {
+            return;
+        };
+        if !header.starts_with(b"PK\x03\x04") {
+            self.mismatch();
+            return;
+        }
+        let flags = u16_at(&header, 6).unwrap_or(0);
+        let nlen = u16_at(&header, 26).unwrap_or(0) as usize;
+        let xlen = u16_at(&header, 28).unwrap_or(0) as usize;
+        let end = start + 30 + nlen as u64 + xlen as u64 + compressed as u64;
+        // Bounds use the central declared compressed length but never read it.
+        // Descriptor bytes (if present) are deliberately not accounted here.
+        if end > self.cd_start
+            || nlen != name.len()
+            || u16_at(&header, 8) != u16_at(central, 10)
+            || (flags ^ central_flags) & (1 | 8 | 0x40 | 0x800 | 0x2000) != 0
+        {
+            self.mismatch();
+            return;
+        }
+        let local_comp = u32_at(&header, 18).unwrap_or(u32::MAX);
+        let local_uncomp = u32_at(&header, 22).unwrap_or(u32::MAX);
+        // A local ZIP64 extra field may be legitimate even with 32-bit central
+        // sizes (e.g. streamed archives). Do not assert a mismatch or parse it.
+        if local_comp == u32::MAX || local_uncomp == u32::MAX {
+            self.partial = true;
+            return;
+        }
+        if flags & 8 == 0
+            && (local_comp != compressed
+                || local_uncomp != uncompressed
+                || u32_at(&header, 14) != u32_at(central, 16))
+        {
+            self.mismatch();
+            return;
+        }
+        let Some(local_name) = self.read(start + 30, nlen) else {
+            return;
+        };
+        if local_name != name {
+            self.mismatch();
+            return;
+        }
+        self.result.checked_entries += 1;
+        self.result.consistent_entries += 1;
+        self.ranges.push((start, end));
+    }
+    fn finish(mut self, central_status: ZipStatus, inspected: u32) -> ZipLocalChecks {
+        self.ranges.sort_unstable();
+        let mut previous_end = 0u64;
+        for (start, end) in self.ranges {
+            if start < previous_end {
+                self.result.overlapping_ranges += 1
+            }
+            previous_end = previous_end.max(end);
+        }
+        self.result.status =
+            if self.result.mismatched_entries > 0 || self.result.overlapping_ranges > 0 {
+                ZipLocalStatus::Inconsistent
+            } else if self.read_error {
+                ZipLocalStatus::ReadError
+            } else if self.partial
+                || central_status != ZipStatus::Complete
+                || self.result.checked_entries != inspected
+            {
+                ZipLocalStatus::PartialLimit
+            } else {
+                ZipLocalStatus::Complete
+            };
+        self.result
+    }
+}
+fn normalized_zip_path(raw: &[u8]) -> Vec<u8> {
+    // Approximation only: ASCII case fold and both separators, collapse empty
+    // components. Never use this key to open a path or extract a file.
+    let mut key = Vec::with_capacity(raw.len());
+    for part in raw
+        .split(|&b| b == b'/' || b == b'\\')
+        .filter(|p| !p.is_empty())
+    {
+        if !key.is_empty() {
+            key.push(b'/')
+        }
+        key.extend(part.iter().map(u8::to_ascii_lowercase));
+    }
+    key
 }
 fn inspect_zip(file: &mut File, size: u64) -> ZipInventory {
     let mut out = ZipInventory::new(ZipStatus::Malformed);
@@ -1266,19 +1762,26 @@ fn inspect_zip(file: &mut File, size: u64) -> ZipInventory {
         out.status = ZipStatus::ReadError;
         return out;
     };
-    parse_zip_directory(
+    let mut local = ZipLocalReader::new(file, size, cd_start as u64);
+    let mut out = parse_zip_directory(
         &directory,
         cd_start as u64,
         cd_len as usize,
         count as u32,
         out,
-    )
+        &mut local,
+    );
+    out.local_headers = local.finish(out.status, out.inspected_entries);
+    out
 }
 fn zip_path_unsafe(raw: &[u8]) -> bool {
     if raw.is_empty()
         || raw.starts_with(b"/")
         || raw.starts_with(b"\\")
-        || raw.iter().any(|&b| b == b':' || b < 32 || b == 127)
+        || raw.iter().any(|&b| {
+            matches!(b, b':' | b'<' | b'>' | b'\"' | b'|' | b'?' | b'*') || b < 32 || b == 127
+        })
+        || std::str::from_utf8(raw).is_ok_and(|name| name.chars().any(hidden_display))
     {
         return true;
     }
@@ -1294,6 +1797,8 @@ fn zip_path_unsafe(raw: &[u8]) -> bool {
         ) || (stem.len() == 4
             && (stem.starts_with(b"COM") || stem.starts_with(b"LPT"))
             && (b'1'..=b'9').contains(&stem[3]))
+            || std::str::from_utf8(&stem)
+                .is_ok_and(|s| matches!(s, "COM¹" | "COM²" | "COM³" | "LPT¹" | "LPT²" | "LPT³"))
         {
             return true;
         }
@@ -1327,6 +1832,13 @@ fn zip_executable_suffix(raw: &[u8]) -> bool {
             | b"jse"
             | b"vbs"
             | b"vbe"
+            | b"wsf"
+            | b"wsh"
+            | b"reg"
+            | b"cpl"
+            | b"ocx"
+            | b"appx"
+            | b"msix"
             | b"lnk"
             | b"jar"
             | b"hta"
@@ -1340,7 +1852,9 @@ fn parse_zip_directory(
     declared_len: usize,
     count: u32,
     mut out: ZipInventory,
+    local_reader: &mut ZipLocalReader<'_>,
 ) -> ZipInventory {
+    let mut seen_paths = BTreeSet::new();
     let mut pos = 0usize;
     out.status = ZipStatus::Malformed;
     while out.inspected_entries < count {
@@ -1435,6 +1949,16 @@ fn parse_zip_directory(
             !raw.is_ascii()
         };
         let name = sanitize_display(&String::from_utf8_lossy(raw), 180);
+        let key = normalized_zip_path(raw);
+        if !key.is_empty() && !seen_paths.insert(key) {
+            out.path_collisions += 1
+        }
+        if uncompressed as u64 >= 16 * 1024 * 1024
+            && (compressed == 0 || uncompressed as u64 >= compressed as u64 * 100)
+        {
+            out.large_expansion_entries += 1
+        }
+        local_reader.observe(header, raw, local, compressed, uncompressed);
         out.compressed_bytes += compressed as u64;
         out.uncompressed_bytes += uncompressed as u64;
         out.encrypted_entries += u32::from(encrypted);
@@ -1474,6 +1998,35 @@ fn parse_zip_directory(
     out
 }
 
+fn utf16_bom_text(bytes: &[u8], file_size: u64) -> bool {
+    let little = match bytes.get(..2) {
+        Some([0xff, 0xfe]) => true,
+        Some([0xfe, 0xff]) => false,
+        _ => return false,
+    };
+    let body = &bytes[2..];
+    let partial = (bytes.len() as u64) < file_size;
+    if !partial && body.len() % 2 != 0 {
+        return false;
+    }
+    let mut units = body
+        .chunks_exact(2)
+        .map(|c| {
+            if little {
+                u16::from_le_bytes([c[0], c[1]])
+            } else {
+                u16::from_be_bytes([c[0], c[1]])
+            }
+        })
+        .collect::<Vec<_>>();
+    // The captured prefix can end in the first half of a surrogate pair.
+    if partial && units.last().is_some_and(|c| (0xd800..=0xdbff).contains(c)) {
+        units.pop();
+    }
+    !units.is_empty()
+        && char::decode_utf16(units)
+            .all(|c| c.is_ok_and(|c| !c.is_control() || matches!(c, '\n' | '\t' | '\r')))
+}
 fn identify(bytes: &[u8], file_size: u64, parsed_pe: bool) -> Kind {
     let text = match std::str::from_utf8(bytes) {
         Ok(s) => Some(s),
@@ -1501,7 +2054,7 @@ fn identify(bytes: &[u8], file_size: u64, parsed_pe: bool) -> Kind {
         b if b.starts_with(b"\x89PNG\r\n\x1a\n") => Kind::Png,
         b if b.starts_with(b"\xff\xd8\xff") => Kind::Jpeg,
         b if b.starts_with(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1") => Kind::Ole,
-        _ if is_text => Kind::Text,
+        _ if is_text || utf16_bom_text(bytes, file_size) => Kind::Text,
         _ => Kind::Unknown,
     }
 }
@@ -1703,6 +2256,211 @@ mod tests {
         assert_eq!(result.kind, Kind::Zip);
         assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 1);
         result.zip_inventory.unwrap()
+    }
+    #[test]
+    fn declared_imports_are_exact_bounded_and_not_generic_string_matches() {
+        for bits in [32, 64] {
+            let (mut d, _, _) = synthetic_pe(bits);
+            d[0x460..0x480].fill(0);
+            d[0x460..0x46c].copy_from_slice(b"KERNEL32.dll");
+            put32(&mut d, 0x400, 0x2080); // ILT separate from bound address table.
+            put32(&mut d, 0x410, 0x21c0);
+            d[0x502..0x510].copy_from_slice(b"CreateProcessW");
+            if bits == 32 {
+                put32(&mut d, 0x480, 0x2100);
+                put32(&mut d, 0x484, 0x8000_0007);
+            } else {
+                d[0x480..0x488].copy_from_slice(&0x2100u64.to_le_bytes());
+                d[0x488..0x490].copy_from_slice(&0x8000_0000_0000_0007u64.to_le_bytes());
+            }
+            let pe = parse_pe_detailed(&d, d.len() as u64).unwrap();
+            assert_eq!(pe.import_functions.status, TableState::Present);
+            assert_eq!(pe.import_functions.named_entries, 1);
+            assert_eq!(pe.import_functions.ordinal_entries, 1);
+            assert_eq!(
+                pe.import_functions.observations,
+                vec![ImportObservation {
+                    library: "KERNEL32.dll".into(),
+                    function: "CreateProcessW".into(),
+                    class: ImportClass::Process
+                }]
+            );
+            // Exported symbol case matters; no false category for similar names.
+            d[0x502] = b'c';
+            let pe = parse_pe_detailed(&d, d.len() as u64).unwrap();
+            assert_eq!(pe.import_functions.named_entries, 1);
+            assert!(pe.import_functions.observations.is_empty());
+            // Bound IAT must not be interpreted as an independent lookup table.
+            put32(&mut d, 0x400, 0);
+            let pe = parse_pe_detailed(&d, d.len() as u64).unwrap();
+            assert_eq!(pe.import_functions.status, TableState::Present);
+            assert_eq!(pe.import_functions.libraries_without_lookup, 1);
+            assert_eq!(pe.import_functions.named_entries, 0);
+            // Lookup table outside image is not parsed.
+            put32(&mut d, 0x400, 0x5000);
+            assert_eq!(
+                parse_pe_detailed(&d, d.len() as u64)
+                    .unwrap()
+                    .import_functions
+                    .status,
+                TableState::Malformed
+            );
+        }
+    }
+    #[test]
+    fn import_ordinal_reserved_bits_and_entry_limit_fail_closed() {
+        let mut bytes = vec![0u8; 0x4000];
+        let section = PeSection {
+            name: ".idata".into(),
+            virtual_address: 0x1000,
+            virtual_size: 0x3e00,
+            raw_offset: 0x200,
+            raw_size: 0x3e00,
+            read: true,
+            write: false,
+            execute: false,
+            entropy_hundredths: None,
+        };
+        put32(&mut bytes, 0x200, 0x1100);
+        put32(&mut bytes, 0x20c, 0x1050);
+        bytes[0x250..0x25b].copy_from_slice(b"fixture.dll");
+        for i in 0..=PE_IMPORT_FUNCTION_LIMIT as usize {
+            let off = 0x300 + i * 8;
+            bytes[off..off + 8].copy_from_slice(&0x8000_0000_0000_0001u64.to_le_bytes());
+        }
+        let mut reader = PeReader::new(&bytes, bytes.len() as u64, None);
+        let p = read_import_functions(
+            &mut reader,
+            0x200,
+            0x5000,
+            &[section.clone()],
+            Some((0x1000, 40)),
+            64,
+        );
+        assert_eq!(p.status, TableState::LimitReached);
+        assert_eq!(p.ordinal_entries, 512);
+        bytes[0x300..0x308].copy_from_slice(&0x8000_0000_0001_0001u64.to_le_bytes());
+        let mut reader = PeReader::new(&bytes, bytes.len() as u64, None);
+        let p = read_import_functions(
+            &mut reader,
+            0x200,
+            0x5000,
+            &[section],
+            Some((0x1000, 40)),
+            64,
+        );
+        assert_eq!(p.status, TableState::Malformed);
+        assert_eq!(p.ordinal_entries, 0);
+    }
+    #[test]
+    fn malformed_import_lookup_mutations_stay_bounded() {
+        // Mutate only inert PE metadata, never execute. Deterministic input
+        // coverage regression for the new lookup parser and its name bounds.
+        let (mut base, _, _) = synthetic_pe(64);
+        put32(&mut base, 0x400, 0x2080);
+        base[0x480..0x488].copy_from_slice(&0x2100u64.to_le_bytes());
+        base[0x502..0x50b].copy_from_slice(b"FixtureFn");
+        for at in [
+            0x400usize, 0x401, 0x402, 0x403, 0x40c, 0x40d, 0x480, 0x481, 0x482, 0x483, 0x484,
+            0x485, 0x486, 0x487, 0x488, 0x489, 0x502, 0x50b,
+        ] {
+            for mask in [1u8, 0x7f, 0x80, 0xff] {
+                let mut bytes = base.clone();
+                bytes[at] ^= mask;
+                if let Ok(pe) = parse_pe_detailed(&bytes, bytes.len() as u64) {
+                    assert!(
+                        pe.import_functions.named_entries + pe.import_functions.ordinal_entries
+                            <= PE_IMPORT_FUNCTION_LIMIT
+                    );
+                    assert!(
+                        pe.import_functions.observations.len() <= PE_IMPORT_FUNCTION_LIMIT as usize
+                    );
+                }
+            }
+        }
+    }
+    #[test]
+    fn zip_header_consistency_collisions_expansion_and_overlap() {
+        let entries: [(&[u8], u16, u32, u32, u32); 3] = [
+            (b"Folder/A.txt", 0, 1, 16 * 1024 * 1024, 0),
+            (b"folder\\a.TXT", 0, 1, 1, 0),
+            (b"normal.txt", 0, 1, 1, 0),
+        ];
+        let z = scan_zip_fixture(&zip_fixture(&entries));
+        assert_eq!(z.status, ZipStatus::Complete);
+        assert_eq!(z.path_collisions, 1);
+        assert_eq!(z.large_expansion_entries, 1);
+        assert_eq!(z.local_headers.status, ZipLocalStatus::Complete);
+        assert_eq!(z.local_headers.consistent_entries, 3);
+        let mut bad = zip_fixture(&entries);
+        bad[30] = b'X';
+        let z = scan_zip_fixture(&bad);
+        assert_eq!(z.status, ZipStatus::Complete);
+        assert_eq!(z.local_headers.status, ZipLocalStatus::Inconsistent);
+        assert_eq!(z.local_headers.mismatched_entries, 1);
+        let mut overlap = zip_fixture(&[(b"same.txt", 0, 1, 1, 0), (b"same.txt", 0, 1, 1, 0)]);
+        let eocd = overlap.len() - 22;
+        let cd = u32_at(&overlap, eocd + 16).unwrap() as usize;
+        put32(&mut overlap, cd + 46 + b"same.txt".len() + 42, 0);
+        let z = scan_zip_fixture(&overlap);
+        assert_eq!(z.local_headers.consistent_entries, 2);
+        assert_eq!(z.local_headers.overlapping_ranges, 1);
+        assert_eq!(z.local_headers.status, ZipLocalStatus::Inconsistent);
+    }
+    #[test]
+    fn zip_local_budgets_and_streaming_fields_are_not_false_mismatches() {
+        let mut streamed = zip_fixture(&[(b"data.txt", 8, 5, 9, 0)]);
+        put32(&mut streamed, 18, 0);
+        put32(&mut streamed, 22, 0);
+        let z = scan_zip_fixture(&streamed);
+        assert_eq!(z.local_headers.status, ZipLocalStatus::Complete); // descriptor bytes not validated
+        let mut local_zip64 = zip_fixture(&[(b"data.txt", 0, 5, 5, 0)]);
+        put32(&mut local_zip64, 18, u32::MAX);
+        put32(&mut local_zip64, 22, u32::MAX);
+        let z = scan_zip_fixture(&local_zip64);
+        assert_eq!(z.status, ZipStatus::Complete);
+        assert_eq!(z.local_headers.status, ZipLocalStatus::PartialLimit);
+        assert_eq!(z.local_headers.mismatched_entries, 0);
+        let names = (0..1000)
+            .map(|i| format!("{}_{}.txt", "a".repeat(600), i))
+            .collect::<Vec<_>>();
+        let entries = names
+            .iter()
+            .map(|n| (n.as_bytes(), 0u16, 0u32, 0u32, 0u32))
+            .collect::<Vec<_>>();
+        let z = scan_zip_fixture(&zip_fixture(&entries));
+        assert_eq!(z.status, ZipStatus::Complete);
+        assert_eq!(z.local_headers.status, ZipLocalStatus::PartialLimit);
+        assert!(z.local_headers.checked_entries < 1000);
+        assert_eq!(z.local_headers.mismatched_entries, 0);
+    }
+    #[test]
+    fn utf16_bom_text_is_distinguished_from_malformed_or_binary_data() {
+        for little in [true, false] {
+            let mut bytes = if little {
+                vec![0xff, 0xfe]
+            } else {
+                vec![0xfe, 0xff]
+            };
+            for unit in "Readme 🚀\n".encode_utf16() {
+                bytes.extend(if little {
+                    unit.to_le_bytes()
+                } else {
+                    unit.to_be_bytes()
+                });
+            }
+            assert_eq!(identify(&bytes, bytes.len() as u64, false), Kind::Text);
+            assert_eq!(
+                extension_status("txt", Kind::Text),
+                ExtensionStatus::Matches
+            );
+            bytes.pop();
+            assert_eq!(identify(&bytes, bytes.len() as u64, false), Kind::Unknown);
+        }
+        assert_eq!(identify(&[0xff, 0xfe, 0x00, 0xd8], 4, false), Kind::Unknown);
+        assert!(zip_path_unsafe("COM¹.txt".as_bytes()));
+        assert!(zip_path_unsafe("file\u{202e}.txt".as_bytes()));
+        assert!(zip_path_unsafe(b"file?.txt"));
     }
     #[test]
     fn zip_inventory_counts_metadata_without_extracting() {

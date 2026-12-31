@@ -345,11 +345,46 @@ impl RecentChecks {
         self.entries.truncate(5);
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+enum VtRequest {
+    #[default]
+    NotRequested,
+    Requested,
+    Complete,
+    Failed(LookupError),
+    Interrupted,
+}
+impl VtRequest {
+    fn context(self, l: Lang) -> String {
+        let state = match self {
+            Self::NotRequested => l.t("не запрашивался", "not requested").into(),
+            Self::Requested => l.t("ожидается исторический HTTPS-ответ; результат ещё не получен",
+                                  "waiting for historical HTTPS response; no result yet").into(),
+            Self::Complete => l.t("получены проверенные по SHA-256 исторические сведения; новый скан не выполнялся",
+                                 "historical records matched to SHA-256; no new scan was performed").into(),
+            Self::Failed(err) => err.message(l),
+            Self::Interrupted => l.t("запрос прерван без подтверждённого результата",
+                                    "lookup interrupted without a confirmed result").into(),
+        };
+        format!(
+            "{}: {state}. {}",
+            l.t(
+                "Отдельный запрос VirusTotal по SHA-256",
+                "Separate VirusTotal SHA-256 lookup"
+            ),
+            l.t(
+                "Отсутствие ответа не подтверждает безопасность.",
+                "Absence of a response does not establish safety."
+            )
+        )
+    }
+}
 struct Host {
     path: Option<PathBuf>,
     selection_size: Option<u64>,
     report: Option<Report>,
     reputation: Option<Reputation>,
+    vt_request: VtRequest,
     defender: Defender,
     clam: Clam,
     eset: Eset,
@@ -369,6 +404,7 @@ impl Default for Host {
             selection_size: None,
             report: None,
             reputation: None,
+            vt_request: VtRequest::NotRequested,
             defender: Defender::NotRun,
             clam: Clam::NotRun,
             eset: Eset::NotRun,
@@ -1418,6 +1454,7 @@ impl App {
         let d = match h.defender {
             Defender::NotRun => self.t("не запрошен", "not requested"),
             Defender::Unavailable => self.t("недоступен", "unavailable"),
+            Defender::TrustUnconfirmed => self.t("доверие не подтверждено", "trust not confirmed"),
             Defender::NoAlert => self.t("нет сраб.", "no alert"),
             Defender::AlertOrFailure => self.t("сраб. или сбой", "alert or error"),
             Defender::Error => self.t("ошибка", "error"),
@@ -1427,6 +1464,7 @@ impl App {
         let c = match h.clam {
             Clam::NotRun => self.t("не запрошен", "not requested"),
             Clam::Unavailable => self.t("недоступен", "unavailable"),
+            Clam::TrustUnconfirmed => self.t("доверие не подтверждено", "trust not confirmed"),
             Clam::NoAlert => self.t("нет сраб.", "no alert"),
             Clam::Detected => self.t("сраб. или лимит", "alert or limit"),
             Clam::Error => self.t("ошибка", "error"),
@@ -1436,6 +1474,7 @@ impl App {
         let e = match h.eset {
             Eset::NotRun => self.t("не запрошен", "not requested"),
             Eset::Unavailable => self.t("недоступен", "unavailable"),
+            Eset::TrustUnconfirmed => self.t("доверие не подтверждено", "trust not confirmed"),
             Eset::NoAlert => self.t("нет сраб.", "no alert"),
             Eset::Detected => self.t("обнаружение", "detection"),
             Eset::Incomplete => self.t("не завершён", "incomplete"),
@@ -1446,6 +1485,7 @@ impl App {
         let w = match h.drweb {
             DrWeb::NotRun => self.t("не запрошен", "not requested"),
             DrWeb::Unavailable => self.t("недоступен", "unavailable"),
+            DrWeb::TrustUnconfirmed => self.t("доверие не подтверждено", "trust not confirmed"),
             DrWeb::NoAlert => self.t("нет сраб.", "no alert"),
             DrWeb::Detected => self.t("обнаружение", "detection"),
             DrWeb::Incomplete => self.t("не завершён", "incomplete"),
@@ -2166,8 +2206,14 @@ impl App {
                 g.drweb,
             )
         };
-        let context = self.av_context(g);
-        if g.av_live.is_some() || g.av_request == AvRequest::Interrupted {
+        let context = format!("{}\n{}", self.av_context(g), g.vt_request.context(self.l));
+        if g.av_live.is_some()
+            || g.av_request == AvRequest::Interrupted
+            || matches!(
+                g.vt_request,
+                VtRequest::Requested | VtRequest::Interrupted | VtRequest::Failed(_)
+            )
+        {
             format!("{context}\n\n{preview}{rendered}")
         } else if matches!(
             g.av_request,
@@ -2242,21 +2288,30 @@ impl App {
             }
             if matches!(
                 h.defender,
-                Defender::AlertOrFailure | Defender::CleanupFailed
+                Defender::AlertOrFailure | Defender::CleanupFailed | Defender::TrustUnconfirmed
             ) {
                 rich_emphasize(hw, "Microsoft Defender:", CAUTION);
             }
-            if matches!(h.clam, Clam::Detected | Clam::CleanupFailed) {
+            if matches!(
+                h.clam,
+                Clam::Detected | Clam::CleanupFailed | Clam::TrustUnconfirmed
+            ) {
                 rich_emphasize(hw, "ClamAV:", CAUTION);
             }
             if matches!(h.eset, Eset::Detected) {
                 rich_emphasize(hw, "ESET:", ALERT);
-            } else if matches!(h.eset, Eset::CleanupFailed | Eset::Incomplete) {
+            } else if matches!(
+                h.eset,
+                Eset::CleanupFailed | Eset::Incomplete | Eset::TrustUnconfirmed
+            ) {
                 rich_emphasize(hw, "ESET:", CAUTION);
             }
             if matches!(h.drweb, DrWeb::Detected) {
                 rich_emphasize(hw, "Dr.Web:", ALERT);
-            } else if matches!(h.drweb, DrWeb::CleanupFailed | DrWeb::Incomplete) {
+            } else if matches!(
+                h.drweb,
+                DrWeb::CleanupFailed | DrWeb::Incomplete | DrWeb::TrustUnconfirmed
+            ) {
                 rich_emphasize(hw, "Dr.Web:", CAUTION);
             }
         }
@@ -2283,8 +2338,8 @@ impl App {
             ));
         }
         text.push_str(self.t(
-            "\nСтатусы относятся к последнему поиску в этом сеансе. Ищутся файлы-кандидаты CLI по известным путям, без запуска движков. Наличие пути не подтверждает совместимость, активную защиту, лицензию, актуальность баз или работоспособность. Это не результат анализа файла. «Не найден / недоступен» не означает, что антивирус не установлен.\n",
-            "\nStatuses refer to the most recent discovery in this session. CLI candidate files are sought in known locations, without starting engines. Finding a path does not confirm compatibility, active protection, licensing, current definitions, or operation. This is not a file scan result. “Not found / inaccessible” does not mean the product is not installed.\n",
+            "\nСтатусы относятся к последнему поиску в этом сеансе. Ищутся файлы-кандидаты CLI по известным путям, без запуска движков. Наличие пути не подтверждает доверие к издателю, совместимость, активную защиту, лицензию, актуальность баз или работоспособность. Это не результат анализа файла. «Не найден / недоступен» не означает, что антивирус не установлен.\n",
+            "\nStatuses refer to the most recent discovery in this session. CLI candidate files are sought in known locations, without starting engines. Finding a path does not confirm publisher trust, compatibility, active protection, licensing, current definitions, or operation. This is not a file scan result. “Not found / inaccessible” does not mean the product is not installed.\n",
         ));
         text.push_str(&format!(
             "\n{}\n",
@@ -2434,6 +2489,9 @@ impl App {
                     h.av_request = AvRequest::Interrupted;
                 }
                 h.av_live = None;
+                if h.vt_request == VtRequest::Requested {
+                    h.vt_request = VtRequest::Interrupted;
+                }
                 if h.readiness == EngineReadiness::Checking {
                     h.readiness = EngineReadiness::Interrupted;
                 }
@@ -2474,6 +2532,7 @@ impl App {
         g.selection_size = Some(size);
         g.report = None;
         g.reputation = None;
+        g.vt_request = VtRequest::NotRequested;
         g.defender = Defender::NotRun;
         g.clam = Clam::NotRun;
         g.eset = Eset::NotRun;
@@ -2662,6 +2721,7 @@ impl App {
                     // Results describe the current scan, never previous evidence from a changed file.
                     h.report = None;
                     h.reputation = None;
+                    h.vt_request = VtRequest::NotRequested;
                     h.defender = Defender::NotRun;
                     h.clam = Clam::NotRun;
                     h.eset = Eset::NotRun;
@@ -2695,7 +2755,7 @@ impl App {
                         "{known_warning}{}",
                         t(
                             "Выполнить отдельную проверку временной копии установленными Defender, ClamAV, ESET и Dr.Web? Исходный файл не передаётся движкам. Их облачные компоненты могут обращаться к сети. FRACTURE не отправляет файлы самостоятельно. При ошибке очистки временная копия может сохраниться; не открывайте её.",
-                            "Scan a verified temporary copy with installed Defender, ClamAV, ESET and Dr.Web? The original is not passed to engines. Their own cloud policies may use the network. FRACTURE itself uploads nothing. If cleanup fails, a temporary copy may remain; do not open it."
+                            "Scan a verified temporary copy with installed Defender, ClamAV, ESET and Dr.Web? The original is not passed to engines. An engine is not launched if its executable trust is unconfirmed. Their own cloud policies may use the network. FRACTURE itself uploads nothing. If cleanup fails, a temporary copy may remain; do not open it."
                         )
                     );
                     if msg(
@@ -2714,6 +2774,7 @@ impl App {
                     let hash = r.sha256.clone();
                     if let Some(p) = platform::choose_file(hw, false, true, l) {
                         h.reputation = None;
+                        h.vt_request = VtRequest::NotRequested;
                         self.run_work(
                             t(
                                 "Проверка JSON по SHA-256…",
@@ -2735,6 +2796,7 @@ impl App {
                     // request clears older external evidence before lookup.
                     if let Some(key) = vt_prompt(hw, l, &hash) {
                         h.reputation = None;
+                        h.vt_request = VtRequest::Requested;
                         self.run_work(
                             t(
                                 "Запрос исторического отчёта по SHA-256…",
@@ -2789,7 +2851,7 @@ impl App {
                             h.av_request
                                 .label(l, analysis::known_sample_id(&r.sha256).is_some())
                         );
-                        let report = format!("{report}\n{context}\n");
+                        let report = format!("{report}\n{context}\n{}\n", h.vt_request.context(l));
                         let wrote = platform::create_report(&out).and_then(|mut f| {
                             f.write_all(report.as_bytes())?;
                             f.flush()?;
@@ -2819,8 +2881,8 @@ impl App {
                         hw,
                         "FRACTURE",
                         t(
-                            "Включить автоматическую антивирусную проверку после каждого успешного анализа файла, инициированного пользователем?\n\nДля установленных Defender, ClamAV, ESET и Dr.Web могут создаваться проверенные временные копии. Собственные облачные компоненты антивирусов могут обращаться к сети и передавать данные согласно их настройкам; FRACTURE не управляет ими и сама файлы не загружает. При ошибке очистки временная копия может сохраниться. Не открывайте её.\n\nТочные известные вредоносные SHA-256 пропускаются. Фонового или полного сканирования компьютера и запуска файла не будет. Согласие сохраняется локально; отключить можно в настройках.",
-                            "Enable automatic antivirus checks after each successful file inspection initiated by the user?\n\nVerified temporary copies may be created for installed Defender, ClamAV, ESET and Dr.Web. Vendor cloud components may use the network or transfer data under their own policies; FRACTURE does not control them and uploads nothing itself. If cleanup fails, a temporary copy may remain; do not open it.\n\nExact known malicious SHA-256 matches are skipped. There is no background or whole-computer scan and no sample execution. Consent is stored locally and can be disabled in Settings.",
+                            "Включить автоматическую антивирусную проверку после каждого успешного анализа файла, инициированного пользователем?\n\nДля установленных Defender, ClamAV, ESET и Dr.Web могут создаваться проверенные временные копии. Сканер не запускается при неподтверждённом доверии. Собственные облачные компоненты антивирусов могут обращаться к сети и передавать данные согласно их настройкам; FRACTURE не управляет ими и сама файлы не загружает. При ошибке очистки временная копия может сохраниться. Не открывайте её.\n\nТочные известные вредоносные SHA-256 пропускаются. Фонового или полного сканирования компьютера и запуска файла не будет. Согласие сохраняется локально; отключить можно в настройках.",
+                            "Enable automatic antivirus checks after each successful file inspection initiated by the user?\n\nVerified temporary copies may be created for installed Defender, ClamAV, ESET and Dr.Web. An engine is not launched if trust is unconfirmed. Vendor cloud components may use the network or transfer data under their own policies; FRACTURE does not control them and uploads nothing itself. If cleanup fails, a temporary copy may remain; do not open it.\n\nExact known malicious SHA-256 matches are skipped. There is no background or whole-computer scan and no sample execution. Consent is stored locally and can be disabled in Settings.",
                         ),
                         MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
                     ) != IDYES
@@ -2892,6 +2954,7 @@ impl App {
                 h.selection_size = None;
                 h.report = None;
                 h.reputation = None;
+                h.vt_request = VtRequest::NotRequested;
                 h.defender = Defender::NotRun;
                 h.clam = Clam::NotRun;
                 h.eset = Eset::NotRun;
@@ -2963,6 +3026,9 @@ impl App {
             h.av_request = AvRequest::Interrupted;
         }
         h.av_live = None;
+        if h.vt_request == VtRequest::Requested && !matches!(&work, Some(Work::VtLookup(_))) {
+            h.vt_request = VtRequest::Interrupted;
+        }
         if h.readiness == EngineReadiness::Checking && !matches!(&work, Some(Work::Readiness(_))) {
             h.readiness = EngineReadiness::Interrupted;
         }
@@ -2981,6 +3047,7 @@ impl App {
                 h.recent.record(&r);
                 h.report = Some(r);
                 h.reputation = None;
+                h.vt_request = VtRequest::NotRequested;
                 h.defender = Defender::NotRun;
                 h.clam = Clam::NotRun;
                 h.eset = Eset::NotRun;
@@ -3043,11 +3110,13 @@ impl App {
                     .is_some_and(|r| r.sha256.eq_ignore_ascii_case(&rep.sha256))
                 {
                     h.reputation = Some(rep);
+                    h.vt_request = VtRequest::Complete;
                     t(
                         "Исторический отчёт VirusTotal получен по SHA-256. Файл не отправлялся.",
                         "Historical VirusTotal report retrieved by SHA-256. The file was not sent.",
                     )
                 } else {
+                    h.vt_request = VtRequest::Failed(LookupError::InvalidResponse);
                     detail = Some(LookupError::InvalidResponse.message(l));
                     t(
                         "Ответ VirusTotal отклонён.",
@@ -3056,6 +3125,7 @@ impl App {
                 }
             }
             Some(Work::VtLookup(Err(error))) => {
+                h.vt_request = VtRequest::Failed(error);
                 detail = Some(error.message(l));
                 t(
                     "Исторические сведения VirusTotal не получены.",
@@ -3257,8 +3327,8 @@ impl App {
                         hwnd,
                         "FRACTURE",
                         self.t(
-                            "Дождись завершения локальной проверки.",
-                            "Wait for the local task to finish.",
+                            "Дождитесь завершения текущей операции. Запросы выполняются в отдельном рабочем потоке.",
+                            "Wait for the current task to finish. Requests run on a separate worker thread.",
                         ),
                         MB_OK | MB_ICONINFORMATION,
                     );
@@ -3715,7 +3785,13 @@ impl Layout {
                         128
                     }
                 }
-                Page::Report => 0,
+                Page::Report => {
+                    if right - left >= 500 {
+                        44
+                    } else {
+                        72
+                    }
+                }
                 Page::Settings => settings_stride * 3 + 16,
                 Page::Behavior => 50,
             };
@@ -3796,6 +3872,24 @@ impl Layout {
                     AV => (l + 14 + width + gap, self.hero_row, width, hh),
                     _ => (r - 14 - clear, self.hero_row, clear, hh),
                 }
+            }
+            DETAILS | SAVE | IMPORT | VT_LOOKUP if self.page == Page::Report => {
+                let columns = if content >= 500 { 4 } else { 2 };
+                let slot = match id {
+                    DETAILS => 0,
+                    SAVE => 1,
+                    IMPORT => 2,
+                    _ => 3,
+                };
+                let gap = 8;
+                let width = ((content - (columns - 1) * gap).max(columns) / columns).min(220);
+                let height = if self.tiny { 28 } else { 32 };
+                (
+                    l + (slot % columns) * (width + gap),
+                    y + (slot / columns) * 34,
+                    width,
+                    height,
+                )
             }
             ENGINE_CHECK if self.page == Page::Settings => {
                 let width = (content * 2 / 5).clamp(92, 174);
@@ -4136,6 +4230,50 @@ mod live_progress_tests {
                 assert!(other.engine_card(0).is_none());
             }
         }
+    }
+
+    #[test]
+    fn report_actions_fit_and_vt_request_labels_do_not_claim_clean() {
+        let ids = [DETAILS, SAVE, IMPORT, VT_LOOKUP];
+        for (w, h) in [
+            (420, 320),
+            (520, 380),
+            (640, 440),
+            (820, 520),
+            (1200, 780),
+            (1920, 1080),
+        ] {
+            let g = Layout::new(w, h, Page::Report);
+            let controls: Vec<_> = ids.iter().map(|id| g.control(*id).unwrap()).collect();
+            for (i, x) in controls.iter().enumerate() {
+                assert!(x.0 >= g.left && x.0 + x.2 <= g.right);
+                assert!(x.1 >= g.body_top && x.1 + x.3 <= g.report_top);
+                for y in &controls[i + 1..] {
+                    assert!(
+                        !(x.0 < y.0 + y.2 && y.0 < x.0 + x.2 && x.1 < y.1 + y.3 && y.1 < x.1 + x.3)
+                    );
+                }
+            }
+            assert!(g.report_top + 42 < g.bottom);
+        }
+        for state in [
+            VtRequest::NotRequested,
+            VtRequest::Requested,
+            VtRequest::Complete,
+            VtRequest::Failed(LookupError::NotFound),
+            VtRequest::Interrupted,
+        ] {
+            assert!(
+                state
+                    .context(Lang::En)
+                    .contains("Absence of a response does not establish safety")
+            );
+        }
+        assert!(
+            VtRequest::Failed(LookupError::NotFound)
+                .context(Lang::En)
+                .contains("404")
+        );
     }
 
     #[test]

@@ -19,6 +19,7 @@ pub enum LookupError {
     Unauthorized,
     NotFound,
     Quota,
+    LocalRateLimited,
     EmptyResponse,
     RedirectBlocked,
     Http(u32),
@@ -38,6 +39,7 @@ impl LookupError {
             Self::Unauthorized => t("VirusTotal отказал в доступе (401/403). Проверьте ключ и права.", "VirusTotal denied access (401/403). Check your key and permissions.").into(),
             Self::NotFound => t("Исторический отчёт для SHA-256 не найден (404). Это не подтверждает безопасность файла.", "No historical report found for SHA-256 (404). This does not establish file safety.").into(),
             Self::Quota => t("VirusTotal сообщил ограничение квоты (429). Повтор автоматически не выполняется.", "VirusTotal reported a quota limit (429). No automatic retry.").into(),
+            Self::LocalRateLimited => t("Локальный предел FRACTURE достигнут: до 4 попыток в минуту и 500 за 24 часа в текущем процессе. Запрос не отправлен. Общая квота аккаунта учитывается VirusTotal.", "FRACTURE's local guard reached 4 attempts per minute or 500 per 24 hours in this process. No request was sent. VirusTotal enforces your account-wide quota.").into(),
             Self::EmptyResponse => t("VirusTotal вернул пустой ответ (204); исторические сведения отсутствуют.", "VirusTotal returned an empty response (204); no historical data was accepted.").into(),
             Self::RedirectBlocked => t("Перенаправление заблокировано. Запрос не перенесён на другой адрес.", "Redirect blocked. The lookup was not forwarded to another address.").into(),
             Self::Http(status) => format!("{} ({status}).", t("VirusTotal вернул ошибку HTTP", "VirusTotal returned an HTTP error")),
@@ -128,10 +130,59 @@ fn parse_response(body: &[u8], hash: &str, key: &ApiKey) -> Result<Reputation, L
     Ok(rep)
 }
 
+#[cfg(any(windows, test))]
+#[derive(Default)]
+struct RateWindow {
+    sent: std::collections::VecDeque<std::time::Instant>,
+}
+#[cfg(any(windows, test))]
+impl RateWindow {
+    // The server still enforces account-wide quotas (including other devices,
+    // app instances, or restarts). Count attempts conservatively in memory only.
+    fn reserve(&mut self, now: std::time::Instant) -> bool {
+        use std::time::Duration;
+        if self.sent.back().is_some_and(|last| now < *last) {
+            return false;
+        }
+        while self
+            .sent
+            .front()
+            .is_some_and(|old| now.duration_since(*old) >= Duration::from_secs(86_400))
+        {
+            self.sent.pop_front();
+        }
+        if self.sent.len() >= 500
+            || self
+                .sent
+                .iter()
+                .rev()
+                .take_while(|old| now.duration_since(**old) < Duration::from_secs(60))
+                .count()
+                >= 4
+        {
+            return false;
+        }
+        self.sent.push_back(now);
+        true
+    }
+}
+#[cfg(windows)]
+static RATE_WINDOW: std::sync::LazyLock<std::sync::Mutex<RateWindow>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(RateWindow::default()));
+
 /// The local client exposes no transport for any endpoint besides the read-only
 /// file-report lookup. No caller-supplied host, URL, method, query or body.
 #[cfg(windows)]
 pub fn lookup(hash: &str, key: ApiKey) -> Result<Reputation, LookupError> {
+    // Fail before any network operation. There is no waiting/retry queue.
+    fixed_path(hash)?;
+    let reserved = RATE_WINDOW
+        .lock()
+        .map_err(|_| LookupError::Unavailable)?
+        .reserve(std::time::Instant::now());
+    if !reserved {
+        return Err(LookupError::LocalRateLimited);
+    }
     windows::request(hash, &key)
 }
 
@@ -171,6 +222,27 @@ mod windows {
             unsafe {
                 WinHttpCloseHandle(self.0);
             }
+        }
+    }
+    // The authenticated peer must not echo a key. Wipe buffers even if it
+    // does; capacity is allocated up front so no old heap allocation is freed
+    // halfway through receiving the bounded response.
+    struct SensitiveBody(Vec<u8>);
+    impl Drop for SensitiveBody {
+        fn drop(&mut self) {
+            for v in &mut self.0 {
+                unsafe { std::ptr::write_volatile(v, 0) };
+            }
+            std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+    struct SensitiveBlock([u8; 8192]);
+    impl Drop for SensitiveBlock {
+        fn drop(&mut self) {
+            for v in &mut self.0 {
+                unsafe { std::ptr::write_volatile(v, 0) };
+            }
+            std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
         }
     }
     struct SecretHeader(Vec<u16>);
@@ -301,8 +373,8 @@ mod windows {
         }
         // 3xx, 4xx, quota and server errors: do not read arbitrary response bodies.
         classify_status(status)?;
-        let mut body = Vec::with_capacity(16 * 1024);
-        let mut block = [0u8; 8192];
+        let mut body = SensitiveBody(Vec::with_capacity(reputation::MAX_JSON));
+        let mut block = SensitiveBlock([0u8; 8192]);
         for _ in 0..MAX_BODY_READS {
             time_left(deadline)?;
             // Bound the next receive by the smaller of the normal per-call
@@ -316,23 +388,28 @@ mod windows {
             }
             request.set(WINHTTP_OPTION_RECEIVE_TIMEOUT, remaining)?;
             // Read one additional byte to reject a body exceeding the cap.
-            let cap = (reputation::MAX_JSON.saturating_sub(body.len()) + 1).min(block.len());
+            let cap = (reputation::MAX_JSON.saturating_sub(body.0.len()) + 1).min(block.0.len());
             let mut count = 0u32;
             if unsafe {
-                WinHttpReadData(request.0, block.as_mut_ptr().cast(), cap as u32, &mut count)
+                WinHttpReadData(
+                    request.0,
+                    block.0.as_mut_ptr().cast(),
+                    cap as u32,
+                    &mut count,
+                )
             } == 0
             {
                 return Err(net_error());
             }
             time_left(deadline)?;
             let n = count as usize;
-            if n > cap || n > reputation::MAX_JSON.saturating_sub(body.len()) {
+            if n > cap || n > reputation::MAX_JSON.saturating_sub(body.0.len()) {
                 return Err(LookupError::ResponseLimit);
             }
             if n == 0 {
-                return parse_response(&body, hash, key);
+                return parse_response(&body.0, hash, key);
             }
-            body.extend_from_slice(&block[..n]);
+            body.0.extend_from_slice(&block.0[..n]);
         }
         Err(LookupError::ResponseLimit)
     }
@@ -374,6 +451,29 @@ mod tests {
             assert!(ApiKey::from_utf16(&bad.encode_utf16().collect::<Vec<_>>()).is_err());
         }
     }
+    #[test]
+    fn local_rate_window_is_bounded_and_has_no_queue() {
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        let mut rate = RateWindow::default();
+        for i in 0..4 {
+            assert!(rate.reserve(start + Duration::from_secs(i)));
+        }
+        assert!(!rate.reserve(start + Duration::from_secs(4)));
+        assert!(!rate.reserve(start + Duration::from_secs(59)));
+        assert!(rate.reserve(start + Duration::from_secs(60)));
+        // Fill one rolling day with sparse attempts. Reject the 501st;
+        // recover only after the oldest attempt actually leaves the window.
+        let mut daily = RateWindow::default();
+        for i in 0..500 {
+            assert!(daily.reserve(start + Duration::from_secs(i * 120)));
+        }
+        assert!(!daily.reserve(start + Duration::from_secs(500 * 120)));
+        assert!(daily.reserve(start + Duration::from_secs(86_400)));
+        assert!(!daily.reserve(start + Duration::from_secs(1))); // rollback
+        assert!(daily.sent.len() <= 500);
+    }
+
     #[test]
     fn status_errors_distinct_and_never_evidence() {
         assert_eq!(classify_status(200), Ok(()));

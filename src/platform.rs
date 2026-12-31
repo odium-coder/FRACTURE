@@ -69,7 +69,7 @@ fn known(id: &GUID) -> io::Result<PathBuf> {
     Ok(v)
 }
 fn home_dir() -> io::Result<PathBuf> {
-    Ok(known(&FOLDERID_LocalAppData)?.join("OdiumFileGuard-v056"))
+    Ok(known(&FOLDERID_LocalAppData)?.join("OdiumFileGuard-v060"))
 }
 fn read_language_file(path: &Path) -> Option<Lang> {
     let file = paths::open_local_file(path).ok()?;
@@ -85,7 +85,7 @@ pub fn read_language() -> Option<Lang> {
             return Some(l);
         }
     }
-    // The v0.5.6 marker is independent of previous versions' language choices.
+    // The v0.6.0 marker is independent of previous versions' language choices.
     read_language_file(
         &std::env::current_exe()
             .ok()?
@@ -235,6 +235,123 @@ fn protected_regular(p: &Path) -> bool {
     // Validate the actual local path and every ancestor before reading metadata.
     paths::open_local_file(p).is_ok_and(|file| av::scanner_executable_header(file).unwrap_or(false))
 }
+/// Verify Authenticode using Windows' local trust policy, no UI or network
+/// retrieval, with a conservative exact signer organization allowlist.
+/// This is not an up-to-date revocation check, certificate pin or attestation
+/// of the scanner's dependencies. Any uncertainty blocks the scanner launch.
+fn publisher_trusted(path: &Path, file: &fs::File, expected: av::Publisher) -> bool {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::{
+        Foundation::{HANDLE, INVALID_HANDLE_VALUE},
+        Security::{
+            Cryptography::{CERT_NAME_ATTR_TYPE, CertGetNameStringW, szOID_ORGANIZATION_NAME},
+            WinTrust::*,
+        },
+        System::LibraryLoader::{GetModuleHandleW, GetProcAddress},
+    };
+    let name = wide(path);
+    let mut info = WINTRUST_FILE_INFO {
+        cbStruct: std::mem::size_of::<WINTRUST_FILE_INFO>() as u32,
+        pcwszFilePath: name.as_ptr(),
+        hFile: file.as_raw_handle() as HANDLE,
+        pgKnownSubject: null_mut(),
+    };
+    let mut data: WINTRUST_DATA = unsafe { std::mem::zeroed() };
+    data.cbStruct = std::mem::size_of::<WINTRUST_DATA>() as u32;
+    data.dwUIChoice = WTD_UI_NONE;
+    data.fdwRevocationChecks = WTD_REVOKE_NONE;
+    data.dwUnionChoice = WTD_CHOICE_FILE;
+    data.Anonymous.pFile = &mut info;
+    data.dwStateAction = WTD_STATEACTION_VERIFY;
+    data.dwProvFlags =
+        WTD_CACHE_ONLY_URL_RETRIEVAL | WTD_REVOCATION_CHECK_NONE | WTD_DISABLE_MD2_MD4;
+    data.dwUIContext = WTD_UICONTEXT_EXECUTE;
+    let mut action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
+    let result = unsafe {
+        WinVerifyTrust(
+            INVALID_HANDLE_VALUE,
+            &mut action,
+            (&mut data as *mut WINTRUST_DATA).cast(),
+        )
+    };
+    // The signer accessor functions are dynamically resolved exactly as the
+    // Microsoft API documents. WinVerifyTrust loaded the system Wintrust DLL.
+    let matched = if result == 0 && !data.hWVTStateData.is_null() {
+        (|| -> Option<bool> {
+            type DataFn = unsafe extern "system" fn(HANDLE) -> *mut CRYPT_PROVIDER_DATA;
+            type SignerFn = unsafe extern "system" fn(
+                *mut CRYPT_PROVIDER_DATA,
+                u32,
+                i32,
+                u32,
+            ) -> *mut CRYPT_PROVIDER_SGNR;
+            let module = unsafe { GetModuleHandleW(wide("wintrust.dll").as_ptr()) };
+            if module.is_null() {
+                return None;
+            }
+            let data_fn: DataFn = unsafe {
+                std::mem::transmute(GetProcAddress(
+                    module,
+                    b"WTHelperProvDataFromStateData\0".as_ptr(),
+                )?)
+            };
+            let signer_fn: SignerFn = unsafe {
+                std::mem::transmute(GetProcAddress(
+                    module,
+                    b"WTHelperGetProvSignerFromChain\0".as_ptr(),
+                )?)
+            };
+            let provider = unsafe { data_fn(data.hWVTStateData) };
+            if provider.is_null() {
+                return None;
+            }
+            // Use the primary verified signer, never an unrelated certificate
+            // or timestamp countersigner in the trust chain.
+            let signer = unsafe { signer_fn(provider, 0, 0, 0).as_ref()? };
+            if signer.dwError != 0 || signer.csCertChain == 0 || signer.pasCertChain.is_null() {
+                return None;
+            }
+            let leaf = unsafe { signer.pasCertChain.as_ref()? };
+            if leaf.pCert.is_null()
+                || leaf.dwError != 0
+                || leaf.fTestCert != 0
+                || leaf.fSelfSigned != 0
+            {
+                return None;
+            }
+            let mut organization = [0u16; 256];
+            let n = unsafe {
+                CertGetNameStringW(
+                    leaf.pCert,
+                    CERT_NAME_ATTR_TYPE,
+                    0,
+                    szOID_ORGANIZATION_NAME.cast(),
+                    organization.as_mut_ptr(),
+                    organization.len() as u32,
+                )
+            } as usize;
+            if n <= 1 || n >= organization.len() || organization[n - 1] != 0 {
+                return None;
+            }
+            let organization = String::from_utf16(&organization[..n - 1]).ok()?;
+            Some(av::expected_publisher(expected, &organization))
+        })()
+        .unwrap_or(false)
+    } else {
+        false
+    };
+    // Close state for every verification call, including failures.
+    data.dwStateAction = WTD_STATEACTION_CLOSE;
+    let closed = unsafe {
+        WinVerifyTrust(
+            INVALID_HANDLE_VALUE,
+            &mut action,
+            (&mut data as *mut WINTRUST_DATA).cast(),
+        )
+    } == 0;
+    matched && closed
+}
+
 /// Read only the version resource of a fixed installed path while its
 /// ordinary file and ancestors are pinned. A v12 resource is required because
 /// older console scanner versions do not share the same remediation semantics.
@@ -374,6 +491,35 @@ pub fn engine_readiness() -> [bool; 4] {
     ]
 }
 
+/// Read-only trust diagnostics, same pinned-file and trust policy as the
+/// launch gate. None means no candidate path passed discovery; false means
+/// a candidate was found, but trust was not confirmed. No scanner is run.
+pub fn engine_trust_readiness() -> [Option<bool>; 4] {
+    let (d, c, e, w) = discover_av();
+    let inspect = |candidate: Option<PathBuf>, publisher: av::Publisher| {
+        candidate.map(|path| {
+            let Some(parent) = path.parent() else {
+                return false;
+            };
+            let Ok(_parent) = paths::guard_directory(parent) else {
+                return false;
+            };
+            let Ok(file) = paths::open_local_file(&path) else {
+                return false;
+            };
+            av::scanner_executable_header(&file).unwrap_or(false)
+                && publisher_trusted(&path, &file, publisher)
+                && (publisher != av::Publisher::DoctorWeb || is_drweb_v12(&path))
+        })
+    };
+    [
+        inspect(d, av::Publisher::Microsoft),
+        inspect(c, av::Publisher::CiscoClam),
+        inspect(e, av::Publisher::Eset),
+        inspect(w, av::Publisher::DoctorWeb),
+    ]
+}
+
 pub fn scan_av(
     source: &Path,
     r: &Report,
@@ -381,7 +527,24 @@ pub fn scan_av(
 ) -> (Defender, Clam, Eset, DrWeb) {
     progress(av::Progress::Discovering);
     let (defender, clam, eset, drweb) = discover_av();
-    let scan = |exe: &Path, args: &[&str], require_drweb_v12: bool| {
+    let scan = |exe: &Path, args: &[&str], publisher: av::Publisher| {
+        let Some(exe_parent) = exe.parent() else {
+            return AvCode::TrustUnconfirmed;
+        };
+        let Ok(_engine_parent) = paths::guard_directory(exe_parent) else {
+            return AvCode::TrustUnconfirmed;
+        };
+        let Ok(engine_exe) = paths::open_local_file(exe) else {
+            return AvCode::TrustUnconfirmed;
+        };
+        if !av::scanner_executable_header(&engine_exe).unwrap_or(false)
+            || !publisher_trusted(exe, &engine_exe, publisher)
+        {
+            return AvCode::TrustUnconfirmed;
+        }
+        if publisher == av::Publisher::DoctorWeb && !is_drweb_v12(exe) {
+            return AvCode::TrustUnconfirmed;
+        }
         let (st, _home) = match staging_root() {
             Ok(d) => d,
             Err(_) => return AvCode::Error,
@@ -402,21 +565,7 @@ pub fn scan_av(
             if !av::matches_capture(&scan_copy, r.size, &r.sha256).unwrap_or(false) {
                 return AvCode::Error;
             }
-            let Some(exe_parent) = exe.parent() else {
-                return AvCode::Error;
-            };
-            let Ok(_engine_parent) = paths::guard_directory(exe_parent) else {
-                return AvCode::Error;
-            };
-            let Ok(engine_exe) = paths::open_local_file(exe) else {
-                return AvCode::Error;
-            };
-            if !av::scanner_executable_header(&engine_exe).unwrap_or(false) {
-                return AvCode::Error;
-            }
-            if require_drweb_v12 && !is_drweb_v12(exe) {
-                return AvCode::Error;
-            }
+            // The verified scanner file and its parent remain pinned until this closure returns.
             let (Ok(system), Ok(windows)) = (known(&FOLDERID_System), known(&FOLDERID_Windows))
             else {
                 return AvCode::Error;
@@ -469,7 +618,7 @@ pub fn scan_av(
         Some(exe) => av::defender(scan(
             &exe,
             &["-Scan", "-ScanType", "3", "-DisableRemediation", "-File"],
-            false,
+            av::Publisher::Microsoft,
         )),
         None => Defender::Unavailable,
     };
@@ -489,7 +638,7 @@ pub fn scan_av(
                 "--alert-exceeds-max=yes",
                 "--",
             ],
-            false,
+            av::Publisher::CiscoClam,
         )),
         None => Clam::Unavailable,
     };
@@ -514,7 +663,7 @@ pub fn scan_av(
                 "/scan-timeout=60",
                 "/max-arch-size=256",
             ],
-            false,
+            av::Publisher::Eset,
         )),
         None => Eset::Unavailable,
     };
@@ -526,7 +675,11 @@ pub fn scan_av(
     // explicitly report only; no /LS, /GO, /FULL, /FAST, or remediation.
     // Bound traversal and archive work. Vendor cloud policy remains external.
     let w = match drweb {
-        Some(exe) => av::drweb(scan(&exe, av::DRWEB_DETECT_ONLY_ARGS, true)),
+        Some(exe) => av::drweb(scan(
+            &exe,
+            av::DRWEB_DETECT_ONLY_ARGS,
+            av::Publisher::DoctorWeb,
+        )),
         None => DrWeb::Unavailable,
     };
     progress(av::Progress::DrWebDone(w));

@@ -16,7 +16,7 @@ proof of an active, licensed, up-to-date or correctly configured external engine
 
 Official page: https://www.clamav.net/downloads
 
-FRACTURE v0.5.6 pins the official **ClamAV 1.5.5 Windows x64 MSI** release for
+FRACTURE v0.6.0 pins the official **ClamAV 1.5.5 Windows x64 MSI** release for
 this optional guide. Security releases supersede this pin; consult the official
 downloads/release page for later updates. Do not use an untrusted mirror.
 
@@ -34,11 +34,10 @@ folder), in an ordinary non-elevated PowerShell:
 ```
 The first invocation only displays guidance. The second requests explicit
 DOWNLOAD confirmation, contacts official HTTPS GitHub asset hosts, writes to
-a fresh user-local Temp folder, bounds size, matches pinned hashes, preserves
+a fresh user-local Temp folder with protected ACL, bounds size, reports real bytes downloaded, matches pinned hashes, preserves
 Internet zone marking, and stops. It never starts the MSI or antivirus. If
 PowerShell policy blocks the helper, use the official browser links above;
-do not bypass the policy. Use of the helper requires network access and ~215 MiB
-free space (plus installation/database space). On failure, do not run partial files.
+do not bypass the policy. Downloading requires network access and approximately 215 MiB of transfer, with at least 250 MiB free space (plus installation/database space). On failure, do not run partial files. The helper refuses unsuitable directory permissions and insufficient disk space. Use the browser path instead if necessary.
 
 Альтернатива: скачай MSI и его подпись в браузере по официальным ссылкам.
 Проверь SHA-256 без запуска:
@@ -46,6 +45,14 @@ free space (plus installation/database space). On failure, do not run partial fi
 Get-FileHash -Algorithm SHA256 -LiteralPath '.\clamav-1.5.5.win.x64.msi'
 ```
 Сравни хеш с указанным выше. Если не совпал, не запускай файл.
+Once both files have been downloaded manually, the optional helper can also
+check their exact sizes and pinned hashes offline, without network or execution:
+```powershell
+.\ClamAV-Download.ps1 -VerifyFolder 'C:\Users\YourName\Downloads'
+```
+Укажи реальную папку, где лежат оба файла. Имена MSI и .sig должны быть
+оригинальными. Это проверка контрольных сумм, а не Authenticode; для
+независимой проверки подписи используй GPG, как описано ниже.
 
 Preparation evidence: FRACTURE's release preparation downloaded the exact MSI
 and signature, matched both pinned hashes and sizes, and verified the detached
@@ -116,7 +123,7 @@ libraries, signature databases or proprietary antivirus products. No direct
 database mirroring occurs. Consult upstream license and documentation; product
 names are used for identification only.
 
-The upstream MSI and detached signature were verified as described above,
+The upstream MSI and detached signature were verified during preparation of the pinned release, as described above,
 without executing either. The optional helper's Windows behavior, actual MSI
 installation, FreshClam update and scanning success require separate live QA;
 this guide does not establish those results.
