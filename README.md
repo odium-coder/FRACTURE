@@ -1,3 +1,12 @@
+# FRACTURE Lab Preview 1 — отдельная сборка разработки
+
+Это portable-предпросмотр вкладки «Мини-система», а не готовая гостевая Windows.
+См. [LAB-UI-PREVIEW.md](docs/LAB-UI-PREVIEW.md). Установщик в этой ветке —
+сохранённый исходник BugFix; новый Setup и образ гостя не собирались.
+Ниже исторические сведения базового релиза.
+
+---
+
 # FRACTURE 0.6.2.5 BugFix · Preview
 **Собственный локальный анализатор файлов для Windows 11 x64. Native Rust desktop application.**
 

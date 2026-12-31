@@ -69,7 +69,7 @@ fn known(id: &GUID) -> io::Result<PathBuf> {
     Ok(v)
 }
 fn home_dir() -> io::Result<PathBuf> {
-    Ok(known(&FOLDERID_LocalAppData)?.join("OdiumFileGuard-v062"))
+    Ok(known(&FOLDERID_LocalAppData)?.join("OdiumFileGuard-lab-preview-1"))
 }
 fn read_language_file(path: &Path) -> Option<Lang> {
     let file = paths::open_local_file(path).ok()?;

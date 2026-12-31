@@ -71,7 +71,7 @@ fn static_json(path: &Path, out: &Path) -> io::Result<()> {
     let doc = serde_json::json!({
         "schema_version": 1,
         "application": "FRACTURE",
-        "application_version": "0.6.2.5 BugFix",
+        "application_version": "0.6.2 Lab Preview 1",
         "analysis_mode": "static_only",
         "execution": "not_performed",
         "external_scanners": "not_requested",
@@ -142,7 +142,7 @@ fn verify_hash(path: &Path, expected: &str, out: &Path, l: Lang) -> io::Result<b
         analysis::sanitize_display(&path.file_name().unwrap_or_default().to_string_lossy(), 160);
     let report=format!("{} · FRACTURE {}\n{}: {}\n{}: {}\n{}: {}\n{}: {}\n\n{}\n{}",
         l.t("ПРОВЕРКА ЦЕЛОСТНОСТИ SHA-256", "SHA-256 INTEGRITY CHECK"),
-        "0.6.2.5 BugFix",l.t("Файл","File"),filename,
+        "0.6.2 Lab Preview 1",l.t("Файл","File"),filename,
         l.t("Байт","Bytes"), total,l.t("Ожидаемый SHA-256","Expected SHA-256"),expected,
         l.t("Фактический SHA-256","Actual SHA-256"),actual,
         if matched {l.t("Хеши совпали.","Hashes match.")} else {l.t("Хеши НЕ совпали. Не запускайте этот файл.","Hashes DO NOT match. Do not run this file.")},
@@ -307,7 +307,7 @@ fn multiple_report(paths: &[std::ffi::OsString], out: &Path, l: Lang) -> io::Res
     let report = format!(
         "{} · FRACTURE {}\n{}: {} / {}\n{}: {}\n{}: {}\n\n{}\n{}",
         l.t("ПАКЕТНЫЙ СТАТИЧЕСКИЙ АНАЛИЗ", "BATCH STATIC ANALYSIS"),
-        "0.6.2.5 BugFix",
+        "0.6.2 Lab Preview 1",
         l.t("Файлов проверено", "Files inspected"), completed, paths.len(),
         l.t("Не проверено", "Not inspected"), paths.len()-completed,
         l.t("Точных совпадений SHA-256", "Exact SHA-256 matches"), exact,
@@ -342,7 +342,7 @@ fn self_check(out: &Path, l: Lang) -> io::Result<()> {
     }
     let report = format!(
         "{} · FRACTURE {}\n\n{}\n{}\n{}\n\n{}",
-        l.t("САМОПРОВЕРКА", "SELF-CHECK"), "0.6.2.5 BugFix",
+        l.t("САМОПРОВЕРКА", "SELF-CHECK"), "0.6.2 Lab Preview 1",
         l.t("Контрольный вектор SHA-256: совпал", "SHA-256 test vector: passed"),
         l.t("Проверка четырёх исторических записей и отсутствия совпадения с безвредным вектором: пройдена",
             "Lookup of four historical record identities and absence of a benign vector match: passed"),
@@ -366,7 +366,7 @@ fn engine_report_text(l: Lang, evidence: Option<[bool; 4]>) -> String {
             "ДИАГНОСТИКА АНТИВИРУСНЫХ ДВИЖКОВ",
             "ANTIVIRUS ENGINE DISCOVERY"
         ),
-        "0.6.2.5 BugFix"
+        "0.6.2 Lab Preview 1"
     );
     let _ = writeln!(s, "{}", l.t(
         "Объём: поиск возможных CLI в фиксированных каталогах Windows и проверка PE-заголовка; сканирование не выполнялось.",
@@ -434,7 +434,7 @@ fn engine_trust_report(out: &Path, l: Lang) -> io::Result<()> {
             "ПОДЛИННОСТЬ УСТАНОВЛЕННЫХ CLI",
             "INSTALLED CLI PUBLISHER TRUST"
         ),
-        "0.6.2.5 BugFix"
+        "0.6.2 Lab Preview 1"
     );
     if states.is_none() {
         text.push_str(l.t(
@@ -481,7 +481,7 @@ fn lab_report(out: &Path, l: Lang) -> io::Result<()> {
     let mut text = format!(
         "{} · FRACTURE {}\n\n",
         l.t("ДИАГНОСТИКА ЛАБОРАТОРИИ", "LAB READINESS DIAGNOSTICS"),
-        "0.6.2.5 BugFix"
+        "0.6.2 Lab Preview 1"
     );
     #[cfg(not(windows))]
     text.push_str(l.t(
@@ -506,7 +506,7 @@ fn catalog_search(query: &str, out: &Path, l: Lang) -> io::Result<()> {
         )
     })?;
     let mut s=format!("{} · FRACTURE {}\n{}: {}\n{}: {}\n{}: {} / {}\n\n{}\n",
-        l.t("СПРАВОЧНИК ИЗВЕСТНЫХ УГРОЗ","LOCAL THREAT CATALOG"),"0.6.2.5 BugFix",
+        l.t("СПРАВОЧНИК ИЗВЕСТНЫХ УГРОЗ","LOCAL THREAT CATALOG"),"0.6.2 Lab Preview 1",
         l.t("Версия базы","Catalog version"),db.version(),l.t("Запрос","Query"),query,
         l.t("Показано публичных записей","Public records displayed"),rows.len(),count,
         l.t("Поиск по локальному каталогу. Файл не анализировался. Наименование семейства и совпадение по строке не являются детектом.",

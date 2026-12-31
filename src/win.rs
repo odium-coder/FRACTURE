@@ -1,4 +1,7 @@
 //! Native Win32 UI. Only the UI/OS integration modules use FFI.
+#[allow(dead_code)]
+#[path = "../research/ingress_protocol_model.rs"]
+mod protocol_model;
 use crate::{
     lab_win,
     platform::{self, wide},
@@ -64,6 +67,11 @@ const ENGINE_CHECK: usize = 112;
 const CLEAR_RECENT: usize = 113;
 const VT_LOOKUP: usize = 114;
 const BATCH_PICK: usize = 115;
+// These three controls deliberately have no execution/transfer/report backend.
+const LAB_START: usize = 116;
+const LAB_TRANSFER: usize = 117;
+const LAB_REPORT: usize = 118;
+const LAB_PROTOCOL_TEST: usize = 119;
 const ENGINE_NAMES: [&str; 4] = ["Microsoft Defender", "ClamAV", "ESET", "Dr.Web"];
 const N_ANALYSIS: usize = 201;
 const N_BEHAVIOR: usize = 202;
@@ -296,6 +304,7 @@ enum Work {
     BatchItem(usize, Result<BatchEvidence, String>),
     BatchFinished(bool),
     Lab(HostEvidence),
+    LabProtocol(protocol_model::Report),
     Readiness([bool; 4]),
     AutoConsentChanged,
 }
@@ -678,6 +687,163 @@ impl BatchReport {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum LabCheckState {
+    #[default]
+    Unchecked,
+    Checking,
+    Completed,
+    Interrupted,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LabNotice {
+    TransferBlocked,
+    GuestActionBlocked,
+    UseStaticTabs,
+}
+const LAB_CARD_COUNT: usize = 5;
+fn guest_control(id: usize) -> bool {
+    matches!(id, LAB_START | LAB_TRANSFER | LAB_REPORT)
+}
+fn lab_notice_text(l: Lang, notice: LabNotice) -> &'static str {
+    match notice {
+        LabNotice::TransferBlocked => l.t(
+            "Передача в мини-систему заблокирована. Для статического анализа откройте «Главная».",
+            "Guest transfer is blocked. Open Home for static file inspection.",
+        ),
+        LabNotice::GuestActionBlocked => l.t(
+            "Действие недоступно: проверенной гостевой системы и канала обмена нет.",
+            "Action blocked: no verified guest or transfer channel is available.",
+        ),
+        LabNotice::UseStaticTabs => l.t(
+            "Действие с обычным файлом доступно на «Главная» или «Отчёт», не в мини-системе.",
+            "Ordinary file actions belong to Home or Report, not the Mini-system.",
+        ),
+    }
+}
+fn lab_block_reason(l: Lang, state: LabCheckState, evidence: Option<HostEvidence>) -> String {
+    match state {
+        LabCheckState::Unchecked => l.t(
+            "Проверка хоста ещё не запрошена. Проверенной гостевой ОС нет.",
+            "Host check not requested. No verified guest OS is available.",
+        ).into(),
+        LabCheckState::Checking => l.t(
+            "Выполняется чтение возможностей Windows. Гостевая ОС не запускается.",
+            "Reading Windows capabilities. No guest OS is being started.",
+        ).into(),
+        LabCheckState::Interrupted => l.t(
+            "Проверка хоста не завершена. Гостевая среда остаётся заблокированной.",
+            "Host check incomplete. The guest environment remains blocked.",
+        ).into(),
+        LabCheckState::Completed => match evidence.map(|e| e.whp) {
+            Some(lab::Whp::CapabilityQueryFailed(hr)) if hr as u32 == 0x80070005 => l.t(
+                "WHP: Windows отказала в доступе (0x80070005). Проверенной гостевой ОС нет.",
+                "WHP: Windows denied access (0x80070005). No verified guest OS is available.",
+            ).into(),
+            Some(lab::Whp::HypervisorReported) => l.t(
+                "Windows сообщает о гипервизоре. Это не подтверждение гостевой системы или её изоляции.",
+                "Windows reports a hypervisor. This does not verify a guest or its isolation.",
+            ).into(),
+            Some(lab::Whp::CapabilityQueryFailed(hr)) => format!(
+                "{} (0x{:08X}). {}",
+                l.t("WHP: запрос не удался", "WHP: query failed"), hr as u32,
+                l.t("Запуск гостя заблокирован.","Guest launch is blocked.")
+            ),
+            Some(_) => l.t(
+                "Проверка хоста завершена. Отдельная проверенная гостевая ОС и обмен отсутствуют.",
+                "Host check completed. A verified guest OS and transfer boundary are missing.",
+            ).into(),
+            None => l.t(
+                "Результат хоста отсутствует. Запуск гостя заблокирован.",
+                "Host evidence missing. Guest launch is blocked.",
+            ).into(),
+        }
+    }
+}
+fn lab_card_text(l: Lang, i: usize) -> (&'static str, &'static str) {
+    match i {
+        0 => (l.t("Сеанс", "Session"), l.t("Не запущен", "Not started")),
+        1 => (l.t("Файл", "File"), l.t("Не передан", "Not transferred")),
+        2 => (l.t("Передача", "Ingress"), l.t("Закрыта", "Blocked")),
+        3 => (
+            l.t("Журнал гостя", "Guest log"),
+            l.t("Нет событий", "No events"),
+        ),
+        _ => (
+            l.t("Отчёт гостя", "Guest report"),
+            l.t("Недоступен", "Unavailable"),
+        ),
+    }
+}
+fn lab_workspace_contents(
+    l: Lang,
+    state: LabCheckState,
+    evidence: Option<HostEvidence>,
+    protocol_state: LabCheckState,
+    protocol: Option<&protocol_model::Report>,
+) -> String {
+    let t = |ru, en| l.t(ru, en);
+    let mut s = format!(
+        "{}\n{}\n",
+        t("СЕАНС ГОСТЯ", "GUEST SESSION"),
+        lab_block_reason(l, state, evidence)
+    );
+    s.push_str(t(
+        "Отдельная загрузочная среда Windows, проверенная граница изоляции и контроль завершения сеанса отсутствуют. Запуск гостевой ОС и файлов недоступен.\n\nФАЙЛ И ПЕРЕДАЧА\nФайл не передан. Канал приёма закрыт; файл, выбранный для статического анализа, не считается файлом гостя. Общие папки, буфер и сеть гостя не создавались.\n\nЖУРНАЛ ГОСТЯ\nСобытия гостя не получены: работающей гостевой системы и наблюдателя нет. Журнал будет доступен только при наличии подтверждённых событий гостя.\n\nОТЧЁТ ГОСТЯ\nПоведенческих наблюдений нет. Обнаружение, отсутствие угроз или итог изоляции не установлены. Сохранение гостевого отчёта недоступно.\n\n",
+        "A separate bootable Windows environment, verified isolation boundary and session teardown control are missing. Guest OS and file execution are unavailable.\n\nFILE AND INGRESS\nNo file has been transferred. Inbound transfer is closed; a file selected for static inspection is not a guest file. No guest shared folders, clipboard or network were created.\n\nGUEST LOG\nNo guest events have been received: no running guest or observer exists. The log requires observed guest events.\n\nGUEST REPORT\nNo behavioral observations exist. Detection, absence of threats and isolation outcome are unestablished. Guest report export is unavailable.\n\n"
+    ));
+    s.push_str(t(
+        "САМОТЕСТ ПРОТОКОЛА (НЕ VM)\n",
+        "PROTOCOL SELF-TEST (NOT A VM)\n",
+    ));
+    s.push_str(t(
+        "Отдельная проверка модели на фиксированной инертной строке. Временные метки логические, не события гостя. Пользовательские файлы не используются.\n",
+        "Separate model check of a fixed inert string. Timestamps are logical, not guest events. User files are not used.\n",
+    ));
+    match protocol_state {
+        LabCheckState::Unchecked => s.push_str(t(
+            "Тест не запрошен. Нажмите «Тест протокола (не VM)».\n",
+            "Test not requested. Select Protocol test (not VM).\n",
+        )),
+        LabCheckState::Checking => s.push_str(t(
+            "Идёт самотест модели. Гость остаётся отключён.\n",
+            "Model self-test in progress. The guest remains offline.\n",
+        )),
+        LabCheckState::Interrupted => s.push_str(t(
+            "Тест не завершён. Результата нет.\n",
+            "Test incomplete. No result.\n",
+        )),
+        LabCheckState::Completed => {
+            if let Some(proof) = protocol {
+                s.push_str(&proof.render(match l {
+                    Lang::Ru => protocol_model::Language::Russian,
+                    Lang::En => protocol_model::Language::English,
+                }));
+            } else {
+                s.push_str(t(
+                    "Результат теста отсутствует.\n",
+                    "No test result available.\n",
+                ));
+            }
+        }
+    }
+    s.push_str("\n");
+    s.push_str(t(
+        "ДИАГНОСТИКА ХОСТА (НЕ ЖУРНАЛ ГОСТЯ)\n",
+        "HOST DIAGNOSTICS (NOT GUEST LOG)\n",
+    ));
+    if state == LabCheckState::Checking {
+        s.push_str(t(
+            "Сведения Windows собираются. Результат ещё не получен.\n",
+            "Windows information is being collected. No result received yet.\n",
+        ));
+    } else {
+        s.push_str(&lab::describe(l, evidence));
+    }
+    s.push_str(t("\n\nСведения хоста можно выделить и скопировать. Они не разрешают запуск и не являются поведенческим отчётом.\n",
+        "\n\nHost evidence can be selected and copied. It does not authorize execution or constitute a behavioral report.\n"));
+    s
+}
 struct Host {
     path: Option<PathBuf>,
     selection_size: Option<u64>,
@@ -694,6 +860,11 @@ struct Host {
     av_live: Option<AvLive>,
     av_request: AvRequest,
     lab_evidence: Option<HostEvidence>,
+    lab_check: LabCheckState,
+    lab_notice: Option<LabNotice>,
+    lab_protocol_state: LabCheckState,
+    lab_protocol_latest: bool,
+    lab_protocol: Option<protocol_model::Report>,
     readiness: EngineReadiness,
     recent: RecentChecks,
     work: Option<mpsc::Receiver<Work>>,
@@ -716,6 +887,11 @@ impl Default for Host {
             av_live: None,
             av_request: AvRequest::NotRequested,
             lab_evidence: None,
+            lab_check: LabCheckState::Unchecked,
+            lab_notice: None,
+            lab_protocol_state: LabCheckState::Unchecked,
+            lab_protocol_latest: false,
+            lab_protocol: None,
             readiness: EngineReadiness::Unchecked,
             recent: RecentChecks::default(),
             work: None,
@@ -899,11 +1075,7 @@ struct NavMotion {
     animated: bool,
 }
 fn nav_page(page: Page) -> Page {
-    if page == Page::Behavior {
-        Page::Settings
-    } else {
-        page
-    }
+    page
 }
 impl NavMotion {
     fn new(page: Page) -> Self {
@@ -1428,7 +1600,7 @@ fn create(l: Lang) {
         if RegisterClassW(&wc) == 0 {
             return;
         }
-        let title = wide("FRACTURE");
+        let title = wide("FRACTURE — Lab Preview 1");
         let hwnd = CreateWindowExW(
             0,
             class.as_ptr(),
@@ -1560,6 +1732,7 @@ fn create(l: Lang) {
         let ids: &[usize] = &[
             N_ANALYSIS,
             N_REPORT,
+            N_BEHAVIOR,
             N_SETTINGS,
             PICK,
             SCAN,
@@ -1573,10 +1746,12 @@ fn create(l: Lang) {
             VT_LOOKUP,
             CLEAR_RECENT,
             AUTO_AV,
-            N_BEHAVIOR,
             ENGINE_CHECK,
             LAB_CHECK,
-            SETTINGS_BACK,
+            LAB_START,
+            LAB_TRANSFER,
+            LAB_REPORT,
+            LAB_PROTOCOL_TEST,
         ];
         for &id in ids {
             let caption = wide(app.caption(id));
@@ -1740,6 +1915,8 @@ impl App {
             if g.h >= 520 { 68 } else { 42 }
         } else if self.page == Page::Settings {
             g.settings_header_height()
+        } else if self.page == Page::Behavior {
+            g.lab_header_height()
         } else {
             42
         }
@@ -1989,13 +2166,81 @@ impl App {
             DeleteObject(pen);
         }
     }
+    fn paint_lab_hub(&self, dc: HDC, g: Layout) {
+        let l = g.left;
+        let r = g.right;
+        let y = g.body_top;
+        self.panel(dc, l, y, r, g.report_top - 12, SURFACE);
+        let check = g.control(LAB_CHECK).unwrap_or((r - 120, y + 8, 108, 32));
+        let compact = r - l < 370;
+        shade(dc, self.r(l + 13, y + 15, l + 17, y + 29), CAUTION);
+        draw(
+            dc,
+            self.ui.bold,
+            if compact {
+                self.t("Гость отключён", "Guest offline")
+            } else {
+                self.t("Гостевой экран · отключён", "Guest display · offline")
+            },
+            self.r(l + 23, y + 8, check.0 - 9, y + 32),
+            TEXT,
+            DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS,
+        );
+        let reason = if self.host.work.is_some() && self.host.lab_check != LabCheckState::Checking {
+            self.t(
+                "Обработка другой задачи; дождитесь завершения.",
+                "Another task is active; wait until it finishes.",
+            )
+            .to_owned()
+        } else {
+            lab_block_reason(self.l, self.host.lab_check, self.host.lab_evidence)
+        };
+        draw(
+            dc,
+            self.ui.small,
+            &reason,
+            self.r(l + 14, y + 31, check.0 - 9, y + 49),
+            DIM,
+            DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS,
+        );
+        if let Some((_, row, _, _)) = g.control(LAB_START) {
+            shade(dc, self.r(l + 14, row - 5, r - 14, row - 4), BORDER);
+        }
+    }
+    fn paint_lab_cards(&self, dc: HDC, g: Layout) {
+        for i in 0..LAB_CARD_COUNT {
+            let Some((x, y, w, h)) = g.lab_card(i) else {
+                return;
+            };
+            let (title, status) = lab_card_text(self.l, i);
+            self.panel(dc, x, y, x + w, y + h, INSET);
+            draw(
+                dc,
+                self.ui.small,
+                title,
+                self.r(x + 9, y + 3, x + w - 8, y + 21),
+                TEXT,
+                DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS,
+            );
+            shade(dc, self.r(x + 9, y + 29, x + 13, y + 33), CAUTION);
+            draw(
+                dc,
+                self.ui.small,
+                status,
+                self.r(x + 19, y + 21, x + w - 8, y + h - 3),
+                DIM,
+                DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS,
+            );
+        }
+    }
+
     fn banner(&self, hdc: HDC) {
         let client = self.client();
         let g = self.geometry();
         let (l, r, w, h) = (g.left, g.right, g.w, g.h);
         let host = &self.host;
         shade(hdc, client, BG);
-        // Persistent navigation rail: understated brand, three primary destinations.
+        // Persistent navigation rail: four first-class destinations.
         shade(hdc, self.r(0, 0, g.sidebar, h), SIDEBAR);
         shade(hdc, self.r(0, 0, w, 48), SIDEBAR);
         shade(hdc, self.r(g.sidebar, 48, g.sidebar + 1, h), BORDER);
@@ -2023,7 +2268,7 @@ impl App {
             draw(
                 hdc,
                 self.ui.small,
-                concat!("v", "0.6.2.5 BugFix"),
+                self.t("Lab · разработка", "Lab · development"),
                 self.r(17, h - 47, g.sidebar - 12, h - 26),
                 DIM,
                 DT_SINGLELINE | DT_VCENTER,
@@ -2047,12 +2292,15 @@ impl App {
             DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS,
         );
         if r - l >= 240 {
-            let text = if host.work.is_some() {
+            let text = if self.page == Page::Behavior {
+                self.t("Гость: выкл.", "Guest offline")
+            } else if host.work.is_some() {
                 self.t("Выполняется", "Working")
             } else {
                 self.t("Без запуска", "No execution")
             };
-            let color = if host.work.is_some() && animation_allowed() {
+            let color = if self.page != Page::Behavior && host.work.is_some() && animation_allowed()
+            {
                 let wave = (self.motion.started.elapsed().as_secs_f32() * std::f32::consts::TAU
                     / 1.2)
                     .sin();
@@ -2112,12 +2360,12 @@ impl App {
                 },
             ),
             Page::Behavior => (
-                "FRACTURE Lab",
+                self.t("Мини-система", "Mini-system"),
                 self.t(
-                    "Проверка возможностей ПК. Запуск образцов отключён.",
-                    "Host readiness only. Sample execution disabled.",
+                    "Гость отключён. Доступны диагностика хоста и отдельный учебный самотест.",
+                    "Guest offline. Host diagnostics and a separate training self-test are available.",
                 ),
-                self.t("Диагностика виртуализации", "Virtualization diagnostics"),
+                self.t("Состояние гостя", "Guest status"),
             ),
         };
         let title_color = blend(DIM, TEXT, self.motion.fraction());
@@ -2215,8 +2463,8 @@ impl App {
                         self.t("Импорт, экспорт, журнал", "Import, export, recent checks"),
                     ),
                     (
-                        self.t("Проверка и диагностика", "Scanning & diagnostics"),
-                        self.t("Согласие и возможности ПК", "Consent and host diagnostics"),
+                        self.t("Антивирусы", "Antivirus"),
+                        self.t("Согласие на автопроверку", "Automatic scan consent"),
                     ),
                 ];
                 for (i, (label, detail)) in groups.into_iter().enumerate() {
@@ -2247,6 +2495,9 @@ impl App {
                 }
             }
         }
+        if self.page == Page::Behavior {
+            self.paint_lab_hub(hdc, g);
+        }
         self.panel(hdc, l, g.report_top, r, g.bottom, SURFACE);
         let live = host
             .av_live
@@ -2261,6 +2512,8 @@ impl App {
         let live_count = live.map(|a| a.count());
         let header_right = if self.page == Page::Settings {
             g.control(ENGINE_CHECK).map_or(r - 16, |b| b.0 - 9)
+        } else if self.page == Page::Behavior {
+            g.control(LAB_PROTOCOL_TEST).map_or(r - 16, |b| b.0 - 9)
         } else if live_count.is_some() && r - l >= 430 {
             r - 126
         } else {
@@ -2324,6 +2577,8 @@ impl App {
         }
         if self.page == Page::Settings {
             self.paint_engine_cards(hdc, g);
+        } else if self.page == Page::Behavior {
+            self.paint_lab_cards(hdc, g);
         } else if header_height > 42 {
             // A human-readable independent AV status, not a safety claim.
             draw(
@@ -2346,7 +2601,42 @@ impl App {
             BORDER,
         );
         // Actual current activity remains visible even if a report is scrolled.
-        let status = if self.status.is_empty() {
+        let lab_footer;
+        let status = if self.page == Page::Behavior {
+            lab_footer = host
+                .lab_notice
+                .map(|n| lab_notice_text(self.l, n).to_owned())
+                .unwrap_or_else(|| {
+                    match if host.lab_protocol_latest {
+                        host.lab_protocol_state
+                    } else {
+                        LabCheckState::Unchecked
+                    } {
+                        LabCheckState::Checking => self
+                            .t(
+                                "Самотест модели выполняется; гость отключён.",
+                                "Model self-test running; guest offline.",
+                            )
+                            .into(),
+                        LabCheckState::Completed => self
+                            .t(
+                                "Самотест выполнен. Это не проверка VM; гость отключён.",
+                                "Model self-test completed. Not a VM check; guest offline.",
+                            )
+                            .into(),
+                        LabCheckState::Interrupted => self
+                            .t(
+                                "Самотест прерван; гость отключён.",
+                                "Model self-test interrupted; guest offline.",
+                            )
+                            .into(),
+                        LabCheckState::Unchecked => {
+                            lab_block_reason(self.l, host.lab_check, host.lab_evidence)
+                        }
+                    }
+                });
+            lab_footer.as_str()
+        } else if self.status.is_empty() {
             self.t(
                 "FRACTURE не загружает файлы",
                 "FRACTURE does not upload files",
@@ -2571,6 +2861,18 @@ impl App {
             SendMessageW(hw, EM_SETREADONLY, 0, 0);
         }
         let sections = [
+            self.t("СЕАНС ГОСТЯ", "GUEST SESSION"),
+            self.t("ФАЙЛ И ПЕРЕДАЧА", "FILE AND INGRESS"),
+            self.t("ЖУРНАЛ ГОСТЯ", "GUEST LOG"),
+            self.t(
+                "САМОТЕСТ ПРОТОКОЛА (НЕ VM)",
+                "PROTOCOL SELF-TEST (NOT A VM)",
+            ),
+            self.t("ОТЧЁТ ГОСТЯ", "GUEST REPORT"),
+            self.t(
+                "ДИАГНОСТИКА ХОСТА (НЕ ЖУРНАЛ ГОСТЯ)",
+                "HOST DIAGNOSTICS (NOT GUEST LOG)",
+            ),
             self.t("ПАКЕТНЫЙ СТАТИЧЕСКИЙ АНАЛИЗ", "STATIC BATCH INSPECTION"),
             self.t("ОБЪЁМ ПРОВЕРКИ", "INSPECTION COVERAGE"),
             self.t("ИМПОРТ ФУНКЦИЙ PE", "PE FUNCTION IMPORTS"),
@@ -2729,8 +3031,8 @@ impl App {
             },
         ));
         text.push_str(self.t(
-            "Автопроверка по умолчанию отключена. При согласии она выполняется после каждого инициированного пользователем анализа файла; известные вредоносные SHA-256 пропускаются. Фоновой проверки компьютера нет. Для настройки сохраняется явное локальное согласие.\n\nПоказ технических деталей действует в этом сеансе. TXT всегда сохраняет полный отчёт. Импорт VT принимает существующий JSON с совпадающим SHA-256. Необязательный запрос VT — однократный личный некоммерческий HTTPS-запрос истории по SHA-256; ключ вводится скрыто и не сохраняется.\n\nКЛАВИАТУРА\nCtrl+1 — главная. Ctrl+2 — отчёт. Ctrl+3 — настройки. Ctrl+4 — диагностика Lab. Ctrl+O — файл; Ctrl+Enter — анализ; Ctrl+S — полный TXT. Tab / Shift+Tab — фокус; Пробел — кнопка. Ctrl+A / Ctrl+C — выделение и копирование.\n\nЛОКАЛЬНЫЙ РЕЖИМ\nFRACTURE не загружает файлы. Defender, ClamAV, ESET и Dr.Web — отдельные программы, если установлены. FRACTURE не управляет их облачной политикой.\n\nFRACTURE LAB\nТолько диагностика возможностей компьютера. В этой версии файлы не запускаются, виртуальные машины не создаются, настройки Windows не меняются.",
-            "Automatic scans are off by default. When enabled by consent, they run after each user-initiated file inspection; known malicious SHA-256 matches are skipped. No background or host-wide scan. Explicit local consent is stored.\n\nThe technical-details switch applies to this session. TXT export always includes the full report. VT import reads existing JSON with a matching SHA-256. Optional VT lookup is a one-shot personal non-commercial HTTPS historical query by SHA-256; the key is entered masked and not saved.\n\nKEYBOARD\nCtrl+1 — Home; Ctrl+2 — Report; Ctrl+3 — Settings; Ctrl+4 — Lab. Ctrl+O — file; Ctrl+Enter — inspect; Ctrl+S — full TXT. Tab / Shift+Tab — focus; Space — button. Ctrl+A / Ctrl+C — select and copy.\n\nLOCAL MODE\nFRACTURE does not upload files. Defender, ClamAV, ESET and Dr.Web are separate installed tools. FRACTURE does not control their cloud policies.\n\nFRACTURE LAB\nHost diagnostics only. This version does not execute files, create virtual machines or change Windows settings."
+            "Автопроверка по умолчанию отключена. При согласии она выполняется после каждого инициированного пользователем анализа файла; известные вредоносные SHA-256 пропускаются. Фоновой проверки компьютера нет. Для настройки сохраняется явное локальное согласие.\n\nПоказ технических деталей действует в этом сеансе. TXT всегда сохраняет полный отчёт. Импорт VT принимает существующий JSON с совпадающим SHA-256. Необязательный запрос VT — однократный личный некоммерческий HTTPS-запрос истории по SHA-256; ключ вводится скрыто и не сохраняется.\n\nКЛАВИАТУРА\nCtrl+1 — главная. Ctrl+2 — отчёт. Ctrl+3 — настройки. Ctrl+4 — мини-система (диагностика хоста). Ctrl+O — файл; Ctrl+Enter — анализ; Ctrl+S — полный TXT. Tab / Shift+Tab — фокус; Пробел — кнопка. Ctrl+A / Ctrl+C — выделение и копирование.\n\nЛОКАЛЬНЫЙ РЕЖИМ\nFRACTURE не загружает файлы. Defender, ClamAV, ESET и Dr.Web — отдельные программы, если установлены. FRACTURE не управляет их облачной политикой.\n\nМИНИ-СИСТЕМА\nОтдельная вкладка слева. Сейчас доступна диагностика хоста; гостевая ОС, запуск файлов и передача заблокированы.",
+            "Automatic scans are off by default. When enabled by consent, they run after each user-initiated file inspection; known malicious SHA-256 matches are skipped. No background or host-wide scan. Explicit local consent is stored.\n\nThe technical-details switch applies to this session. TXT export always includes the full report. VT import reads existing JSON with a matching SHA-256. Optional VT lookup is a one-shot personal non-commercial HTTPS historical query by SHA-256; the key is entered masked and not saved.\n\nKEYBOARD\nCtrl+1 — Home; Ctrl+2 — Report; Ctrl+3 — Settings; Ctrl+4 — Mini-system (host diagnostics). Ctrl+O — file; Ctrl+Enter — inspect; Ctrl+S — full TXT. Tab / Shift+Tab — focus; Space — button. Ctrl+A / Ctrl+C — select and copy.\n\nLOCAL MODE\nFRACTURE does not upload files. Defender, ClamAV, ESET and Dr.Web are separate installed tools. FRACTURE does not control their cloud policies.\n\nMINI-SYSTEM\nA separate tab on the sidebar. Host diagnostics are available; the guest OS, file execution and transfer are blocked."
         ));
         text
     }
@@ -2738,7 +3040,13 @@ impl App {
         let g = &self.host;
         let text = match self.page {
             Page::Analysis | Page::Report => self.report_contents(g),
-            Page::Behavior => lab::describe(self.l, g.lab_evidence),
+            Page::Behavior => lab_workspace_contents(
+                self.l,
+                g.lab_check,
+                g.lab_evidence,
+                g.lab_protocol_state,
+                g.lab_protocol.as_ref(),
+            ),
             Page::Settings => self.settings_contents(g),
         };
         if text == self.ui.report_text {
@@ -2788,10 +3096,9 @@ impl App {
         self.refresh_report(false);
         let g = &self.host;
         for (id, b) in &self.ui.buttons {
-            let active = if matches!(
-                *id,
-                N_ANALYSIS | N_BEHAVIOR | N_REPORT | N_SETTINGS | SETTINGS_BACK
-            ) {
+            let active = if guest_control(*id) {
+                false // No guest lifecycle, ingress or guest-output channel exists.
+            } else if matches!(*id, N_ANALYSIS | N_BEHAVIOR | N_REPORT | N_SETTINGS) {
                 true
             } else if g.work.is_some() {
                 *id == RESET
@@ -2800,7 +3107,8 @@ impl App {
                         .is_some_and(|b| b.running && !b.stop_requested)
             } else {
                 match *id {
-                    PICK | BATCH_PICK | LANGUAGE | LAB_CHECK | AUTO_AV | ENGINE_CHECK => true,
+                    PICK | BATCH_PICK | LANGUAGE | LAB_CHECK | LAB_PROTOCOL_TEST | AUTO_AV
+                    | ENGINE_CHECK => true,
                     DETAILS => g.batch.is_none(),
                     SAVE => g.report.is_some() || g.batch.as_ref().is_some_and(|b| !b.running),
                     CLEAR_RECENT => !g.recent.entries.is_empty(),
@@ -2846,6 +3154,12 @@ impl App {
                 }
                 if h.readiness == EngineReadiness::Checking {
                     h.readiness = EngineReadiness::Interrupted;
+                }
+                if h.lab_check == LabCheckState::Checking {
+                    h.lab_check = LabCheckState::Interrupted;
+                }
+                if h.lab_protocol_state == LabCheckState::Checking {
+                    h.lab_protocol_state = LabCheckState::Interrupted;
                 }
                 self.status = self
                     .t("Не удалось начать проверку.", "Could not start the task.")
@@ -2906,6 +3220,15 @@ impl App {
         }
     }
     fn dropped(&mut self, handle: HDROP) {
+        if self.page == Page::Behavior {
+            // Never enumerate/open/inspect paths dropped into a blocked guest.
+            unsafe {
+                DragFinish(handle);
+            }
+            self.host.lab_notice = Some(LabNotice::TransferBlocked);
+            self.paint_now();
+            return;
+        }
         if self.host.work.is_some() {
             unsafe {
                 DragFinish(handle);
@@ -2946,6 +3269,9 @@ impl App {
         }
         self.motion = NavMotion::begin(self.page, next);
         self.page = next;
+        if next == Page::Behavior {
+            self.host.lab_notice = None;
+        }
         if self.motion.animated {
             unsafe {
                 if SetTimer(self.ui.hwnd, 3, 16, None) == 0 {
@@ -2958,7 +3284,7 @@ impl App {
     fn invalidate_nav(&self) {
         let g = self.geometry();
         unsafe {
-            for id in [N_ANALYSIS, N_REPORT, N_SETTINGS] {
+            for id in [N_ANALYSIS, N_REPORT, N_BEHAVIOR, N_SETTINGS] {
                 if let Some(b) = self.button(id) {
                     InvalidateRect(b, null(), 0);
                 }
@@ -3054,11 +3380,30 @@ impl App {
             N_ANALYSIS => Some(Page::Analysis),
             N_BEHAVIOR => Some(Page::Behavior),
             N_REPORT => Some(Page::Report),
-            N_SETTINGS | SETTINGS_BACK => Some(Page::Settings),
+            N_SETTINGS => Some(Page::Settings),
             _ => None,
         };
         if let Some(page) = page {
             self.navigate(page);
+            return;
+        }
+        // The disabled controls also fail closed at dispatch, independently
+        // of ENABLE/DISABLE or synthetic keyboard/window messages.
+        if guest_control(id) {
+            self.host.lab_notice = Some(LabNotice::GuestActionBlocked);
+            self.paint_now();
+            return;
+        }
+        if self.page == Page::Behavior
+            && matches!(
+                id,
+                PICK | BATCH_PICK | SCAN | AV | SAVE | IMPORT | VT_LOOKUP | RESET
+            )
+        {
+            // Ctrl+O / Ctrl+Enter / Ctrl+S must not act like guest ingress,
+            // execution or guest report export. User can explicitly leave tab.
+            self.host.lab_notice = Some(LabNotice::UseStaticTabs);
+            self.paint_now();
             return;
         }
         if self.host.work.is_some() {
@@ -3244,9 +3589,37 @@ impl App {
                 self.status = t("Журнал сеанса очищен.", "Session list cleared.").into();
                 self.refresh();
             }
+            LAB_PROTOCOL_TEST => {
+                if self.page != Page::Behavior {
+                    return;
+                }
+                h.lab_protocol = None;
+                h.lab_protocol_state = LabCheckState::Checking;
+                h.lab_protocol_latest = true;
+                h.lab_notice = None;
+                // No path/selection is captured. The only executable logic is
+                // the safe fixed-fixture Rust model, never a guest or sample.
+                self.run_work(
+                    t(
+                        "Самотест протокола (не VM)…",
+                        "Protocol self-test (not VM)…",
+                    ),
+                    |_| {
+                        Work::LabProtocol(protocol_model::run_fixed_demo(
+                            protocol_model::Fixture::TrainingMarker,
+                        ))
+                    },
+                );
+            }
             LAB_CHECK => {
                 // Read-only query independent of the selected sample.
+                if self.page != Page::Behavior {
+                    return;
+                }
                 h.lab_evidence = None;
+                h.lab_check = LabCheckState::Checking;
+                h.lab_protocol_latest = false;
+                h.lab_notice = None;
                 self.run_work(
                     t(
                         "Выполняется диагностика виртуализации…",
@@ -3519,6 +3892,15 @@ impl App {
         if h.readiness == EngineReadiness::Checking && !matches!(&work, Some(Work::Readiness(_))) {
             h.readiness = EngineReadiness::Interrupted;
         }
+        if h.lab_check == LabCheckState::Checking && !matches!(&work, Some(Work::Lab(_))) {
+            h.lab_check = LabCheckState::Interrupted;
+            h.lab_evidence = None;
+        }
+        if h.lab_protocol_state == LabCheckState::Checking
+            && !matches!(&work, Some(Work::LabProtocol(_)))
+        {
+            h.lab_protocol_state = LabCheckState::Interrupted;
+        }
         let mut detail = None;
         let mut next_auto = None;
         let l = self.l;
@@ -3655,8 +4037,16 @@ impl App {
                     "CLI discovery finished. This is not a file scan or protection check.",
                 )
             }
+            Some(Work::LabProtocol(proof)) => {
+                h.lab_protocol = Some(proof);
+                h.lab_protocol_state = LabCheckState::Completed;
+                h.lab_notice = None;
+                t("Самотест модели завершён; VM не запускалась.", "Model self-test completed; no VM was started.")
+            }
             Some(Work::Lab(evidence)) => {
                 h.lab_evidence = Some(evidence);
+                h.lab_check=LabCheckState::Completed;
+                h.lab_notice=None;
                 t(
                     "Проверка компьютера завершена. Запуск файлов отключён.",
                     "Host check finished. File execution is disabled.",
@@ -3872,6 +4262,7 @@ impl ButtonPaint {
         let page = match id {
             N_ANALYSIS => Page::Analysis,
             N_REPORT => Page::Report,
+            N_BEHAVIOR => Page::Behavior,
             N_SETTINGS => Page::Settings,
             _ => return 0.0,
         };
@@ -3903,11 +4294,10 @@ impl ButtonPaint {
                     }
                 }
                 N_BEHAVIOR => {
-                    for (a, top, bottom) in
-                        [(0, 6, 10), (4, 3, 13), (8, 0, 16), (12, 5, 11), (16, 2, 14)]
-                    {
-                        line(&[(a, top), (a, bottom)]);
-                    }
+                    // Guest display outline (not a live status or host trace).
+                    line(&[(1, 1), (15, 1), (15, 11), (1, 11), (1, 1)]);
+                    line(&[(8, 11), (8, 15)]);
+                    line(&[(4, 15), (12, 15)]);
                 }
                 N_REPORT => {
                     line(&[(2, 0), (11, 0), (15, 4), (15, 16), (2, 16), (2, 0)]);
@@ -3949,12 +4339,12 @@ impl ButtonPaint {
         let disabled = p.itemState & ODS_DISABLED != 0;
         let pressed = p.itemState & ODS_SELECTED != 0;
         let focus = p.itemState & ODS_FOCUS != 0;
-        let nav = matches!(id, N_ANALYSIS | N_REPORT | N_SETTINGS);
+        let nav = matches!(id, N_ANALYSIS | N_REPORT | N_BEHAVIOR | N_SETTINGS);
         let weight = if nav { self.nav_weight(id) } else { 0.0 };
         let selected = weight > 0.001;
         let backdrop = if nav {
             SIDEBAR
-        } else if self.page == Page::Report || self.page == Page::Behavior {
+        } else if self.page == Page::Report {
             BG
         } else {
             SURFACE
@@ -4034,7 +4424,10 @@ impl ButtonPaint {
             );
         }
         let control_width = r.right - r.left;
-        let nav_with_icon = nav && control_width >= self.s(110);
+        // The longer Mini-system label remains readable on a narrow rail:
+        // prioritize its full text over decorative icon.
+        let nav_with_icon =
+            nav && control_width >= self.s(if id == N_BEHAVIOR { 174 } else { 110 });
         if nav_with_icon {
             self.nav_icon(
                 p.hDC,
@@ -4062,9 +4455,20 @@ impl ButtonPaint {
             auto_caption(self.lang, self.auto_av)
         } else if id == SCAN && self.auto_av {
             self.lang.t("Анализ + AV", "Inspect + AV")
+        } else if nav && id == N_BEHAVIOR && control_width < self.s(120) {
+            self.lang.t("Мини-ОС", "Mini-system")
         } else if !nav
             && (control_width < self.s(124)
-                || (matches!(id, ENGINE_CHECK | CLEAR_RECENT) && control_width < self.s(184)))
+                || (matches!(
+                    id,
+                    ENGINE_CHECK
+                        | CLEAR_RECENT
+                        | LAB_PROTOCOL_TEST
+                        | LAB_START
+                        | LAB_TRANSFER
+                        | LAB_REPORT
+                ) && control_width < self.s(184))
+                || (id == LAB_CHECK && control_width < self.s(170)))
         {
             compact_caption_for(self.lang, id, self.show_details)
         } else {
@@ -4102,11 +4506,15 @@ fn caption_for(l: Lang, id: usize, details: bool) -> &'static str {
         BATCH_PICK => l.t("Пакет файлов…", "Batch files…"),
         SCAN => l.t("Анализ файла", "Inspect file"),
         N_ANALYSIS => l.t("Главная", "Home"),
-        N_BEHAVIOR => l.t("Открыть Lab", "Open Lab"),
+        N_BEHAVIOR => l.t("Мини-система", "Mini-system"),
         N_REPORT => l.t("Отчёт", "Report"),
         N_SETTINGS => l.t("Настройки", "Settings"),
         AV => l.t("Антивирусы", "Antivirus"),
-        LAB_CHECK => l.t("Проверить компьютер", "Check host"),
+        LAB_CHECK => l.t("Проверка хоста", "Check host"),
+        LAB_PROTOCOL_TEST => l.t("Тест протокола (не VM)", "Protocol test (not VM)"),
+        LAB_START => l.t("Запустить гостевую ОС", "Start guest OS"),
+        LAB_TRANSFER => l.t("Передать файл", "Transfer file"),
+        LAB_REPORT => l.t("Сохранить отчёт гостя", "Export guest report"),
         ENGINE_CHECK => l.t("Проверить наличие CLI", "Check installed CLIs"),
         CLEAR_RECENT => l.t("Очистить журнал", "Clear recent list"),
         IMPORT => l.t("Импорт VT…", "Import VT…"),
@@ -4135,6 +4543,10 @@ fn compact_caption_for(l: Lang, id: usize, details: bool) -> &'static str {
         IMPORT => l.t("Импорт VT…", "VT import…"),
         VT_LOOKUP => l.t("Запрос VT…", "VT lookup…"),
         LAB_CHECK => l.t("Диагностика", "Diagnostics"),
+        LAB_PROTOCOL_TEST => l.t("Тест (не VM)", "Test (not VM)"),
+        LAB_START => l.t("Запуск", "Start guest"),
+        LAB_TRANSFER => l.t("Передача", "Transfer"),
+        LAB_REPORT => l.t("Отчёт", "Guest report"),
         ENGINE_CHECK => l.t("Поиск CLI", "Check CLIs"),
         CLEAR_RECENT => l.t("Очистить", "Clear list"),
         DETAILS => {
@@ -4150,7 +4562,7 @@ fn compact_caption_for(l: Lang, id: usize, details: bool) -> &'static str {
 fn page_id(p: Page) -> usize {
     match p {
         Page::Analysis => N_ANALYSIS,
-        Page::Behavior => N_SETTINGS,
+        Page::Behavior => N_BEHAVIOR,
         Page::Report => N_REPORT,
         Page::Settings => N_SETTINGS,
     }
@@ -4310,7 +4722,15 @@ impl Layout {
                     }
                 }
                 Page::Settings => settings_stride * 3 + 16,
-                Page::Behavior => 50,
+                Page::Behavior => {
+                    if h < 350 {
+                        100
+                    } else if tiny {
+                        106
+                    } else {
+                        118
+                    }
+                }
             };
         let bottom = h - 36;
         Self {
@@ -4363,17 +4783,54 @@ impl Layout {
             42,
         ))
     }
+    fn lab_columns(&self) -> i32 {
+        let content = self.right - self.left;
+        let remaining = self.bottom - self.report_top;
+        if self.page != Page::Behavior || remaining < 195 || content < 510 {
+            0
+        } else if content >= 820 {
+            5
+        } else if remaining >= 270 {
+            3
+        } else {
+            0
+        }
+    }
+    fn lab_header_height(&self) -> i32 {
+        match self.lab_columns() {
+            5 => 94,
+            3 => 142,
+            _ => 42,
+        }
+    }
+    fn lab_card(&self, i: usize) -> Option<(i32, i32, i32, i32)> {
+        let columns = self.lab_columns();
+        if columns == 0 || i >= LAB_CARD_COUNT {
+            return None;
+        }
+        let w = ((self.right - self.left - 28 - (columns - 1) * 8) / columns).max(1);
+        Some((
+            self.left + 14 + (i as i32 % columns) * (w + 8),
+            self.report_top + 42 + (i as i32 / columns) * 48,
+            w,
+            42,
+        ))
+    }
     fn control(&self, id: usize) -> Option<(i32, i32, i32, i32)> {
         let (l, r, y) = (self.left, self.right, self.body_top);
         let content = r - l;
         let nav_x = 10;
         let nav_w = (self.sidebar - 20).max(1);
-        let nav_h = 42;
-        let nav_y = 82;
+        let (nav_y, nav_h, nav_stride) = if self.h < 320 {
+            (54, 36, 41)
+        } else {
+            (82, 42, 50)
+        };
         let bounds = match id {
             N_ANALYSIS => (nav_x, nav_y, nav_w, nav_h),
-            N_REPORT => (nav_x, nav_y + 50, nav_w, nav_h),
-            N_SETTINGS => (nav_x, nav_y + 100, nav_w, nav_h),
+            N_REPORT => (nav_x, nav_y + nav_stride, nav_w, nav_h),
+            N_BEHAVIOR => (nav_x, nav_y + 2 * nav_stride, nav_w, nav_h),
+            N_SETTINGS => (nav_x, nav_y + 3 * nav_stride, nav_w, nav_h),
             PICK if self.page == Page::Analysis => {
                 let width = (content / 3).clamp(104, 156);
                 (r - 14 - width, y + 10, width, 42)
@@ -4413,8 +4870,7 @@ impl Layout {
                 let width = (content * 2 / 5).clamp(92, 174);
                 (r - 13 - width, self.report_top + 5, width, 33)
             }
-            LANGUAGE | DETAILS | SAVE | IMPORT | VT_LOOKUP | CLEAR_RECENT | N_BEHAVIOR
-            | AUTO_AV
+            LANGUAGE | DETAILS | SAVE | IMPORT | VT_LOOKUP | CLEAR_RECENT | AUTO_AV
                 if self.page == Page::Settings =>
             {
                 let (row, slot, columns) = match id {
@@ -4443,13 +4899,32 @@ impl Layout {
                     hh,
                 )
             }
-            LAB_CHECK | SETTINGS_BACK if self.page == Page::Behavior => {
-                let width = ((content - 10) / 2).clamp(1, 200);
+            LAB_PROTOCOL_TEST if self.page == Page::Behavior => {
+                let width = (content * 2 / 5).clamp(108, 198);
+                (r - 13 - width, self.report_top + 5, width, 33)
+            }
+            LAB_CHECK if self.page == Page::Behavior => {
+                let width = (content / 3).clamp(98, 188);
                 (
-                    if id == LAB_CHECK { l } else { l + width + 10 },
-                    y,
+                    r - 14 - width,
+                    y + 8,
                     width,
-                    40,
+                    if self.tiny { 32 } else { 36 },
+                )
+            }
+            LAB_START | LAB_TRANSFER | LAB_REPORT if self.page == Page::Behavior => {
+                let width = ((content - 28 - 16) / 3).clamp(1, 240);
+                let slot = match id {
+                    LAB_START => 0,
+                    LAB_TRANSFER => 1,
+                    _ => 2,
+                };
+                let row = if self.tiny { y + 53 } else { y + 59 };
+                (
+                    l + 14 + slot * (width + 8),
+                    row,
+                    width,
+                    if self.tiny { 30 } else { 36 },
                 )
             }
             _ => return None,
@@ -4629,7 +5104,7 @@ mod live_progress_tests {
         }
     }
     #[test]
-    fn navigation_has_three_destinations_and_reduced_motion_is_immediate() {
+    fn navigation_has_four_distinct_destinations_and_reduced_motion_is_immediate() {
         let still = NavMotion {
             from: Page::Analysis,
             to: Page::Behavior,
@@ -4637,9 +5112,11 @@ mod live_progress_tests {
             animated: false,
         };
         assert_eq!(still.highlight(Page::Analysis), 0.0);
-        assert_eq!(still.highlight(Page::Settings), 1.0);
+        assert_eq!(still.highlight(Page::Settings), 0.0);
         assert_eq!(still.highlight(Page::Report), 0.0);
-        assert_eq!(nav_page(Page::Behavior) as u8, Page::Settings as u8);
+        assert_eq!(still.highlight(Page::Behavior), 1.0);
+        assert_eq!(nav_page(Page::Behavior) as u8, Page::Behavior as u8);
+        assert_eq!(page_id(Page::Behavior), N_BEHAVIOR);
         let settled = NavMotion {
             from: Page::Settings,
             to: Page::Report,
@@ -4650,13 +5127,16 @@ mod live_progress_tests {
         assert_eq!(settled.highlight(Page::Report), 1.0);
     }
     #[test]
-    fn auto_control_and_lab_have_separate_settings_slots() {
+    fn auto_control_and_lab_are_in_settings_and_sidebar_respectively() {
         for (w, h) in [(720, 480), (1366, 768), (584, 396), (480, 340)] {
             let g = Layout::new(w, h, Page::Settings);
             let (x, y, width, height) = g.control(AUTO_AV).unwrap();
-            let (other, oy, _, oh) = g.control(N_BEHAVIOR).unwrap();
-            assert!(x + width <= other && y == oy && height == oh);
-            assert!(y + height < g.report_top);
+            let (nx, ny, nw, nh) = g.control(N_BEHAVIOR).unwrap();
+            assert!(nx + nw <= g.sidebar && ny + nh <= g.bottom);
+            assert!(x >= g.left && y >= g.body_top && y + height < g.report_top);
+            assert!(width > 0);
+            assert!(g.control(LAB_CHECK).is_none());
+            assert!(g.control(LAB_PROTOCOL_TEST).is_none());
         }
         assert!(
             AvRequest::SkippedKnown
@@ -4664,6 +5144,143 @@ mod live_progress_tests {
                 .contains("No additional copy")
         );
         assert!(auto_caption(Lang::En, false).ends_with("off"));
+    }
+    #[test]
+    fn lab_controls_are_distinct_bounded_and_never_enable_guest_actions() {
+        let overlap = |a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)| {
+            a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3
+        };
+        let nav_ids = [N_ANALYSIS, N_REPORT, N_BEHAVIOR, N_SETTINGS];
+        let lab_ids = [
+            LAB_CHECK,
+            LAB_START,
+            LAB_TRANSFER,
+            LAB_REPORT,
+            LAB_PROTOCOL_TEST,
+        ];
+        for (w, h) in [
+            (420, 320),
+            (480, 340),
+            (584, 396),
+            (640, 460),
+            (720, 480),
+            (900, 600),
+            (1152, 720),
+            (1366, 768),
+            (1920, 1080),
+        ] {
+            for page in [Page::Analysis, Page::Report, Page::Settings, Page::Behavior] {
+                let g = Layout::new(w, h, page);
+                for (i, id) in nav_ids.iter().enumerate() {
+                    let r = g.control(*id).unwrap();
+                    assert!(
+                        r.0 >= 0 && r.1 >= 48 && r.0 + r.2 <= g.sidebar && r.1 + r.3 <= g.bottom
+                    );
+                    for other in &nav_ids[i + 1..] {
+                        assert!(!overlap(r, g.control(*other).unwrap()));
+                    }
+                }
+                if page != Page::Behavior {
+                    assert!(lab_ids.iter().all(|id| g.control(*id).is_none()));
+                    continue;
+                }
+                for (i, id) in lab_ids.iter().enumerate() {
+                    let r = g.control(*id).unwrap();
+                    assert!(r.0 >= g.left && r.0 + r.2 <= g.right && r.2 > 0);
+                    if *id == LAB_PROTOCOL_TEST {
+                        assert!(r.1 >= g.report_top && r.1 + r.3 <= g.report_top + 42);
+                    } else {
+                        assert!(r.1 >= g.body_top && r.1 + r.3 <= g.report_top - 12);
+                    }
+                    for other in &lab_ids[i + 1..] {
+                        assert!(!overlap(r, g.control(*other).unwrap()));
+                    }
+                }
+                let cards: Vec<_> = (0..LAB_CARD_COUNT).filter_map(|i| g.lab_card(i)).collect();
+                assert!(cards.is_empty() || cards.len() == LAB_CARD_COUNT);
+                assert!(g.report_top + g.lab_header_height() < g.bottom);
+                for (i, r) in cards.iter().enumerate() {
+                    assert!(r.0 >= g.left && r.0 + r.2 <= g.right && r.2 > 0);
+                    assert!(
+                        r.1 >= g.report_top + 42
+                            && r.1 + r.3 <= g.report_top + g.lab_header_height() - 4
+                    );
+                    for other in &cards[i + 1..] {
+                        assert!(!overlap(*r, *other));
+                    }
+                }
+            }
+        }
+        assert!(
+            [LAB_START, LAB_TRANSFER, LAB_REPORT]
+                .into_iter()
+                .all(guest_control)
+        );
+        assert!(!guest_control(LAB_CHECK) && !guest_control(LAB_PROTOCOL_TEST));
+    }
+    #[test]
+    fn every_host_evidence_state_stays_fail_closed() {
+        let mut evidence = HostEvidence {
+            slat_reported: true,
+            firmware_virtualization_reported: true,
+            hyper_v_service: lab::HyperVService::Running,
+            whp: lab::Whp::CapabilityQueryFailed(0x80070005_u32 as i32),
+            native_architecture: lab::NativeArchitecture::X64,
+            elapsed_ms: 1,
+        };
+        assert!(
+            lab_block_reason(Lang::En, LabCheckState::Completed, Some(evidence))
+                .contains("0x80070005")
+        );
+        evidence.whp = lab::Whp::HypervisorReported;
+        assert!(
+            lab_block_reason(Lang::En, LabCheckState::Completed, Some(evidence))
+                .contains("does not verify a guest")
+        );
+        for state in [
+            LabCheckState::Unchecked,
+            LabCheckState::Checking,
+            LabCheckState::Interrupted,
+            LabCheckState::Completed,
+        ] {
+            let report = lab_workspace_contents(
+                Lang::En,
+                state,
+                Some(evidence),
+                LabCheckState::Unchecked,
+                None,
+            );
+            assert!(report.contains("No file has been transferred"));
+            assert!(report.contains("No guest events have been received"));
+            assert!(report.contains("No behavioral observations exist"));
+            assert!(report.contains("HOST DIAGNOSTICS (NOT GUEST LOG)"));
+        }
+    }
+    #[test]
+    fn inert_protocol_report_does_not_create_guest_evidence() {
+        let model = protocol_model::run_fixed_demo(protocol_model::Fixture::TrainingMarker);
+        assert_eq!(
+            model.detection(),
+            Some(protocol_model::Detection::TrainingMarker)
+        );
+        assert_eq!(model.failure(), None);
+        assert!(model.model_buffer_cleared());
+        assert!(!model.logs().is_empty());
+        let report = lab_workspace_contents(
+            Lang::En,
+            LabCheckState::Unchecked,
+            None,
+            LabCheckState::Completed,
+            Some(&model),
+        );
+        assert!(report.contains("PROTOCOL SELF-TEST (NOT A VM)"));
+        assert!(report.contains("Training marker 0042 observed. NOT malware"));
+        assert!(report.contains("Timestamps are logical"));
+        assert!(report.contains("No guest events have been received"));
+        assert!(report.contains("No file has been transferred"));
+        assert!(report.contains(
+            "Actual VM, OS, virtual disk disposal and external file execution were not tested."
+        ));
     }
     #[test]
     fn readiness_distinguishes_discovery_from_scan_outcomes() {
@@ -4702,7 +5319,6 @@ mod live_progress_tests {
             VT_LOOKUP,
             CLEAR_RECENT,
             AUTO_AV,
-            N_BEHAVIOR,
             ENGINE_CHECK,
         ];
         for (w, h) in [
