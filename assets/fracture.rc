@@ -1,8 +1,8 @@
 101 ICON "assets/fracture.ico"
 102 ICON "assets/fracture-mark-black.ico"
 1 VERSIONINFO
-FILEVERSION 0,5,5,0
-PRODUCTVERSION 0,5,5,0
+FILEVERSION 0,5,6,0
+PRODUCTVERSION 0,5,6,0
 FILEOS 0x40004
 FILETYPE 0x1
 BEGIN
@@ -12,10 +12,10 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "Odium"
             VALUE "FileDescription", "FRACTURE Offline File Analysis"
-            VALUE "FileVersion", "0.5.5"
+            VALUE "FileVersion", "0.5.6"
             VALUE "InternalName", "FRACTURE"
             VALUE "ProductName", "FRACTURE"
-            VALUE "ProductVersion", "0.5.5"
+            VALUE "ProductVersion", "0.5.6"
         END
     END
     BLOCK "VarFileInfo"

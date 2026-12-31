@@ -1,4 +1,4 @@
-"""Offline v0.5.5 package assembly. Inputs must already be built and checked."""
+"""Offline v0.5.6 package assembly. Inputs must already be built and checked."""
 from pathlib import Path
 import hashlib
 import json
@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FINAL_DIST = ROOT / "dist"
 APP = ROOT / "target/x86_64-pc-windows-gnu/release/odium-fileguard.exe"
 SETUP = ROOT / "installer/target/x86_64-pc-windows-gnu/release/fracture-setup.exe"
-V = "v0.5.5"
+V = "v0.5.6"
 # Publish only a completed, validated directory. Never overwrite an older
 # release set during a retry. A failed stage is removed with its own TempDir.
 if FINAL_DIST.exists():
@@ -36,6 +36,8 @@ for key in ("app_tests_passed", "setup_tests_passed", "research_model_tests_pass
     assert isinstance(qa_results.get(key), int) and qa_results[key] > 0, key
 assert qa_results.get("benign_cli_exact_hashes") is True
 assert qa_results.get("report_no_overwrite") is True
+assert qa_results["signature_catalog_sha256"] == digest(ROOT/"assets/signatures.json"), "Signature database changed after QA"
+assert qa_results["signature_catalog_total_records"] >= 48
 assert qa_results["source_fingerprint_sha256"] == fingerprint(), "Sources changed since QA"
 app = APP.read_bytes()
 setup = SETUP.read_bytes()
@@ -59,18 +61,18 @@ assert app_hash.encode() in setup, "Final application digest not embedded"
 native = DIST / f"FRACTURE-{V}-Setup-x64.exe"
 shutil.copyfile(SETUP,native)
 qa = DIST / f"FRACTURE-{V}-QA.md"
-shutil.copyfile(ROOT/"docs/QA-v0.5.5.md",qa)
+shutil.copyfile(ROOT/"docs/QA-v0.5.6.md",qa)
 portable = DIST / f"FRACTURE-{V}-Portable-x64.zip"
 with zipfile.ZipFile(portable,"w",zipfile.ZIP_DEFLATED,compresslevel=9) as z:
     add(z,APP,"FRACTURE.exe")
-    for n in ("README.md","LICENSE","docs/SETUP.md","docs/LAB.md","docs/SECURITY.md","docs/DEPENDENCIES.json","docs/REPRODUCIBLE.md","docs/QA-v0.5.5.md","docs/STATIC-ANALYSIS-v055.md","fixtures/hello.txt","assets/fracture-mark-black.png","qa-results.json"):
+    for n in ("README.md","LICENSE","docs/SETUP.md","docs/LAB.md","docs/SECURITY.md","docs/DEPENDENCIES.json","docs/REPRODUCIBLE.md","docs/QA-v0.5.6.md","docs/STATIC-ANALYSIS-v055.md","docs/SIGNATURES.md","docs/DISASSEMBLY.md","docs/VIRUSTOTAL.md","docs/CLAMAV-SETUP.md","scripts/support/ClamAV-Download.ps1","assets/signatures.json","fixtures/hello.txt","assets/fracture-mark-black.png","qa-results.json"):
         add(z,ROOT/n)
 source = DIST / f"FRACTURE-{V}-Source.zip"
 with zipfile.ZipFile(source,"w",zipfile.ZIP_DEFLATED,compresslevel=9) as z:
     for p in paths():
         add(z,p)
     add(z,ROOT/"qa-results.json")
-    add(z,ROOT/"docs/QA-v0.5.5.md")
+    add(z,ROOT/"docs/QA-v0.5.6.md")
 for z in (source,portable):
     with zipfile.ZipFile(z) as opened:
         assert opened.testzip() is None
@@ -82,7 +84,7 @@ for z in (source,portable):
 assert qa_results["source_fingerprint_sha256"] == fingerprint(), "Sources changed during packaging"
 manifest = DIST / f"FRACTURE-{V}-BUILD-MANIFEST.json"
 manifest.write_text(json.dumps({
-    "version":"0.5.5-preview",
+    "version":"0.5.6-preview",
     "target":"x86_64-pc-windows-gnu",
     "app":{"name":"FRACTURE.exe","size":len(app),"sha256":app_hash},
     "artifacts":[metadata(p) for p in (native,portable,source,qa)],

@@ -9,6 +9,7 @@ use odium_fileguard::{
     lab::{self, HostEvidence},
     locale::{self, Clam, Defender, DrWeb, Eset, EvidenceLevel, Lang},
     reputation::{self, Reputation},
+    vt_api::{self, ApiKey, LookupError},
 };
 use std::{
     cell::{Cell, RefCell},
@@ -57,6 +58,7 @@ const SETTINGS_BACK: usize = 110;
 const AUTO_AV: usize = 111;
 const ENGINE_CHECK: usize = 112;
 const CLEAR_RECENT: usize = 113;
+const VT_LOOKUP: usize = 114;
 const ENGINE_NAMES: [&str; 4] = ["Microsoft Defender", "ClamAV", "ESET", "Dr.Web"];
 const N_ANALYSIS: usize = 201;
 const N_BEHAVIOR: usize = 202;
@@ -283,6 +285,7 @@ enum Work {
     Av(Defender, Clam, Eset, DrWeb),
     AvProgress(Progress),
     Import(Result<Reputation, String>),
+    VtLookup(Result<Reputation, LookupError>),
     Lab(HostEvidence),
     Readiness([bool; 4]),
     AutoConsentChanged,
@@ -638,6 +641,230 @@ fn msg(hwnd: HWND, title: &str, body: &str, flags: u32) -> i32 {
     let body = wide(body);
     unsafe { MessageBoxW(hwnd, body.as_ptr(), title.as_ptr(), flags) }
 }
+// Native one-shot password dialog. No key field is retained in App or Host.
+const VT_KEY_EDIT: i32 = 501;
+struct VtPrompt {
+    lang: Lang,
+    key: Option<ApiKey>,
+}
+unsafe extern "system" fn vt_prompt_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> isize {
+    unsafe {
+        if message == WM_INITDIALOG {
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, l);
+            let edit = GetDlgItem(hwnd, VT_KEY_EDIT);
+            if edit.is_null() {
+                EndDialog(hwnd, IDCANCEL as isize);
+                return 1;
+            }
+            SendMessageW(
+                edit,
+                windows_sys::Win32::UI::Controls::EM_SETLIMITTEXT,
+                128,
+                0,
+            );
+            SetFocus(edit);
+            return 0;
+        }
+        let state = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut VtPrompt;
+        match message {
+            WM_COMMAND if (w & 0xffff) as i32 == IDOK && !state.is_null() => {
+                let mut raw = [0u16; 129];
+                let n =
+                    GetDlgItemTextW(hwnd, VT_KEY_EDIT, raw.as_mut_ptr(), raw.len() as i32) as usize;
+                let parsed = raw
+                    .get(..n)
+                    .ok_or(LookupError::InvalidKey)
+                    .and_then(ApiKey::from_utf16);
+                // Best effort for our buffer and the native control; not an
+                // erasure guarantee for pages or internal Windows buffers.
+                for v in &mut raw {
+                    std::ptr::write_volatile(v, 0);
+                }
+                let edit = GetDlgItem(hwnd, VT_KEY_EDIT);
+                SetWindowTextW(edit, wide("").as_ptr());
+                SendMessageW(
+                    edit,
+                    windows_sys::Win32::UI::Controls::EM_EMPTYUNDOBUFFER,
+                    0,
+                    0,
+                );
+                match parsed {
+                    Ok(key) => {
+                        (*state).key = Some(key);
+                        EndDialog(hwnd, IDOK as isize);
+                    }
+                    Err(_) => {
+                        msg(hwnd, "FRACTURE / VirusTotal", (*state).lang.t(
+                            "Введите действительный личный ключ без пробелов или переносов. Ключ не сохранён.",
+                            "Enter a valid personal key without spaces or line breaks. No key was saved."),
+                            MB_OK | MB_ICONWARNING);
+                        SetFocus(edit);
+                    }
+                }
+                1
+            }
+            WM_CLOSE | WM_COMMAND if message == WM_CLOSE || (w & 0xffff) as i32 == IDCANCEL => {
+                let edit = GetDlgItem(hwnd, VT_KEY_EDIT);
+                if !edit.is_null() {
+                    SetWindowTextW(edit, wide("").as_ptr());
+                    SendMessageW(
+                        edit,
+                        windows_sys::Win32::UI::Controls::EM_EMPTYUNDOBUFFER,
+                        0,
+                        0,
+                    );
+                }
+                EndDialog(hwnd, IDCANCEL as isize);
+                1
+            }
+            _ => 0,
+        }
+    }
+}
+
+fn vt_prompt(owner: HWND, lang: Lang, hash: &str) -> Option<ApiKey> {
+    if !reputation::is_sha256(hash) {
+        return None;
+    }
+    // Standard DLGTEMPLATE + DLGITEMTEMPLATE, encoded in DWORD-aligned words.
+    fn dw(dst: &mut Vec<u16>, n: u32) {
+        dst.extend([n as u16, (n >> 16) as u16]);
+    }
+    fn txt(dst: &mut Vec<u16>, s: &str) {
+        dst.extend(s.encode_utf16());
+        dst.push(0);
+    }
+    fn item(
+        dst: &mut Vec<u16>,
+        style: u32,
+        x: u16,
+        y: u16,
+        cx: u16,
+        cy: u16,
+        id: u16,
+        class: u16,
+        title: &str,
+    ) {
+        if dst.len() % 2 != 0 {
+            dst.push(0);
+        }
+        dw(dst, style);
+        dw(dst, 0);
+        dst.extend([x, y, cx, cy, id, 0xffff, class]);
+        txt(dst, title);
+        dst.push(0);
+    }
+    let text = lang.t(
+        "Личный некоммерческий запрос исторического отчёта VirusTotal. На www.virustotal.com через HTTPS передаются SHA-256 и личный ключ аутентификации. Файл, имя и путь не отправляются. Сервис может связать хеш с аккаунтом и IP: не запрашивайте конфиденциальные файлы. Новое сканирование не запускается. Публичный API: до 4 запросов/мин и 500/день, не замена антивирусу. Ключ используется однократно и не сохраняется.",
+        "Personal, non-commercial historical VirusTotal lookup. SHA-256 and the personal authentication key are sent over HTTPS to www.virustotal.com. File contents, name and path are not sent. The service may associate the hash with your account and IP: do not query confidential files. No new scan. Public API: up to 4/min and 500/day, not a substitute for antivirus. The key is used once and not saved.");
+    let mut d = Vec::<u16>::new();
+    dw(
+        &mut d,
+        WS_POPUP
+            | WS_CAPTION
+            | WS_SYSMENU
+            | DS_MODALFRAME as u32
+            | DS_CENTER as u32
+            | DS_SETFONT as u32,
+    );
+    dw(&mut d, 0);
+    d.extend([6, 0, 0, 360, 174, 0, 0]); // control count, DLU bounds, no menu/default class
+    txt(&mut d, "FRACTURE / VirusTotal");
+    d.push(9);
+    txt(&mut d, "Segoe UI");
+    // SS_NOPREFIX = 0x0080 (Win32 static-control style).
+    let label = WS_CHILD | WS_VISIBLE | 0x0080;
+    item(&mut d, label, 12, 10, 336, 68, 0xffff, 0x0082, text);
+    item(
+        &mut d,
+        label,
+        12,
+        81,
+        336,
+        18,
+        0xffff,
+        0x0082,
+        &format!("SHA-256: {hash}"),
+    );
+    item(
+        &mut d,
+        label,
+        12,
+        103,
+        336,
+        12,
+        0xffff,
+        0x0082,
+        lang.t("Личный API-ключ (скрытый):", "Personal API key (masked):"),
+    );
+    item(
+        &mut d,
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | ES_PASSWORD as u32 | ES_AUTOHSCROLL as u32,
+        12,
+        118,
+        336,
+        16,
+        VT_KEY_EDIT as u16,
+        0x0081,
+        "",
+    );
+    item(
+        &mut d,
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON as u32,
+        148,
+        145,
+        99,
+        19,
+        IDOK as u16,
+        0x0080,
+        lang.t("Разрешить запрос", "Authorize lookup"),
+    );
+    item(
+        &mut d,
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON as u32,
+        254,
+        145,
+        94,
+        19,
+        IDCANCEL as u16,
+        0x0080,
+        lang.t("Отмена", "Cancel"),
+    );
+    if d.len() % 2 != 0 {
+        d.push(0);
+    }
+    let aligned: Vec<u32> = d
+        .chunks_exact(2)
+        .map(|p| u32::from(p[0]) | (u32::from(p[1]) << 16))
+        .collect();
+    let mut state = VtPrompt { lang, key: None };
+    let result = unsafe {
+        DialogBoxIndirectParamW(
+            GetModuleHandleW(null()),
+            aligned.as_ptr().cast(),
+            owner,
+            Some(vt_prompt_proc),
+            (&mut state as *mut VtPrompt) as LPARAM,
+        )
+    };
+    if result == -1 {
+        msg(
+            owner,
+            "FRACTURE / VirusTotal",
+            lang.t(
+                "Не удалось открыть скрытое поле ввода. Запрос не отправлен.",
+                "Could not open the masked input. No lookup was sent.",
+            ),
+            MB_OK | MB_ICONWARNING,
+        );
+    }
+    if result == IDOK as isize {
+        state.key.take()
+    } else {
+        None
+    }
+}
+
 fn wtext(hwnd: HWND, s: &str) {
     let w = wide(s.replace("\r\n", "\n").replace('\n', "\r\n"));
     unsafe {
@@ -1003,6 +1230,7 @@ fn create(l: Lang) {
             DETAILS,
             SAVE,
             IMPORT,
+            VT_LOOKUP,
             CLEAR_RECENT,
             AUTO_AV,
             N_BEHAVIOR,
@@ -2038,7 +2266,11 @@ impl App {
         }
     }
     fn settings_contents(&self, g: &Host) -> String {
-        let mut text = format!("{}\n", self.t("ДОСТУПНОСТЬ CLI", "CLI AVAILABILITY"));
+        let mut text = locale::describe_database(self.l);
+        text.push_str(&format!(
+            "\n{}\n",
+            self.t("ДОСТУПНОСТЬ CLI", "CLI AVAILABILITY")
+        ));
         for (index, name) in ENGINE_NAMES.iter().enumerate() {
             let separator = if index == 1 || index == 3 {
                 "\n"
@@ -2099,8 +2331,8 @@ impl App {
             },
         ));
         text.push_str(self.t(
-            "Автопроверка по умолчанию отключена. При согласии она выполняется после каждого инициированного пользователем анализа файла; известные вредоносные SHA-256 пропускаются. Фоновой проверки компьютера нет. Для настройки сохраняется явное локальное согласие.\n\nПоказ технических деталей действует в этом сеансе. TXT всегда сохраняет полный отчёт. Импорт VT принимает существующий JSON с совпадающим SHA-256.\n\nКЛАВИАТУРА\nCtrl+1 — главная. Ctrl+2 — отчёт. Ctrl+3 — настройки. Ctrl+4 — диагностика Lab. Ctrl+O — файл; Ctrl+Enter — анализ; Ctrl+S — полный TXT. Tab / Shift+Tab — фокус; Пробел — кнопка. Ctrl+A / Ctrl+C — выделение и копирование.\n\nЛОКАЛЬНЫЙ РЕЖИМ\nFRACTURE не загружает файлы. Defender, ClamAV, ESET и Dr.Web — отдельные программы, если установлены. FRACTURE не управляет их облачной политикой.\n\nFRACTURE LAB\nТолько диагностика возможностей компьютера. В этой версии файлы не запускаются, виртуальные машины не создаются, настройки Windows не меняются.",
-            "Automatic scans are off by default. When enabled by consent, they run after each user-initiated file inspection; known malicious SHA-256 matches are skipped. No background or host-wide scan. Explicit local consent is stored.\n\nThe technical-details switch applies to this session. TXT export always includes the full report. VT import reads existing JSON with a matching SHA-256.\n\nKEYBOARD\nCtrl+1 — Home; Ctrl+2 — Report; Ctrl+3 — Settings; Ctrl+4 — Lab. Ctrl+O — file; Ctrl+Enter — inspect; Ctrl+S — full TXT. Tab / Shift+Tab — focus; Space — button. Ctrl+A / Ctrl+C — select and copy.\n\nLOCAL MODE\nFRACTURE does not upload files. Defender, ClamAV, ESET and Dr.Web are separate installed tools. FRACTURE does not control their cloud policies.\n\nFRACTURE LAB\nHost diagnostics only. This version does not execute files, create virtual machines or change Windows settings."
+            "Автопроверка по умолчанию отключена. При согласии она выполняется после каждого инициированного пользователем анализа файла; известные вредоносные SHA-256 пропускаются. Фоновой проверки компьютера нет. Для настройки сохраняется явное локальное согласие.\n\nПоказ технических деталей действует в этом сеансе. TXT всегда сохраняет полный отчёт. Импорт VT принимает существующий JSON с совпадающим SHA-256. Необязательный запрос VT — однократный личный некоммерческий HTTPS-запрос истории по SHA-256; ключ вводится скрыто и не сохраняется.\n\nКЛАВИАТУРА\nCtrl+1 — главная. Ctrl+2 — отчёт. Ctrl+3 — настройки. Ctrl+4 — диагностика Lab. Ctrl+O — файл; Ctrl+Enter — анализ; Ctrl+S — полный TXT. Tab / Shift+Tab — фокус; Пробел — кнопка. Ctrl+A / Ctrl+C — выделение и копирование.\n\nЛОКАЛЬНЫЙ РЕЖИМ\nFRACTURE не загружает файлы. Defender, ClamAV, ESET и Dr.Web — отдельные программы, если установлены. FRACTURE не управляет их облачной политикой.\n\nFRACTURE LAB\nТолько диагностика возможностей компьютера. В этой версии файлы не запускаются, виртуальные машины не создаются, настройки Windows не меняются.",
+            "Automatic scans are off by default. When enabled by consent, they run after each user-initiated file inspection; known malicious SHA-256 matches are skipped. No background or host-wide scan. Explicit local consent is stored.\n\nThe technical-details switch applies to this session. TXT export always includes the full report. VT import reads existing JSON with a matching SHA-256. Optional VT lookup is a one-shot personal non-commercial HTTPS historical query by SHA-256; the key is entered masked and not saved.\n\nKEYBOARD\nCtrl+1 — Home; Ctrl+2 — Report; Ctrl+3 — Settings; Ctrl+4 — Lab. Ctrl+O — file; Ctrl+Enter — inspect; Ctrl+S — full TXT. Tab / Shift+Tab — focus; Space — button. Ctrl+A / Ctrl+C — select and copy.\n\nLOCAL MODE\nFRACTURE does not upload files. Defender, ClamAV, ESET and Dr.Web are separate installed tools. FRACTURE does not control their cloud policies.\n\nFRACTURE LAB\nHost diagnostics only. This version does not execute files, create virtual machines or change Windows settings."
         ));
         text
     }
@@ -2496,6 +2728,23 @@ impl App {
                     }
                 }
             }
+            VT_LOOKUP => {
+                if let Some(r) = h.report.as_ref() {
+                    let hash = r.sha256.clone();
+                    // Cancel preserves previous evidence. One authorized
+                    // request clears older external evidence before lookup.
+                    if let Some(key) = vt_prompt(hw, l, &hash) {
+                        h.reputation = None;
+                        self.run_work(
+                            t(
+                                "Запрос исторического отчёта по SHA-256…",
+                                "Retrieving historical report by SHA-256…",
+                            ),
+                            move |_| Work::VtLookup(vt_api::lookup(&hash, key)),
+                        );
+                    }
+                }
+            }
             ENGINE_CHECK => {
                 // Read-only installed-path discovery. No sample, process,
                 // antivirus call, cloud operation or implicit scan consent.
@@ -2786,6 +3035,31 @@ impl App {
                 t(
                     "Импорт отклонён. Требуется JSON VirusTotal с соответствующим SHA-256.",
                     "Report rejected. Use the VT file JSON for this SHA-256.",
+                )
+            }
+            Some(Work::VtLookup(Ok(rep))) => {
+                if h.report
+                    .as_ref()
+                    .is_some_and(|r| r.sha256.eq_ignore_ascii_case(&rep.sha256))
+                {
+                    h.reputation = Some(rep);
+                    t(
+                        "Исторический отчёт VirusTotal получен по SHA-256. Файл не отправлялся.",
+                        "Historical VirusTotal report retrieved by SHA-256. The file was not sent.",
+                    )
+                } else {
+                    detail = Some(LookupError::InvalidResponse.message(l));
+                    t(
+                        "Ответ VirusTotal отклонён.",
+                        "VirusTotal response rejected.",
+                    )
+                }
+            }
+            Some(Work::VtLookup(Err(error))) => {
+                detail = Some(error.message(l));
+                t(
+                    "Исторические сведения VirusTotal не получены.",
+                    "No historical VirusTotal data was accepted.",
                 )
             }
             Some(Work::AutoConsentChanged) => {
@@ -3250,6 +3524,7 @@ fn caption_for(l: Lang, id: usize, details: bool) -> &'static str {
         ENGINE_CHECK => l.t("Проверить наличие CLI", "Check installed CLIs"),
         CLEAR_RECENT => l.t("Очистить журнал", "Clear recent list"),
         IMPORT => l.t("Импорт VT…", "Import VT…"),
+        VT_LOOKUP => l.t("Запрос VT…", "VT lookup…"),
         SAVE => l.t("Экспорт TXT…", "Export TXT…"),
         LANGUAGE => l.t("Русский → EN", "English → RU"),
         DETAILS => {
@@ -3271,6 +3546,7 @@ fn compact_caption_for(l: Lang, id: usize, details: bool) -> &'static str {
         LANGUAGE => l.t("RU → EN", "EN → RU"),
         SAVE => l.t("TXT…", "TXT…"),
         IMPORT => l.t("Импорт VT…", "VT import…"),
+        VT_LOOKUP => l.t("Запрос VT…", "VT lookup…"),
         LAB_CHECK => l.t("Диагностика", "Diagnostics"),
         ENGINE_CHECK => l.t("Поиск CLI", "Check CLIs"),
         CLEAR_RECENT => l.t("Очистить", "Clear list"),
@@ -3525,15 +3801,17 @@ impl Layout {
                 let width = (content * 2 / 5).clamp(92, 174);
                 (r - 13 - width, self.report_top + 5, width, 33)
             }
-            LANGUAGE | DETAILS | SAVE | IMPORT | CLEAR_RECENT | N_BEHAVIOR | AUTO_AV
+            LANGUAGE | DETAILS | SAVE | IMPORT | VT_LOOKUP | CLEAR_RECENT | N_BEHAVIOR
+            | AUTO_AV
                 if self.page == Page::Settings =>
             {
                 let (row, slot, columns) = match id {
                     LANGUAGE => (0, 0, 2),
                     DETAILS => (0, 1, 2),
-                    SAVE => (1, 0, 3),
-                    IMPORT => (1, 1, 3),
-                    CLEAR_RECENT => (1, 2, 3),
+                    SAVE => (1, 0, 4),
+                    IMPORT => (1, 1, 4),
+                    VT_LOOKUP => (1, 2, 4),
+                    CLEAR_RECENT => (1, 3, 4),
                     AUTO_AV => (2, 0, 2),
                     _ => (2, 1, 2),
                 };
@@ -3809,6 +4087,7 @@ mod live_progress_tests {
             DETAILS,
             SAVE,
             IMPORT,
+            VT_LOOKUP,
             CLEAR_RECENT,
             AUTO_AV,
             N_BEHAVIOR,

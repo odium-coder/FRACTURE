@@ -238,6 +238,7 @@ pub struct Report {
     pub kind: Kind,
     pub pe: Option<Pe>,
     pub pe_problem: Option<PeProblem>,
+    pub disassembly: Option<crate::disasm::DisasmReport>,
     pub zip_inventory: Option<ZipInventory>,
     pub filename_extension: String,
     pub filename_observations: Vec<FilenameObservation>,
@@ -346,6 +347,14 @@ fn consume(file: &mut File, mut copy: Option<&mut File>) -> io::Result<Contents>
 }
 
 pub fn inspect(path: &Path) -> io::Result<Report> {
+    // Invalid embedded data must never silently become a no-match result or
+    // allow an automatic AV follow-up to proceed on an unassessed digest.
+    crate::signatures::catalog().map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Embedded FRACTURE signature catalog invalid; analysis stopped",
+        )
+    })?;
     let mut file = open_input(path)?;
     let before = file.metadata()?;
     let before_modified = before.modified()?;
@@ -369,6 +378,7 @@ pub fn inspect(path: &Path) -> io::Result<Report> {
         let mut reader = PeReader::new(&prefix, size, Some(&mut file));
         enrich_pe_metadata(pe, &mut reader);
     }
+    let disassembly = pe.as_ref().map(|p| crate::disasm::inspect(&prefix, p));
     let kind = identify(&prefix, size, pe.is_some());
     let zip_inventory = (kind == Kind::Zip).then(|| inspect_zip(&mut file, size));
     let after = file.metadata()?;
@@ -389,6 +399,7 @@ pub fn inspect(path: &Path) -> io::Result<Report> {
         kind,
         pe,
         pe_problem,
+        disassembly,
         zip_inventory,
         filename_extension,
         filename_observations,
@@ -1543,6 +1554,7 @@ pub enum KnownSampleId {
     FakeClaudeComponent,
     NacreInstaller,
     NacreSalatStealer,
+    PublicAdvisory(&'static crate::signatures::AdvisorySignature),
 }
 impl KnownSampleId {
     pub fn label(self) -> &'static str {
@@ -1551,38 +1563,35 @@ impl KnownSampleId {
             Self::FakeClaudeComponent => "llmai.exe / credential stealer",
             Self::NacreInstaller => "NacreVPN-Setup.exe / credential stealer",
             Self::NacreSalatStealer => "NacreVPN.exe / SalatStealer",
+            Self::PublicAdvisory(record) => &record.label,
         }
     }
     /// Counts recorded in an earlier VirusTotal check; never a current scan.
-    pub fn historical_detection_count(self) -> (u8, u8) {
+    pub fn historical_detection_count(self) -> Option<(u8, u8)> {
         match self {
-            Self::FakeClaude => (46, 70),
-            Self::FakeClaudeComponent => (38, 70),
-            Self::NacreInstaller => (42, 70),
-            Self::NacreSalatStealer => (38, 70),
+            Self::FakeClaude => Some((46, 70)),
+            Self::FakeClaudeComponent => Some((38, 70)),
+            Self::NacreInstaller => Some((42, 70)),
+            Self::NacreSalatStealer => Some((38, 70)),
+            Self::PublicAdvisory(_) => None,
         }
     }
 }
 pub fn known_sample_id(digest: &str) -> Option<KnownSampleId> {
     // Case of the textual hex encoding doesn't change the digest identity.
-    if digest
-        .eq_ignore_ascii_case("713cac662e94db8068103976b8d71883d7ae7a94f46c35f3c024a2c0cf0c94b1")
-    {
+    if digest.eq_ignore_ascii_case(crate::signatures::LEGACY_HASHES[0]) {
         Some(KnownSampleId::FakeClaude)
-    } else if digest
-        .eq_ignore_ascii_case("3050d84a7b1cd6e5a40ae721a87d886288b9857715d8144e94e920bbe558f204")
-    {
+    } else if digest.eq_ignore_ascii_case(crate::signatures::LEGACY_HASHES[1]) {
         Some(KnownSampleId::FakeClaudeComponent)
-    } else if digest
-        .eq_ignore_ascii_case("73a5aa8f7e8f8efe47b0bdeb6d567ef6298052496d392c0d618b29c8aac059ef")
-    {
+    } else if digest.eq_ignore_ascii_case(crate::signatures::LEGACY_HASHES[2]) {
         Some(KnownSampleId::NacreInstaller)
-    } else if digest
-        .eq_ignore_ascii_case("e3303fee384a44d65c45d16083247390d610457e9a92e0c88f851bc8965ae185")
-    {
+    } else if digest.eq_ignore_ascii_case(crate::signatures::LEGACY_HASHES[3]) {
         Some(KnownSampleId::NacreSalatStealer)
     } else {
-        None
+        crate::signatures::lookup(digest)
+            .ok()
+            .flatten()
+            .map(KnownSampleId::PublicAdvisory)
     }
 }
 pub fn known_sample(digest: &str) -> Option<&'static str> {

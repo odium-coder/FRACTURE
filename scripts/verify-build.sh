@@ -14,6 +14,8 @@ rm -f qa-results.json
 # Force fixed known target paths, even if an inherited cargo config specifies one.
 export CARGO_TARGET_DIR="$ROOT/target"
 python scripts/dependency-inventory.py
+SIGNATURE_QA="$(python scripts/verify-signature-catalog.py)"
+export SIGNATURE_QA
 BEFORE="$(python scripts/release_inputs.py)"
 export BEFORE
 QA="$(mktemp -d)"
@@ -55,7 +57,7 @@ def count(name):
         raise RuntimeError(f"Missing passing test totals: {name}")
     return sum(int(n) for n,_,_,_,_ in values)
 cli=json.loads((d/"cli.json").read_text())
-out={"app_tests_passed":count("app.log"),"setup_tests_passed":count("setup.log"),
+out={"app_tests_passed":count("app.log"),"setup_tests_passed":count("setup.log"),**json.loads(os.environ["SIGNATURE_QA"]),
     "research_model_tests_passed":count("research.log"),**cli,
     "benign_cli_exact_hashes":True,"report_no_overwrite":True,
     "native_windows_tested":False,"dynamic_execution_enabled":False,"incorrect_setup_digest_rejected":True,

@@ -68,10 +68,22 @@
       "checksum": "5f75376cdd048a779756122d303fbc591883b726d51683b0d6f681990d188f3f"
     },
     {
+      "name": "iced-x86",
+      "version": "1.21.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "7c447cff8c7f384a7d4f741cfcff32f75f3ad02b406432e8d6c878d56b1edf6b"
+    },
+    {
       "name": "itoa",
       "version": "1.0.19",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
+    },
+    {
+      "name": "lazy_static",
+      "version": "1.5.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
     },
     {
       "name": "libc",
@@ -93,7 +105,7 @@
     },
     {
       "name": "odium-fileguard",
-      "version": "0.5.5"
+      "version": "0.5.6"
     },
     {
       "name": "once_cell",
@@ -327,7 +339,7 @@
     },
     {
       "name": "fracture-setup",
-      "version": "0.5.5"
+      "version": "0.5.6"
     },
     {
       "name": "generic-array",

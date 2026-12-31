@@ -58,6 +58,8 @@ const APP: &[u8] = include_bytes!(env!("FRACTURE_APP_PATH"));
 const APP_SHA: &str = env!("FRACTURE_APP_SHA256");
 const README: &[u8] = include_bytes!("../../README.md");
 const LICENSE: &[u8] = include_bytes!("../../LICENSE");
+const CLAMAV_HELPER: &[u8] = include_bytes!("../../scripts/support/ClamAV-Download.ps1");
+const CLAMAV_GUIDE: &[u8] = include_bytes!("../../docs/CLAMAV-SETUP.md");
 
 /// MoveFileW does not replace an existing target.
 pub fn rename_no_replace_windows(from: &Path, to: &Path) -> io::Result<()> {
@@ -411,7 +413,7 @@ fn preflight_parent(target: &Path) -> io::Result<PathBuf> {
 }
 fn current_destination(p: &Path) -> io::Result<()> {
     if !p.to_str().is_some_and(core::valid_install_destination) {
-        return Err(err("Choose a new separate FRACTURE-v055 folder"));
+        return Err(err("Choose a new separate FRACTURE-v056 folder"));
     }
     local_tree(p)?;
     preflight_parent(p)?;
@@ -519,7 +521,7 @@ fn register(target: &Path) -> io::Result<()> {
         unsafe {
             RegCloseKey(h);
         }
-        return Err(err("FRACTURE v0.5.5 is already registered"));
+        return Err(err("FRACTURE v0.5.6 is already registered"));
     }
     let path = target.to_string_lossy();
     let cmd = format!("\"{}\" --uninstall", target.join("Uninstall.exe").display());
@@ -754,7 +756,7 @@ pub fn pick_folder(hwnd: HWND) -> Option<PathBuf> {
 pub fn check_destination(path: &Path) -> io::Result<()> {
     if def_registration()? {
         return Err(err(
-            "FRACTURE v0.5.5 is already registered; remove it through Windows Apps first",
+            "FRACTURE v0.5.6 is already registered; remove it through Windows Apps first",
         ));
     }
     if pending_journal()?.is_some() {
@@ -789,7 +791,7 @@ fn create_shortcut(folder: &Path, exe: &Path) -> io::Result<PathBuf> {
         return Err(err("A shortcut with this name already exists"));
     }
     let stage = tempfile::Builder::new()
-        .prefix(".fracture-v055-link-")
+        .prefix(".fracture-v056-link-")
         .tempdir_in(folder)?
         .keep();
     let linkpath = stage.join("new.lnk");
@@ -966,7 +968,7 @@ fn write_log(lines: &[String]) -> Option<PathBuf> {
     let folder = known(&FOLDERID_LocalAppData).ok()?;
     let _pins = pin_tree(&folder, true, false).ok()?;
     let mut log = tempfile::Builder::new()
-        .prefix("FRACTURE-v055-setup-")
+        .prefix("FRACTURE-v056-setup-")
         .suffix(".log")
         .tempfile_in(folder)
         .ok()?;
@@ -985,7 +987,7 @@ pub fn install(
     progress(12, "verified");
     if def_registration()? {
         return Err(err(
-            "FRACTURE v0.5.5 is already registered. Uninstall it through Windows Apps first.",
+            "FRACTURE v0.5.6 is already registered. Uninstall it through Windows Apps first.",
         ));
     }
     current_destination(&o.target)?;
@@ -1015,7 +1017,7 @@ pub fn install(
     for folder in desktop.iter().chain(start.iter()) {
         _link_pins.push(pin_tree(folder, true, false)?);
         if folder.join(SHORTCUT).exists() {
-            return Err(err("A FRACTURE v0.5.5 shortcut already exists"));
+            return Err(err("A FRACTURE v0.5.6 shortcut already exists"));
         }
     }
     progress(28, "staging");
@@ -1026,6 +1028,8 @@ pub fn install(
         ("README.md", README),
         ("LICENSE", LICENSE),
         ("installed-language.txt", language),
+        ("ClamAV-Download.ps1", CLAMAV_HELPER),
+        ("CLAMAV-SETUP.md", CLAMAV_GUIDE),
     ];
     let manifest = Manifest {
         product: "FRACTURE".into(),
@@ -1129,7 +1133,7 @@ pub fn install(
 
 pub fn validate_uninstall(path: &Path) -> io::Result<(Manifest, Vec<Owned>)> {
     if !path.to_str().is_some_and(core::valid_install_destination) {
-        return Err(err("Not a dedicated FRACTURE-v055 folder"));
+        return Err(err("Not a dedicated FRACTURE-v056 folder"));
     }
     local_tree(path)?;
     let parent = path
@@ -1148,7 +1152,7 @@ pub fn validate_uninstall(path: &Path) -> io::Result<(Manifest, Vec<Owned>)> {
         || !expect_reg(THIS_KEY, "InstallLocation", &path.to_string_lossy())
         || !expect_reg(THIS_KEY, "Publisher", "Odium")
     {
-        return Err(err("Not a registered FRACTURE v0.5.5 installation"));
+        return Err(err("Not a registered FRACTURE v0.5.6 installation"));
     }
     let json = core::read_bounded(&path.join("installation.json"))?;
     let manifest: Manifest = serde_json::from_slice(&json).map_err(io::Error::other)?;
@@ -1163,6 +1167,8 @@ pub fn validate_uninstall(path: &Path) -> io::Result<(Manifest, Vec<Owned>)> {
         ("README.md", core::digest(README)),
         ("LICENSE", core::digest(LICENSE)),
         ("Uninstall.exe", self_hash),
+        ("ClamAV-Download.ps1", core::digest(CLAMAV_HELPER)),
+        ("CLAMAV-SETUP.md", core::digest(CLAMAV_GUIDE)),
         (
             "installed-language.txt",
             core::digest(manifest.lang.as_bytes()),

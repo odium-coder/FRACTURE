@@ -53,6 +53,8 @@ const OLD5: usize = 23;
 const OLD6: usize = 24;
 const OLD7: usize = 25;
 const OLD8: usize = 26;
+const OLD9: usize = 27;
+const CLAMAV_HELP: usize = 28;
 const BACK: usize = 18;
 const NEXT: usize = 19;
 const EXIT: usize = 20;
@@ -97,7 +99,7 @@ struct Wizard {
     target: PathBuf,
     old: Vec<Old>,
     old_rx: Option<mpsc::Receiver<Vec<Old>>>,
-    remove: [bool; 8],
+    remove: [bool; 9],
     old_check_failed: bool,
     shown_page: Page,
     transition: Instant,
@@ -471,7 +473,7 @@ fn create(l: Lang) {
             SetProcessDPIAware();
         }
         let module = GetModuleHandleW(null());
-        let class = wide("FractureNativeSetup055");
+        let class = wide("FractureNativeSetup056");
         let mut wc: WNDCLASSW = std::mem::zeroed();
         wc.hInstance = module;
         wc.lpfnWndProc = Some(wnd);
@@ -485,7 +487,7 @@ fn create(l: Lang) {
         let hwnd = CreateWindowExW(
             0,
             class.as_ptr(),
-            wide("FRACTURE Setup — 0.5.5").as_ptr(),
+            wide("FRACTURE Setup — 0.5.6").as_ptr(),
             WINDOW_STYLE,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -550,7 +552,7 @@ fn create(l: Lang) {
             target: initial,
             old: Vec::new(),
             old_rx,
-            remove: [false; 8],
+            remove: [false; 9],
             old_check_failed,
             shown_page: Page::Welcome,
             transition: Instant::now(),
@@ -567,8 +569,24 @@ fn create(l: Lang) {
             error: String::new(),
         };
         for id in [
-            RU, EN, BROWSE, DESKTOP, START, OLD1, OLD2, OLD3, OLD4, OLD5, OLD6, OLD7, OLD8, BACK,
-            NEXT, EXIT,
+            RU,
+            EN,
+            BROWSE,
+            DESKTOP,
+            START,
+            OLD1,
+            OLD2,
+            OLD3,
+            OLD4,
+            OLD5,
+            OLD6,
+            OLD7,
+            OLD8,
+            OLD9,
+            CLAMAV_HELP,
+            BACK,
+            NEXT,
+            EXIT,
         ] {
             let b = CreateWindowExW(
                 0,
@@ -746,9 +764,10 @@ impl Wizard {
             RU => "Русский",
             EN => "English",
             BROWSE => self.t("Обзор…", "Browse…"),
+            CLAMAV_HELP => self.t("Подключение ClamAV", "Connect ClamAV"),
             DESKTOP => self.t("Рабочий стол", "Desktop shortcut"),
             START => self.t("Меню Пуск", "Start menu shortcut"),
-            OLD1 | OLD2 | OLD3 | OLD4 | OLD5 | OLD6 | OLD7 | OLD8 => {
+            OLD1 | OLD2 | OLD3 | OLD4 | OLD5 | OLD6 | OLD7 | OLD8 | OLD9 => {
                 self.t("Удалить потом", "Remove after install")
             }
             BACK => self.t("Назад", "Back"),
@@ -771,10 +790,16 @@ impl Wizard {
             let rect = match (*id, self.page) {
                 (RU, Page::Welcome) => Some((248, 345, 160, 48)),
                 (EN, Page::Welcome) => Some((420, 345, 160, 48)),
+                (CLAMAV_HELP, Page::Welcome) => Some((248, 472, 251, 44)),
+                (CLAMAV_HELP, Page::Review) => Some((248, 450, 251, 44)),
+                (CLAMAV_HELP, Page::Done) => Some((248, 483, 251, 42)),
                 (BROWSE, Page::Location) => Some((750, 255, 116, 43)),
                 (DESKTOP, Page::Options) => Some((250, 188, 292, 46)),
                 (START, Page::Options) => Some((554, 188, 312, 46)),
-                (id @ (OLD1 | OLD2 | OLD3 | OLD4 | OLD5 | OLD6 | OLD7 | OLD8), Page::Options) => {
+                (
+                    id @ (OLD1 | OLD2 | OLD3 | OLD4 | OLD5 | OLD6 | OLD7 | OLD8 | OLD9),
+                    Page::Options,
+                ) => {
                     let i = match id {
                         OLD1 => 0,
                         OLD2 => 1,
@@ -783,7 +808,8 @@ impl Wizard {
                         OLD5 => 4,
                         OLD6 => 5,
                         OLD7 => 6,
-                        _ => 7,
+                        OLD8 => 7,
+                        _ => 8,
                     };
                     if self.old.get(i).is_some_and(Old::removable) {
                         prior_card_geometry(self.old.len(), i)
@@ -839,6 +865,7 @@ impl Wizard {
             OLD6 => self.remove[5],
             OLD7 => self.remove[6],
             OLD8 => self.remove[7],
+            OLD9 => self.remove[8],
             _ => false,
         }
     }
@@ -849,7 +876,18 @@ impl Wizard {
         let checked = self.checked(id);
         let toggle = matches!(
             id,
-            RU | EN | DESKTOP | START | OLD1 | OLD2 | OLD3 | OLD4 | OLD5 | OLD6 | OLD7 | OLD8
+            RU | EN
+                | DESKTOP
+                | START
+                | OLD1
+                | OLD2
+                | OLD3
+                | OLD4
+                | OLD5
+                | OLD6
+                | OLD7
+                | OLD8
+                | OLD9
         );
         let primary = id == NEXT;
         let pressed = p.itemState & ODS_SELECTED != 0;
@@ -1210,8 +1248,8 @@ impl Wizard {
                     WHITE,
                     DT_WORDBREAK | DT_END_ELLIPSIS,
                 );
-                self.label(dc,self.ui.small,self.t("Через «Обзор» выбери приватную папку. В ней будет создан отдельный каталог FRACTURE-v055. Старые папки не меняются.",
-                    "Browse to a private folder. Setup will create a separate FRACTURE-v055 directory there. Older folders are untouched."),248,348,863,416,DIM,DT_WORDBREAK);
+                self.label(dc,self.ui.small,self.t("Через «Обзор» выбери приватную папку. В ней будет создан отдельный каталог FRACTURE-v056. Старые папки не меняются.",
+                    "Browse to a private folder. Setup will create a separate FRACTURE-v056 directory there. Older folders are untouched."),248,348,863,416,DIM,DT_WORDBREAK);
                 self.label(
                     dc,
                     self.ui.bold,
@@ -1284,7 +1322,7 @@ impl Wizard {
                         DT_WORDBREAK,
                     );
                 }
-                for (i, old) in self.old.iter().take(8).enumerate() {
+                for (i, old) in self.old.iter().take(9).enumerate() {
                     let Some(card) = prior_card_geometry(self.old.len(), i) else {
                         break;
                     };
@@ -1299,6 +1337,11 @@ impl Wizard {
                         .map(|p| sanitized(&p.to_string_lossy()))
                         .unwrap_or_else(|| self.t("Путь неизвестен", "Path unknown").to_owned());
                     if card.is_grid() {
+                        let title_bottom = if height <= 30 {
+                            card.bottom - 1
+                        } else {
+                            y + 21
+                        };
                         self.label(
                             dc,
                             self.ui.bold,
@@ -1306,7 +1349,7 @@ impl Wizard {
                             card.left + 14,
                             y + 1,
                             card.left + 197,
-                            y + 21,
+                            title_bottom,
                             WHITE,
                             DT_SINGLELINE | DT_END_ELLIPSIS | DT_VCENTER,
                         );
@@ -1317,21 +1360,23 @@ impl Wizard {
                             card.left + 199,
                             y + 1,
                             card.right - 10,
-                            y + 21,
+                            title_bottom,
                             WHITE,
                             DT_SINGLELINE | DT_RIGHT | DT_VCENTER,
                         );
-                        self.label(
-                            dc,
-                            self.ui.small,
-                            &path,
-                            card.left + 14,
-                            y + 21,
-                            card.right - 10,
-                            card.bottom - 1,
-                            DIM,
-                            DT_SINGLELINE | DT_PATH_ELLIPSIS | DT_VCENTER,
-                        );
+                        if height > 30 {
+                            self.label(
+                                dc,
+                                self.ui.small,
+                                &path,
+                                card.left + 14,
+                                y + 21,
+                                card.right - 10,
+                                card.bottom - 1,
+                                DIM,
+                                DT_SINGLELINE | DT_PATH_ELLIPSIS | DT_VCENTER,
+                            );
+                        }
                         continue;
                     }
                     if height <= 30 {
@@ -1415,7 +1460,11 @@ impl Wizard {
                     );
                 }
                 self.label(dc,self.ui.small,if self.old.iter().any(|o|prior_registration_is_protected(o.key)){
-                    self.t("Найденные версии 0.4–0.5.4 сохранены для отката. При необходимости удали их вручную через «Приложения» Windows.","Detected versions 0.4–0.5.4 are kept for rollback. If needed, remove their own entries through Windows Apps.")
+                    if self.old.len() == 9 {
+                        self.t("0.4–0.5.5 сохранены для отката. Пути сохранённых версий скрыты в компактном списке.","0.4–0.5.5 kept for rollback. Paths of protected releases omitted in compact view.")
+                    } else {
+                        self.t("Найденные версии 0.4–0.5.5 сохранены для отката. При необходимости удали их вручную через «Приложения» Windows.","Detected versions 0.4–0.5.5 are kept for rollback. If needed, remove their own entries through Windows Apps.")
+                    }
                 }else{self.t("Старые версии сохраняются, если их не выбрать. Личные данные не удаляются.","Previous versions remain unless selected. Personal data is not removed.")},248,492,865,529,DIM,DT_WORDBREAK);
             }
             Page::Review => {
@@ -1804,7 +1853,7 @@ impl Wizard {
                 Ok(old) => {
                     self.old = old;
                     self.old_rx = None;
-                    self.remove = [false; 8];
+                    self.remove = [false; 9];
                     self.layout();
                 }
                 Err(mpsc::TryRecvError::Disconnected) => {
@@ -1864,6 +1913,12 @@ impl Wizard {
         match id {
             RU => self.l = Lang::Ru,
             EN => self.l = Lang::En,
+            CLAMAV_HELP if matches!(self.page, Page::Welcome | Page::Review | Page::Done) => {
+                msg(self.ui.hwnd, "FRACTURE · ClamAV", self.t(
+                    "Встроенные проверки готовы без ClamAV. Внешний ClamAV устанавливается отдельно и только по твоему желанию.\n\nhttps://www.clamav.net/downloads\n\nПосле установки FRACTURE в её папке появятся CLAMAV-SETUP.md и ClamAV-Download.ps1. Инструкция содержит проверенную официальную ссылку, SHA-256 и настройку FreshClam. Помощник скачивает только после подтверждения; ничего не запускает.\n\nSetup не подключается к сети, не устанавливает сторонние антивирусы и не отключает Defender.",
+                    "Built-in checks work without ClamAV. Connect external ClamAV only if you choose.\n\nhttps://www.clamav.net/downloads\n\nFRACTURE installs CLAMAV-SETUP.md and ClamAV-Download.ps1 with verified official links, SHA-256 and FreshClam setup. The optional helper downloads only after confirmation and never runs the MSI.\n\nSetup stays offline, does not install third-party engines, and does not disable Defender."
+                ), MB_OK | MB_ICONINFORMATION);
+            }
             BROWSE if self.page == Page::Location => {
                 if let Some(p) = native::pick_folder(self.ui.hwnd) {
                     match native::check_destination(&p) {
@@ -1881,7 +1936,9 @@ impl Wizard {
             }
             DESKTOP if self.page == Page::Options => self.desktop = !self.desktop,
             START if self.page == Page::Options => self.start = !self.start,
-            OLD1 | OLD2 | OLD3 | OLD4 | OLD5 | OLD6 | OLD7 | OLD8 if self.page == Page::Options => {
+            OLD1 | OLD2 | OLD3 | OLD4 | OLD5 | OLD6 | OLD7 | OLD8 | OLD9
+                if self.page == Page::Options =>
+            {
                 let i = match id {
                     OLD1 => 0,
                     OLD2 => 1,
@@ -1890,7 +1947,8 @@ impl Wizard {
                     OLD5 => 4,
                     OLD6 => 5,
                     OLD7 => 6,
-                    _ => 7,
+                    OLD8 => 7,
+                    _ => 8,
                 };
                 if self.old.get(i).is_some_and(Old::removable) {
                     self.remove[i] = !self.remove[i];

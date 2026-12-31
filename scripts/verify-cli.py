@@ -72,6 +72,46 @@ with tempfile.TemporaryDirectory(prefix="fracture-cli-qa-") as tmp:
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30, check=False)
         assert p.returncode == 2 and not path.exists()
         cases += 1
+    # Lab diagnostic is a read-only capability query, not a guest launch.
+    # Linux explicitly declares Windows host readiness not checked.
+    for lang in ("ru", "en"):
+        path = d / f"lab-diagnostic-{lang}.txt"
+        args = [str(cli), "--lab-status", str(path), lang]
+        for expected in (0, 2):
+            p = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, timeout=30, check=False)
+            assert p.returncode == expected, (args, expected, p.returncode)
+            cases += 1
+            report = path.read_text(encoding="utf-8")
+            if lang == "ru":
+                assert "готовность хоста Windows не проверена" in report
+                assert "не создаёт виртуальную машину" in report
+            else:
+                assert "Windows host readiness was not checked" in report
+                assert "does not create a VM" in report
+            if expected == 0:
+                baseline = report
+            else:
+                assert baseline == report
+    # Own immutable local hash database must validate and describe actual
+    # record counts, not fabricate detections. No network or sample execution.
+    import re
+    for lang in ("ru", "en"):
+        path = d / f"database-diagnostic-{lang}.txt"
+        args = [str(cli), "--signatures", str(path), lang]
+        for expected in (0, 2):
+            p = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, timeout=30, check=False)
+            assert p.returncode == expected, (args, expected, p.returncode)
+            cases += 1
+            report = path.read_text(encoding="utf-8")
+            tag = "Точных SHA-256 записей" if lang == "ru" else "Exact SHA-256 records"
+            m = re.search(re.escape(tag)+r": (\d+)", report)
+            assert m and int(m.group(1)) >= 48, report
+            if expected == 0:
+                baseline = report
+            else:
+                assert baseline == report
     # Benign prose containing all five static word categories. These are
     # terms, not executed commands or actual malware.
     glossary = d / "harmless-glossary.txt"

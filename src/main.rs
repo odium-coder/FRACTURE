@@ -12,7 +12,7 @@ mod platform;
 #[cfg(windows)]
 mod win;
 
-/// Both CLI entry points use a new report file and never overwrite it.
+/// All CLI entry points use a new report file and never overwrite it.
 fn validate_output_name(out: &Path) -> io::Result<()> {
     let good_output = out.file_name().and_then(OsStr::to_str).is_some_and(|name| {
         !name.chars().any(char::is_control) && name.to_ascii_lowercase().ends_with(".txt")
@@ -119,6 +119,34 @@ fn engine_report(out: &Path, l: Lang) -> io::Result<()> {
     write_report(out, &engine_report_text(l, evidence))
 }
 
+/// Read-only lab readiness, independent of a selected file. This does not
+/// prepare/start a VM, change host configuration, or execute any sample.
+fn lab_report(out: &Path, l: Lang) -> io::Result<()> {
+    validate_output_name(out)?;
+    #[cfg(windows)]
+    let evidence = Some(lab_win::check_host());
+    #[cfg(not(windows))]
+    let evidence = None;
+    let mut text = format!(
+        "{} · FRACTURE {}\n\n",
+        l.t("ДИАГНОСТИКА ЛАБОРАТОРИИ", "LAB READINESS DIAGNOSTICS"),
+        env!("CARGO_PKG_VERSION")
+    );
+    #[cfg(not(windows))]
+    text.push_str(l.t(
+        "Windows не используется; готовность хоста Windows не проверена.\n\n",
+        "Not running on Windows; Windows host readiness was not checked.\n\n",
+    ));
+    text.push_str(&odium_fileguard::lab::describe(l, evidence));
+    write_report(out, &text)
+}
+
+fn signature_report(out: &Path, l: Lang) -> io::Result<()> {
+    validate_output_name(out)?;
+    let report = locale::describe_database(l);
+    write_report(out, &report)
+}
+
 fn main() {
     #[cfg(windows)]
     if let Err(error) = platform::harden_dll_loading() {
@@ -150,9 +178,33 @@ fn main() {
         }
         return;
     }
+    if args.len() == 3 && args[0] == "--lab-status" {
+        let result = args[2]
+            .to_str()
+            .and_then(Lang::parse)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Use en or ru"))
+            .and_then(|l| lab_report(Path::new(&args[1]), l));
+        if let Err(e) = result {
+            eprintln!("{e}");
+            std::process::exit(2);
+        }
+        return;
+    }
+    if args.len() == 3 && args[0] == "--signatures" {
+        let result = args[2]
+            .to_str()
+            .and_then(Lang::parse)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Use en or ru"))
+            .and_then(|l| signature_report(Path::new(&args[1]), l));
+        if let Err(e) = result {
+            eprintln!("{e}");
+            std::process::exit(2);
+        }
+        return;
+    }
     if args.len() == 1 && args[0] == OsStr::new("--help") {
         println!(
-            "FRACTURE: --inspect <input> <new-output.txt> <en|ru>\nFRACTURE: --engines <new-output.txt> <en|ru>"
+            "FRACTURE: --inspect <input> <new-output.txt> <en|ru>\nFRACTURE: --engines <new-output.txt> <en|ru>\nFRACTURE: --lab-status <new-output.txt> <en|ru>\nFRACTURE: --signatures <new-output.txt> <en|ru>"
         );
         return;
     }

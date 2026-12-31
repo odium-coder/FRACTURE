@@ -270,10 +270,12 @@ pub fn assessment_level(
         EvidenceLevel::HistoricalMalicious
     } else if rep.is_some_and(|p| p.engines.iter().any(|e| e.category == Category::Suspicious)) {
         EvidenceLevel::HistoricalSuspicious
-    } else if matches!(
-        d,
-        Defender::Error | Defender::TimedOut | Defender::CleanupFailed
-    ) || matches!(c, Clam::Error | Clam::TimedOut | Clam::CleanupFailed)
+    } else if crate::signatures::catalog().is_err()
+        || matches!(
+            d,
+            Defender::Error | Defender::TimedOut | Defender::CleanupFailed
+        )
+        || matches!(c, Clam::Error | Clam::TimedOut | Clam::CleanupFailed)
         || matches!(
             e,
             Eset::Incomplete | Eset::Error | Eset::TimedOut | Eset::CleanupFailed
@@ -300,6 +302,164 @@ pub fn assessment_level(
     } else {
         EvidenceLevel::Insufficient
     }
+}
+/// Independent offline signature-catalog diagnostics. No lookup leaves the process.
+pub fn describe_database(l: Lang) -> String {
+    let t = |ru, en| l.t(ru, en);
+    let mut s = format!(
+        "{}\n",
+        t("ЛОКАЛЬНАЯ БАЗА СИГНАТУР", "LOCAL SIGNATURE DATABASE")
+    );
+    match crate::signatures::catalog() {
+        Ok(db) => {
+            let _ = writeln!(
+                s,
+                "{}: {} | {}: {}",
+                t("Версия", "Version"),
+                db.version(),
+                t("Дата сборки каталога", "Catalog compilation date"),
+                db.catalog_date()
+            );
+            let _ = writeln!(
+                s,
+                "{}: {} ({}: {}; {}: {}).",
+                t("Точных SHA-256 записей", "Exact SHA-256 records"),
+                db.count() + crate::signatures::LEGACY_HASHES.len(),
+                t("Публичные записи CISA", "Public CISA records"),
+                db.count(),
+                t("Прежние локальные записи", "Prior local records"),
+                crate::signatures::LEGACY_HASHES.len()
+            );
+            let _ = writeln!(
+                s,
+                "{}",
+                t(
+                    "Встроенный каталог прошёл проверку формата и уникальности. Публичная часть содержит только явно обозначенные вредоносные образцы из TLP:CLEAR/WHITE материалов CISA; сведения об источнике каждой записи доступны при точном совпадении.",
+                    "The embedded catalog passed format and uniqueness validation. Its public portion contains only samples explicitly identified as malicious in CISA TLP:CLEAR/WHITE materials; per-record provenance is shown on an exact match."
+                )
+            );
+        }
+        Err(_) => {
+            let _ = writeln!(
+                s,
+                "{}",
+                t(
+                    "Ошибка проверки встроенного каталога. Анализ остановлен; требуется исправная сборка FRACTURE.",
+                    "Embedded catalog validation failed. Analysis is stopped pending a valid FRACTURE build."
+                )
+            );
+        }
+    }
+    let _ = writeln!(
+        s,
+        "{}",
+        t(
+            "Сопоставление выполняется локально только по SHA-256 целого файла. Отсутствие совпадения не подтверждает безопасность. Каталог не обновляется автоматически и не является полной антивирусной базой. Файлы и хеши для этой проверки не отправляются во внешние сервисы.",
+            "Matching is local and uses only the whole-file SHA-256. No match does not establish safety. The catalog does not update automatically and is not a comprehensive antivirus database. Neither files nor hashes are sent to external services for this check."
+        )
+    );
+    s
+}
+fn signature_check_line(l: Lang, r: &Report) -> String {
+    let t = |ru, en| l.t(ru, en);
+    match crate::signatures::catalog() {
+        Ok(db) => format!(
+            "{} {} ({} {}): {}. {}\n",
+            t("Локальные сигнатуры FRACTURE", "FRACTURE local signatures"),
+            db.version(),
+            db.count() + crate::signatures::LEGACY_HASHES.len(),
+            t("записей SHA-256", "SHA-256 records"),
+            if known_sample_id(&r.sha256).is_some() {
+                t("точное совпадение", "exact match")
+            } else if crate::reputation::is_sha256(&r.sha256) {
+                t("совпадения нет", "no match")
+            } else {
+                t("SHA-256 не подтверждён", "SHA-256 unconfirmed")
+            },
+            t(
+                "Поиск по полному хешу; отсутствие совпадения не подтверждает безопасность.",
+                "Whole-file hash matching; no match does not establish safety."
+            )
+        ),
+        Err(_) => format!(
+            "{}\n",
+            t(
+                "Ошибка локальной базы сигнатур; результат не подтверждён.",
+                "Local signature database error; result unconfirmed."
+            )
+        ),
+    }
+}
+fn public_signature_details(l: Lang, record: &crate::signatures::AdvisorySignature) -> String {
+    use crate::signatures::{Classification as C, Evidence as E};
+    let t = |ru, en| l.t(ru, en);
+    let class = match record.classification {
+        C::Ransomware => t(
+            "Вымогатель: может шифровать данные и нарушать их доступность.",
+            "Ransomware: may encrypt data and disrupt availability.",
+        ),
+        C::Trojan => t(
+            "Троян: вредоносная программа, способная скрывать свои функции.",
+            "Trojan: malware that can conceal its functions.",
+        ),
+        C::Webshell => t(
+            "Веб-шелл: вредоносный серверный код для несанкционированного доступа.",
+            "Webshell: malicious server-side code enabling unauthorized access.",
+        ),
+        C::Backdoor => t(
+            "Бэкдор: вредоносный компонент для несанкционированного доступа.",
+            "Backdoor: malicious component enabling unauthorized access.",
+        ),
+        C::LogTampering => t(
+            "Компонент нарушения целостности журналов: может скрывать действия на системе.",
+            "Log-tampering component: may obscure actions on the affected system.",
+        ),
+        C::IncidentMalware => t(
+            "Вредоносный образец, установленный исследованием инцидента; более узкое семейство этой записи не присвоено.",
+            "Malicious sample established by incident analysis; no narrower family is assigned to this record.",
+        ),
+    };
+    let evidence = match record.evidence {
+        E::MalwareAnalysisReport => t(
+            "Публичный отчёт анализа вредоносного ПО CISA",
+            "Public CISA malware analysis report",
+        ),
+        E::AdvisoryIdentifiedSample => t(
+            "Образец, явно идентифицированный в публичном бюллетене CISA и партнёров",
+            "Sample explicitly identified in a public joint CISA advisory",
+        ),
+    };
+    let mut s = format!(
+        "{}: {}\n{}\n",
+        t("Происхождение записи", "Record provenance"),
+        evidence,
+        class
+    );
+    if let Some(family) = &record.family {
+        let _ = writeln!(
+            s,
+            "{}: {family}",
+            t("Наименование в источнике", "Name in source")
+        );
+    }
+    let _ = writeln!(
+        s,
+        "{}: {} ({}) | {}\n{}",
+        t("Источник", "Source"),
+        record.source_id,
+        record.source_date,
+        record.source_location,
+        record.source_url
+    );
+    let _ = writeln!(
+        s,
+        "{}",
+        t(
+            "Совпадение SHA-256 связывает файл с конкретной публичной записью. Это не новый скан CISA или VirusTotal, не подтверждает запуск и не устанавливает фактический ущерб на устройстве. Для проверки источника используется указанная ссылка; она не открывалась автоматически.",
+            "The SHA-256 match links the file to this specific public record. This is not a fresh CISA or VirusTotal scan and does not establish execution or actual impact on the device. The displayed source link was not opened automatically."
+        )
+    );
+    s
 }
 fn render_summary(
     l: Lang,
@@ -356,6 +516,7 @@ fn render_summary(
             ),
         }
     );
+    s.push_str(&signature_check_line(l, r));
     if let Some(id) = known_sample_id(&r.sha256) {
         let _ = writeln!(
             s,
@@ -363,58 +524,64 @@ fn render_summary(
             t("Идентификация файла", "File identity"),
             id.label()
         );
-        let _ = writeln!(
-            s,
-            "{}",
-            match id {
-                KnownSampleId::NacreInstaller => t(
-                    "Этот конкретный установщик Nacre ранее определён как похититель учётных данных. В ходе прежней проверки пакета отдельно обнаружен NacreVPN.exe (другой SHA-256), классифицированный как SalatStealer.",
-                    "This exact Nacre installer was previously classified as a credential stealer. Earlier package analysis separately identified NacreVPN.exe (a different SHA-256) as SalatStealer."
-                ),
-                KnownSampleId::NacreSalatStealer => t(
-                    "Эта отдельная запись NacreVPN.exe относится к ранее идентифицированному SalatStealer, семейству похитителей учётных данных.",
-                    "This distinct NacreVPN.exe record is the previously identified SalatStealer credential-stealer family."
-                ),
-                KnownSampleId::FakeClaude => t(
-                    "Этот конкретный неофициальный ClaudeApp.exe ранее определён как похититель учётных данных. В прежней проверке отдельно обнаружен его компонент llmai.exe с другим SHA-256.",
-                    "This exact unofficial ClaudeApp.exe was previously classified as a credential stealer. Earlier analysis separately identified its llmai.exe component with a different SHA-256."
-                ),
-                KnownSampleId::FakeClaudeComponent => t(
-                    "Этот конкретный llmai.exe ранее идентифицирован как компонент поддельного ClaudeApp из категории похитителей учётных данных.",
-                    "This exact llmai.exe was previously identified as a credential-stealer component of the fake ClaudeApp."
-                ),
+        if let KnownSampleId::PublicAdvisory(record) = id {
+            s.push_str(&public_signature_details(l, record));
+        } else {
+            let _ = writeln!(
+                s,
+                "{}",
+                match id {
+                    KnownSampleId::NacreInstaller => t(
+                        "Этот конкретный установщик Nacre ранее определён как похититель учётных данных. В ходе прежней проверки пакета отдельно обнаружен NacreVPN.exe (другой SHA-256), классифицированный как SalatStealer.",
+                        "This exact Nacre installer was previously classified as a credential stealer. Earlier package analysis separately identified NacreVPN.exe (a different SHA-256) as SalatStealer."
+                    ),
+                    KnownSampleId::NacreSalatStealer => t(
+                        "Эта отдельная запись NacreVPN.exe относится к ранее идентифицированному SalatStealer, семейству похитителей учётных данных.",
+                        "This distinct NacreVPN.exe record is the previously identified SalatStealer credential-stealer family."
+                    ),
+                    KnownSampleId::FakeClaude => t(
+                        "Этот конкретный неофициальный ClaudeApp.exe ранее определён как похититель учётных данных. В прежней проверке отдельно обнаружен его компонент llmai.exe с другим SHA-256.",
+                        "This exact unofficial ClaudeApp.exe was previously classified as a credential stealer. Earlier analysis separately identified its llmai.exe component with a different SHA-256."
+                    ),
+                    KnownSampleId::FakeClaudeComponent => t(
+                        "Этот конкретный llmai.exe ранее идентифицирован как компонент поддельного ClaudeApp из категории похитителей учётных данных.",
+                        "This exact llmai.exe was previously identified as a credential-stealer component of the fake ClaudeApp."
+                    ),
+                    KnownSampleId::PublicAdvisory(_) => "",
+                }
+            );
+            let _ = writeln!(
+                s,
+                "{}",
+                t(
+                    "Похититель учётных данных — вредоносная программа, предназначенная для сбора сохранённых паролей, данных входа и сессионных токенов. Это объяснение класса, а не доказательство того, что файл уже запускался или что данные были похищены.",
+                    "A credential stealer is malware designed to collect stored passwords, sign-in data and session tokens. This describes the class, not proof that this file ran or that data was stolen."
+                )
+            );
+            if let Some((detected, total)) = id.historical_detection_count() {
+                let _ = writeln!(
+                    s,
+                    "{}: {detected}/{total}. {}",
+                    t(
+                        "Историческая проверка VirusTotal этого SHA",
+                        "Historical VirusTotal check of this SHA"
+                    ),
+                    t(
+                        "Это ранее зафиксированные данные, не результат текущего запуска движков.",
+                        "Previously recorded data, not current engine scans."
+                    )
+                );
+                let _ = writeln!(
+                    s,
+                    "{}: https://www.virustotal.com/gui/file/{}",
+                    t(
+                        "Ссылка на запись (не запрашивалась автоматически)",
+                        "Record link (not automatically fetched)"
+                    ),
+                    r.sha256
+                );
             }
-        );
-        let _ = writeln!(
-            s,
-            "{}",
-            t(
-                "Похититель учётных данных — вредоносная программа, предназначенная для сбора сохранённых паролей, данных входа и сессионных токенов. Это объяснение класса, а не доказательство того, что файл уже запускался или что данные были похищены.",
-                "A credential stealer is malware designed to collect stored passwords, sign-in data and session tokens. This describes the class, not proof that this file ran or that data was stolen."
-            )
-        );
-        let (detected, total) = id.historical_detection_count();
-        let _ = writeln!(
-            s,
-            "{}: {detected}/{total}. {}",
-            t(
-                "Историческая проверка VirusTotal этого SHA",
-                "Historical VirusTotal check of this SHA"
-            ),
-            t(
-                "Это ранее зафиксированные данные, не результат текущего запуска движков.",
-                "Previously recorded data, not current engine scans."
-            )
-        );
-        let _ = writeln!(
-            s,
-            "{}: https://www.virustotal.com/gui/file/{}",
-            t(
-                "Ссылка на запись (не запрашивалась автоматически)",
-                "Record link (not automatically fetched)"
-            ),
-            r.sha256
-        );
+        }
     }
     if let Some(p) = matching_reputation(r, rep) {
         let red = p
@@ -432,7 +599,10 @@ fn render_summary(
                 "Подлинность импортированного JSON не проверена.",
                 "Imported JSON authenticity is unverified.",
             ),
-            Source::VirusTotal => t("Результаты исторические.", "Results are historical."),
+            Source::VirusTotal => t(
+                "Получена существующая запись по SHA-256; результаты исторические, новый скан не выполнялся.",
+                "Retrieved an existing SHA-256 record; results are historical, no new scan was performed.",
+            ),
         };
         let _ = writeln!(
             s,
@@ -655,6 +825,259 @@ pub fn render_indicators(l: Lang, r: &Report) -> String {
     s
 }
 
+/// Static instruction observations do not establish reachability or behavior.
+fn disassembly_findings(l: Lang, r: &Report, detailed: bool) -> String {
+    use crate::disasm::{DisasmStatus as D, FlowClass as F, StopReason as S};
+    let Some(report) = &r.disassembly else {
+        return String::new();
+    };
+    let t = |ru, en| l.t(ru, en);
+    let mut out = String::new();
+    if detailed {
+        let _ = writeln!(
+            out,
+            "\n{}",
+            t(
+                "СТАТИЧЕСКОЕ ДЕКОДИРОВАНИЕ ТОЧКИ ВХОДА",
+                "STATIC ENTRY-POINT DECODING"
+            )
+        );
+    }
+    let status = match report.status {
+        D::Available if report.instructions.is_empty() => t(
+            "окно получено, ни одной инструкции не декодировано",
+            "window available, no instruction decoded",
+        ),
+        D::Available => t(
+            "ограниченное окно инструкций декодировано",
+            "bounded instruction window decoded",
+        ),
+        D::UnsupportedArchitecture => t(
+            "архитектура или разрядность не поддерживается",
+            "architecture or bitness unsupported",
+        ),
+        D::EntryUnavailable => t(
+            "точка входа отсутствует или недоступна",
+            "entry point absent or unavailable",
+        ),
+        D::InvalidMapping => t(
+            "однозначное расположение в исполняемой секции не подтверждено",
+            "unambiguous executable-section mapping not confirmed",
+        ),
+        D::OutsidePrefix => t(
+            "точка входа вне проверенного префикса",
+            "entry point outside inspected prefix",
+        ),
+    };
+    let _ = writeln!(
+        out,
+        "{}: {status}.",
+        t("Локальный декодер инструкций", "Local instruction decoder")
+    );
+    if report.status == D::Available {
+        let stop = match report.stop {
+            Some(S::WindowEnd) => t("граница окна", "window boundary"),
+            Some(S::InstructionLimit) => t("лимит инструкций", "instruction limit"),
+            Some(S::TerminalTransfer) => t(
+                "завершающая передача управления",
+                "terminal control transfer",
+            ),
+            Some(S::InvalidInstruction) => t("некорректное кодирование", "invalid encoding"),
+            Some(S::TruncatedInstruction) => t("неполная инструкция", "truncated instruction"),
+            None => t("не подтверждена", "unconfirmed"),
+        };
+        let _ = writeln!(
+            out,
+            "{} / {} {}; {} {}. {}: {stop}.",
+            report.decoded_bytes,
+            report.window_bytes,
+            t("байт декодировано", "bytes decoded"),
+            report.instructions.len(),
+            t("инструкций", "instructions"),
+            t("Причина остановки", "Stop reason")
+        );
+        if detailed {
+            let _ = writeln!(
+                out,
+                "RVA 0x{:08X}; {}: {}; {}: {}",
+                report.entry_rva,
+                t("Смещение в файле", "File offset"),
+                report
+                    .file_offset
+                    .map(|v| format!("0x{v:X}"))
+                    .unwrap_or_else(|| t("недоступно", "unavailable").into()),
+                t("Разрядность", "Bitness"),
+                report.bitness.map(|v| v.to_string()).unwrap_or_else(|| t(
+                    "не подтверждена",
+                    "unconfirmed"
+                )
+                .into())
+            );
+            let _ = writeln!(
+                out,
+                "{}",
+                t(
+                    "RVA | Длина | Мнемоника | Тип управления",
+                    "RVA | Length | Mnemonic | Flow class"
+                )
+            );
+            for obs in report
+                .instructions
+                .iter()
+                .take(crate::disasm::MAX_INSTRUCTIONS)
+            {
+                let flow = match obs.flow {
+                    F::Sequential => t("последовательная", "sequential"),
+                    F::ConditionalBranch => t("условный переход", "conditional branch"),
+                    F::UnconditionalBranch => t("безусловный переход", "unconditional branch"),
+                    F::IndirectBranch => t("косвенный переход", "indirect branch"),
+                    F::Call => t("вызов", "call"),
+                    F::IndirectCall => t("косвенный вызов", "indirect call"),
+                    F::Return => t("возврат", "return"),
+                    F::Interrupt => t("прерывание", "interrupt"),
+                    F::Exception => t("исключение", "exception"),
+                    F::Transaction => t("транзакция", "transaction"),
+                };
+                let _ = writeln!(
+                    out,
+                    "0x{:08X} | {} | {} | {flow}",
+                    obs.rva, obs.length, obs.mnemonic
+                );
+            }
+        }
+    }
+    if report.executable_raw_sections > 0 {
+        let supplied = report
+            .section_samples
+            .iter()
+            .filter(|sample| sample.status == D::Available)
+            .count();
+        let _ = writeln!(
+            out,
+            "{}: {} / {}; {}: {}; {}: {}.",
+            t(
+                "Выборочные начала исполняемых секций",
+                "Sampled executable section starts"
+            ),
+            report.section_samples.len(),
+            report.executable_raw_sections,
+            t("окон доступно", "windows available"),
+            supplied,
+            t("пропущено по лимиту", "omitted by limit"),
+            report.section_samples_omitted
+        );
+        if detailed {
+            for sample in report
+                .section_samples
+                .iter()
+                .take(crate::disasm::MAX_SECTION_SAMPLES)
+            {
+                let status = match sample.status {
+                    D::Available if sample.instructions.is_empty() => {
+                        t("нет декодированных инструкций", "no decoded instruction")
+                    }
+                    D::Available => t("окно доступно", "window available"),
+                    D::UnsupportedArchitecture => {
+                        t("архитектура не поддерживается", "architecture unsupported")
+                    }
+                    D::EntryUnavailable | D::InvalidMapping => t(
+                        "однозначное отображение не подтверждено",
+                        "unambiguous mapping unconfirmed",
+                    ),
+                    D::OutsidePrefix => t("вне проверенного префикса", "outside inspected prefix"),
+                };
+                let _ = writeln!(
+                    out,
+                    "  {} | RVA 0x{:08X} | {} 0x{:X} | {status}",
+                    sample.section_name,
+                    sample.rva,
+                    t("смещение", "offset"),
+                    sample.file_offset
+                );
+                if sample.entry_reused {
+                    let _ = writeln!(
+                        out,
+                        "    {}",
+                        t(
+                            "Использовано то же окно точки входа, повторный список не приводится.",
+                            "Same entry-point window reused; duplicate listing omitted."
+                        )
+                    );
+                    continue;
+                }
+                if sample.status != D::Available {
+                    continue;
+                }
+                let stop = match sample.stop {
+                    Some(S::WindowEnd) => t("граница окна", "window boundary"),
+                    Some(S::InstructionLimit) => t("лимит инструкций", "instruction limit"),
+                    Some(S::TerminalTransfer) => t(
+                        "завершающая передача управления",
+                        "terminal control transfer",
+                    ),
+                    Some(S::InvalidInstruction) => {
+                        t("некорректное кодирование", "invalid encoding")
+                    }
+                    Some(S::TruncatedInstruction) => {
+                        t("неполная инструкция", "truncated instruction")
+                    }
+                    None => t("не подтверждена", "unconfirmed"),
+                };
+                let _ = writeln!(
+                    out,
+                    "    {} / {} {}; {} {}. {}: {stop}.",
+                    sample.decoded_bytes,
+                    sample.window_bytes,
+                    t("байт декодировано", "bytes decoded"),
+                    sample.instructions.len(),
+                    t("инструкций", "instructions"),
+                    t("Причина остановки", "Stop reason")
+                );
+                for obs in sample
+                    .instructions
+                    .iter()
+                    .take(crate::disasm::MAX_INSTRUCTIONS)
+                {
+                    let flow = match obs.flow {
+                        F::Sequential => t("последовательная", "sequential"),
+                        F::ConditionalBranch => t("условный переход", "conditional branch"),
+                        F::UnconditionalBranch => t("безусловный переход", "unconditional branch"),
+                        F::IndirectBranch => t("косвенный переход", "indirect branch"),
+                        F::Call => t("вызов", "call"),
+                        F::IndirectCall => t("косвенный вызов", "indirect call"),
+                        F::Return => t("возврат", "return"),
+                        F::Interrupt => t("прерывание", "interrupt"),
+                        F::Exception => t("исключение", "exception"),
+                        F::Transaction => t("транзакция", "transaction"),
+                    };
+                    let _ = writeln!(
+                        out,
+                        "    0x{:08X} | {} | {} | {flow}",
+                        obs.rva, obs.length, obs.mnemonic
+                    );
+                }
+            }
+        }
+        let _ = writeln!(
+            out,
+            "{}",
+            t(
+                "Окна могут перекрываться; суммы прочитанных байтов не отражают уникальную долю кода.",
+                "Windows may overlap; summed byte counts are not unique code coverage."
+            )
+        );
+    }
+    let _ = writeln!(
+        out,
+        "{}",
+        t(
+            "Только статическое последовательное декодирование (точка входа и до 8 начал секций, каждое окно до 256 байт / 64 инструкций). Переходы не прослеживались, код не запускался; распознанные байты могут оказаться данными. Это не восстановление исходного кода и не доказательство поведения.",
+            "Static sequential decoding only (entry point and up to 8 section starts; each window up to 256 bytes / 64 instructions). Branches were not followed and code was not executed; decoded bytes may be data. This is not source-code recovery or proof of behavior."
+        )
+    );
+    out
+}
+
 /// Local report reference derived from the recorded hash prefix and analysis
 /// timestamp. It is an identifier, not a signature, certification or registry ID.
 fn report_preamble(l: Lang, r: &Report) -> String {
@@ -745,6 +1168,7 @@ pub fn render_overview(
             ),
         }
     );
+    s.push_str(&signature_check_line(l, r));
     if let Some(id) = known_sample_id(&r.sha256) {
         let _ = writeln!(
             s,
@@ -752,46 +1176,52 @@ pub fn render_overview(
             t("Известный образец", "Known sample"),
             id.label()
         );
-        let _ = writeln!(
-            s,
-            "{}",
-            match id {
-                KnownSampleId::NacreInstaller => t(
-                    "В прежней проверке пакета был отдельно найден NacreVPN.exe (SalatStealer, другой SHA-256).",
-                    "Earlier package analysis separately identified NacreVPN.exe (SalatStealer, a different SHA-256)."
-                ),
-                KnownSampleId::NacreSalatStealer => t(
-                    "SalatStealer: ранее идентифицированное семейство похитителей учётных данных.",
-                    "SalatStealer: a previously identified credential-stealer family."
-                ),
-                KnownSampleId::FakeClaude => t(
-                    "Поддельный ClaudeApp; ранее отдельно найден его компонент llmai.exe с другим SHA-256.",
-                    "Fake ClaudeApp; earlier analysis separately identified its llmai.exe component with a different SHA-256."
-                ),
-                KnownSampleId::FakeClaudeComponent => t(
-                    "llmai.exe: ранее идентифицированный компонент поддельного ClaudeApp.",
-                    "llmai.exe: a previously identified component of the fake ClaudeApp."
-                ),
+        if let KnownSampleId::PublicAdvisory(record) = id {
+            s.push_str(&public_signature_details(l, record));
+        } else {
+            let _ = writeln!(
+                s,
+                "{}",
+                match id {
+                    KnownSampleId::NacreInstaller => t(
+                        "В прежней проверке пакета был отдельно найден NacreVPN.exe (SalatStealer, другой SHA-256).",
+                        "Earlier package analysis separately identified NacreVPN.exe (SalatStealer, a different SHA-256)."
+                    ),
+                    KnownSampleId::NacreSalatStealer => t(
+                        "SalatStealer: ранее идентифицированное семейство похитителей учётных данных.",
+                        "SalatStealer: a previously identified credential-stealer family."
+                    ),
+                    KnownSampleId::FakeClaude => t(
+                        "Поддельный ClaudeApp; ранее отдельно найден его компонент llmai.exe с другим SHA-256.",
+                        "Fake ClaudeApp; earlier analysis separately identified its llmai.exe component with a different SHA-256."
+                    ),
+                    KnownSampleId::FakeClaudeComponent => t(
+                        "llmai.exe: ранее идентифицированный компонент поддельного ClaudeApp.",
+                        "llmai.exe: a previously identified component of the fake ClaudeApp."
+                    ),
+                    KnownSampleId::PublicAdvisory(_) => "",
+                }
+            );
+            let _ = writeln!(
+                s,
+                "{}",
+                t(
+                    "Похитители учётных данных могут собирать сохранённые пароли и сессионные токены. Это не доказательство запуска или утечки.",
+                    "Credential stealers may collect stored passwords and session tokens. This is not proof of execution or data theft."
+                )
+            );
+            if let Some((n, total)) = id.historical_detection_count() {
+                let _ = writeln!(
+                    s,
+                    "{}: {n}/{total} ({})",
+                    t(
+                        "Предыдущая проверка VirusTotal",
+                        "Previous VirusTotal check"
+                    ),
+                    t("история, не текущий скан", "historical, not a fresh scan")
+                );
             }
-        );
-        let _ = writeln!(
-            s,
-            "{}",
-            t(
-                "Похитители учётных данных могут собирать сохранённые пароли и сессионные токены. Это не доказательство запуска или утечки.",
-                "Credential stealers may collect stored passwords and session tokens. This is not proof of execution or data theft."
-            )
-        );
-        let (n, total) = id.historical_detection_count();
-        let _ = writeln!(
-            s,
-            "{}: {n}/{total} ({})",
-            t(
-                "Предыдущая проверка VirusTotal",
-                "Previous VirusTotal check"
-            ),
-            t("история, не текущий скан", "historical, not a fresh scan")
-        );
+        }
     }
     let not_requested = t("Проверка не запрошена", "Scan not requested");
     let unavailable = t(
@@ -1024,6 +1454,7 @@ pub fn render_overview(
     }
     s.push_str(&filename_findings(l, r));
     s.push_str(&pe_metadata_limit_findings(l, r));
+    s.push_str(&disassembly_findings(l, r, false));
     if let Some(pe) = &r.pe {
         if !matches!(
             pe.entry_point_status,
@@ -1963,6 +2394,7 @@ pub fn render(
             );
         }
     }
+    s.push_str(&disassembly_findings(l, r, true));
     if let Some(zip) = &r.zip_inventory {
         let status = match zip.status {
             ZipStatus::Complete => t(
@@ -2150,6 +2582,188 @@ mod tests {
         r.sha256 = hash.into();
         r.known_sample = crate::analysis::known_sample(hash);
         r
+    }
+    #[test]
+    fn public_signature_provenance_and_no_fabricated_av_count() {
+        let digest = "0b5b31af5956158bfbd14f6cbf4f1bca23c5d16a40dbf3758f3289146c565f43";
+        let r = report_with_hash(digest);
+        assert!(matches!(
+            known_sample_id(digest),
+            Some(KnownSampleId::PublicAdvisory(_))
+        ));
+        assert_eq!(
+            known_sample_id(digest)
+                .unwrap()
+                .historical_detection_count(),
+            None
+        );
+        for l in [Lang::Ru, Lang::En] {
+            for text in [
+                render(
+                    l,
+                    &r,
+                    None,
+                    Defender::NotRun,
+                    Clam::NotRun,
+                    Eset::NotRun,
+                    DrWeb::NotRun,
+                ),
+                render_overview(
+                    l,
+                    &r,
+                    None,
+                    Defender::NotRun,
+                    Clam::NotRun,
+                    Eset::NotRun,
+                    DrWeb::NotRun,
+                ),
+            ] {
+                assert!(text.contains(EvidenceLevel::KnownSample.headline(l)));
+                assert!(
+                    text.contains("Akira")
+                        && text.contains("AA24-109A")
+                        && text.contains("2024-04-18")
+                );
+                assert!(text.contains("https://www.cisa.gov/sites/default/files/2024-04/aa24-109a-stopransomware-akira-ransomware_2.pdf"));
+                assert!(!text.contains("42/70") && !text.contains("46/70"));
+                assert!(!text.contains(l.t(
+                    "Историческая проверка VirusTotal этого SHA",
+                    "Historical VirusTotal check of this SHA"
+                )));
+                assert!(!text.contains(l.t(
+                    "Похитители учётных данных могут",
+                    "Credential stealers may collect"
+                )));
+                assert!(
+                    text.contains(l.t("это не новый скан", "not a fresh CISA or VirusTotal scan"))
+                        || text.contains(
+                            l.t("Это не новый скан", "not a fresh CISA or VirusTotal scan")
+                        )
+                );
+            }
+            let db = describe_database(l);
+            assert!(db.contains("2026.12.31.2") && db.contains("100") && db.contains("96"));
+            let harmless = harmless_report();
+            let brief = render_overview(
+                l,
+                &harmless,
+                None,
+                Defender::NotRun,
+                Clam::NotRun,
+                Eset::NotRun,
+                DrWeb::NotRun,
+            );
+            assert!(brief.contains(l.t("совпадения нет", "no match")));
+            assert!(brief.contains(l.t(
+                "отсутствие совпадения не подтверждает безопасность",
+                "no match does not establish safety"
+            )));
+            assert_eq!(
+                assessment_level(
+                    &harmless,
+                    None,
+                    Defender::NotRun,
+                    Clam::NotRun,
+                    Eset::NotRun,
+                    DrWeb::NotRun
+                ),
+                EvidenceLevel::Insufficient
+            );
+        }
+    }
+    #[test]
+    fn disassembly_overview_reports_limits_and_full_lists_observations() {
+        // Synthetic evidence from ordinary static x86 instruction names only.
+        let mut r = harmless_report();
+        use crate::disasm::{
+            DisasmReport, DisasmStatus, FlowClass, InstructionObservation, SectionSample,
+            StopReason,
+        };
+        let entry = InstructionObservation {
+            rva: 0x1000,
+            length: 1,
+            mnemonic: "ret".into(),
+            flow: FlowClass::Return,
+        };
+        let section = InstructionObservation {
+            rva: 0x2000,
+            length: 1,
+            mnemonic: "nop".into(),
+            flow: FlowClass::Sequential,
+        };
+        r.disassembly = Some(DisasmReport {
+            status: DisasmStatus::Available,
+            bitness: Some(64),
+            entry_rva: 0x1000,
+            file_offset: Some(0x200),
+            window_bytes: 256,
+            decoded_bytes: 1,
+            instructions: vec![entry.clone()],
+            stop: Some(StopReason::TerminalTransfer),
+            executable_raw_sections: 3,
+            section_samples_omitted: 1,
+            section_samples: vec![
+                SectionSample {
+                    section_name: ".text".into(),
+                    rva: 0x1000,
+                    file_offset: 0x200,
+                    status: DisasmStatus::Available,
+                    window_bytes: 256,
+                    decoded_bytes: 1,
+                    instructions: vec![entry],
+                    stop: Some(StopReason::TerminalTransfer),
+                    entry_reused: true,
+                },
+                SectionSample {
+                    section_name: ".code".into(),
+                    rva: 0x2000,
+                    file_offset: 0x400,
+                    status: DisasmStatus::Available,
+                    window_bytes: 1,
+                    decoded_bytes: 1,
+                    instructions: vec![section],
+                    stop: Some(StopReason::WindowEnd),
+                    entry_reused: false,
+                },
+            ],
+        });
+        for l in [Lang::Ru, Lang::En] {
+            let brief = render_overview(
+                l,
+                &r,
+                None,
+                Defender::NotRun,
+                Clam::NotRun,
+                Eset::NotRun,
+                DrWeb::NotRun,
+            );
+            let full = render(
+                l,
+                &r,
+                None,
+                Defender::NotRun,
+                Clam::NotRun,
+                Eset::NotRun,
+                DrWeb::NotRun,
+            );
+            assert!(brief.contains(l.t("пропущено по лимиту: 1", "omitted by limit: 1")));
+            assert!(!brief.contains("0x00001000 | 1 | ret"));
+            assert!(full.contains("0x00001000 | 1 | ret") && full.contains("0x00002000 | 1 | nop"));
+            assert_eq!(full.matches("0x00001000 | 1 | ret").count(), 1);
+            assert!(full.contains(l.t("Окна могут перекрываться", "Windows may overlap")));
+            assert!(full.contains(l.t("код не запускался", "code was not executed")));
+            assert_eq!(
+                assessment_level(
+                    &r,
+                    None,
+                    Defender::NotRun,
+                    Clam::NotRun,
+                    Eset::NotRun,
+                    DrWeb::NotRun
+                ),
+                EvidenceLevel::Insufficient
+            );
+        }
     }
     #[test]
     fn pe_table_limits_visible_without_changing_detection_hierarchy() {
