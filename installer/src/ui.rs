@@ -56,6 +56,7 @@ const OLD8: usize = 26;
 const OLD9: usize = 27;
 const CLAMAV_HELP: usize = 28;
 const OLD10: usize = 29;
+const OLD11: usize = 30;
 const BACK: usize = 18;
 const NEXT: usize = 19;
 const EXIT: usize = 20;
@@ -100,7 +101,7 @@ struct Wizard {
     target: PathBuf,
     old: Vec<Old>,
     old_rx: Option<mpsc::Receiver<Vec<Old>>>,
-    remove: [bool; 10],
+    remove: [bool; 11],
     old_check_failed: bool,
     shown_page: Page,
     transition: Instant,
@@ -474,7 +475,7 @@ fn create(l: Lang) {
             SetProcessDPIAware();
         }
         let module = GetModuleHandleW(null());
-        let class = wide("FractureNativeSetup060");
+        let class = wide("FractureNativeSetup061");
         let mut wc: WNDCLASSW = std::mem::zeroed();
         wc.hInstance = module;
         wc.lpfnWndProc = Some(wnd);
@@ -488,7 +489,7 @@ fn create(l: Lang) {
         let hwnd = CreateWindowExW(
             0,
             class.as_ptr(),
-            wide("FRACTURE Setup — 0.6.0").as_ptr(),
+            wide("FRACTURE Setup — 0.6.1").as_ptr(),
             WINDOW_STYLE,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -553,7 +554,7 @@ fn create(l: Lang) {
             target: initial,
             old: Vec::new(),
             old_rx,
-            remove: [false; 10],
+            remove: [false; 11],
             old_check_failed,
             shown_page: Page::Welcome,
             transition: Instant::now(),
@@ -585,6 +586,7 @@ fn create(l: Lang) {
             OLD8,
             OLD9,
             OLD10,
+            OLD11,
             CLAMAV_HELP,
             BACK,
             NEXT,
@@ -769,7 +771,7 @@ impl Wizard {
             CLAMAV_HELP => self.t("Подключение ClamAV", "Connect ClamAV"),
             DESKTOP => self.t("Рабочий стол", "Desktop shortcut"),
             START => self.t("Меню Пуск", "Start menu shortcut"),
-            OLD1 | OLD2 | OLD3 | OLD4 | OLD5 | OLD6 | OLD7 | OLD8 | OLD9 | OLD10 => {
+            OLD1 | OLD2 | OLD3 | OLD4 | OLD5 | OLD6 | OLD7 | OLD8 | OLD9 | OLD10 | OLD11 => {
                 self.t("Удалить потом", "Remove after install")
             }
             BACK => self.t("Назад", "Back"),
@@ -799,7 +801,8 @@ impl Wizard {
                 (DESKTOP, Page::Options) => Some((250, 188, 292, 46)),
                 (START, Page::Options) => Some((554, 188, 312, 46)),
                 (
-                    id @ (OLD1 | OLD2 | OLD3 | OLD4 | OLD5 | OLD6 | OLD7 | OLD8 | OLD9 | OLD10),
+                    id @ (OLD1 | OLD2 | OLD3 | OLD4 | OLD5 | OLD6 | OLD7 | OLD8 | OLD9 | OLD10
+                    | OLD11),
                     Page::Options,
                 ) => {
                     let i = match id {
@@ -812,7 +815,8 @@ impl Wizard {
                         OLD7 => 6,
                         OLD8 => 7,
                         OLD9 => 8,
-                        _ => 9,
+                        OLD10 => 9,
+                        _ => 10,
                     };
                     if self.old.get(i).is_some_and(Old::removable) {
                         prior_card_geometry(self.old.len(), i)
@@ -872,6 +876,7 @@ impl Wizard {
             OLD8 => self.remove[7],
             OLD9 => self.remove[8],
             OLD10 => self.remove[9],
+            OLD11 => self.remove[10],
             _ => false,
         }
     }
@@ -895,6 +900,7 @@ impl Wizard {
                 | OLD8
                 | OLD9
                 | OLD10
+                | OLD11
         );
         let primary = id == NEXT;
         let pressed = p.itemState & ODS_SELECTED != 0;
@@ -1255,8 +1261,8 @@ impl Wizard {
                     WHITE,
                     DT_WORDBREAK | DT_END_ELLIPSIS,
                 );
-                self.label(dc,self.ui.small,self.t("Через «Обзор» выбери приватную папку. В ней будет создан отдельный каталог FRACTURE-v060. Старые папки не меняются.",
-                    "Browse to a private folder. Setup will create a separate FRACTURE-v060 directory there. Older folders are untouched."),248,348,863,416,DIM,DT_WORDBREAK);
+                self.label(dc,self.ui.small,self.t("Через «Обзор» выбери приватную папку. В ней будет создан отдельный каталог FRACTURE-v061. Старые папки не меняются.",
+                    "Browse to a private folder. Setup will create a separate FRACTURE-v061 directory there. Older folders are untouched."),248,348,863,416,DIM,DT_WORDBREAK);
                 self.label(
                     dc,
                     self.ui.bold,
@@ -1329,7 +1335,7 @@ impl Wizard {
                         DT_WORDBREAK,
                     );
                 }
-                for (i, old) in self.old.iter().take(10).enumerate() {
+                for (i, old) in self.old.iter().take(11).enumerate() {
                     let Some(card) = prior_card_geometry(self.old.len(), i) else {
                         break;
                     };
@@ -1468,9 +1474,9 @@ impl Wizard {
                 }
                 self.label(dc,self.ui.small,if self.old.iter().any(|o|prior_registration_is_protected(o.key)){
                     if self.old.len() >= 9 {
-                        self.t("0.4–0.5.6 сохранены для отката. Пути сохранённых версий скрыты в компактном списке.","0.4–0.5.6 kept for rollback. Paths of protected releases omitted in compact view.")
+                        self.t("0.4–0.6.0 сохранены для отката. Пути сохранённых версий скрыты в компактном списке.","0.4–0.6.0 kept for rollback. Paths of protected releases omitted in compact view.")
                     } else {
-                        self.t("Найденные версии 0.4–0.5.6 сохранены для отката. При необходимости удали их вручную через «Приложения» Windows.","Detected versions 0.4–0.5.6 are kept for rollback. If needed, remove their own entries through Windows Apps.")
+                        self.t("Найденные версии 0.4–0.6.0 сохранены для отката. При необходимости удали их вручную через «Приложения» Windows.","Detected versions 0.4–0.6.0 are kept for rollback. If needed, remove their own entries through Windows Apps.")
                     }
                 }else{self.t("Старые версии сохраняются, если их не выбрать. Личные данные не удаляются.","Previous versions remain unless selected. Personal data is not removed.")},248,492,865,529,DIM,DT_WORDBREAK);
             }
@@ -1685,10 +1691,11 @@ impl Wizard {
                 self.label(
                     dc,
                     self.ui.small,
-                    self.t(
-                        "Запусти FRACTURE из выбранного ярлыка или папки установки.",
-                        "Open FRACTURE from your chosen shortcut or the installation folder.",
-                    ),
+                    if self.outcome.as_ref().is_some_and(|o| o.old_left > 0) {
+                        self.t("FRACTURE установлена. Прежние файлы остались; сначала проверь журнал восстановления, не удаляй его.", "FRACTURE installed. Previous files were retained: review the recovery journal; do not delete it.")
+                    } else {
+                        self.t("Запусти FRACTURE из ярлыка или папки. Для ClamAV открой инструкцию ниже.", "Open FRACTURE from the shortcut or folder. For ClamAV, see the guide below.")
+                    },
                     248,
                     439,
                     860,
@@ -1860,7 +1867,7 @@ impl Wizard {
                 Ok(old) => {
                     self.old = old;
                     self.old_rx = None;
-                    self.remove = [false; 10];
+                    self.remove = [false; 11];
                     self.layout();
                 }
                 Err(mpsc::TryRecvError::Disconnected) => {
@@ -1922,8 +1929,8 @@ impl Wizard {
             EN => self.l = Lang::En,
             CLAMAV_HELP if matches!(self.page, Page::Welcome | Page::Review | Page::Done) => {
                 msg(self.ui.hwnd, "FRACTURE · ClamAV", self.t(
-                    "Встроенные проверки готовы без ClamAV. Внешний ClamAV устанавливается отдельно и только по твоему желанию.\n\nhttps://www.clamav.net/downloads\n\nПосле установки FRACTURE в её папке появятся CLAMAV-SETUP.md и ClamAV-Download.ps1. Инструкция содержит проверенную официальную ссылку, SHA-256 и настройку FreshClam. Помощник скачивает только после подтверждения; ничего не запускает.\n\nSetup не подключается к сети, не устанавливает сторонние антивирусы и не отключает Defender.",
-                    "Built-in checks work without ClamAV. Connect external ClamAV only if you choose.\n\nhttps://www.clamav.net/downloads\n\nFRACTURE installs CLAMAV-SETUP.md and ClamAV-Download.ps1 with verified official links, SHA-256 and FreshClam setup. The optional helper downloads only after confirmation and never runs the MSI.\n\nSetup stays offline, does not install third-party engines, and does not disable Defender."
+                    "Встроенные проверки готовы без ClamAV. Внешний ClamAV устанавливается отдельно и только по твоему желанию.\n\nhttps://www.clamav.net/downloads\n\nПосле установки FRACTURE в её папке появятся CLAMAV-SETUP.md и ClamAV-Download.ps1. Инструкция содержит проверенную официальную ссылку, SHA-256 и настройку FreshClam. В обычном PowerShell запусти .\\ClamAV-Download.ps1 без параметров для справки; -Download скачивает после подтверждения, -VerifyFolder проверяет скачанные файлы офлайн. Ничего не запускается.\n\nSetup не подключается к сети, не устанавливает сторонние антивирусы и не отключает Defender.",
+                    "Built-in checks work without ClamAV. Connect external ClamAV only if you choose.\n\nhttps://www.clamav.net/downloads\n\nFRACTURE installs CLAMAV-SETUP.md and ClamAV-Download.ps1 with verified official links, SHA-256 and FreshClam setup. In ordinary PowerShell run .\\ClamAV-Download.ps1 without arguments for help; -Download asks before downloading, -VerifyFolder checks already downloaded files offline. It never starts the MSI.\n\nSetup stays offline, does not install third-party engines, and does not disable Defender."
                 ), MB_OK | MB_ICONINFORMATION);
             }
             BROWSE if self.page == Page::Location => {
@@ -1943,7 +1950,7 @@ impl Wizard {
             }
             DESKTOP if self.page == Page::Options => self.desktop = !self.desktop,
             START if self.page == Page::Options => self.start = !self.start,
-            OLD1 | OLD2 | OLD3 | OLD4 | OLD5 | OLD6 | OLD7 | OLD8 | OLD9 | OLD10
+            OLD1 | OLD2 | OLD3 | OLD4 | OLD5 | OLD6 | OLD7 | OLD8 | OLD9 | OLD10 | OLD11
                 if self.page == Page::Options =>
             {
                 let i = match id {
@@ -1956,7 +1963,8 @@ impl Wizard {
                     OLD7 => 6,
                     OLD8 => 7,
                     OLD9 => 8,
-                    _ => 9,
+                    OLD10 => 9,
+                    _ => 10,
                 };
                 if self.old.get(i).is_some_and(Old::removable) {
                     self.remove[i] = !self.remove[i];

@@ -2,8 +2,8 @@
 102 ICON "assets/fracture-mark-black.ico"
 1 24 "assets/setup.manifest"
 1 VERSIONINFO
-FILEVERSION 0,6,0,0
-PRODUCTVERSION 0,6,0,0
+FILEVERSION 0,6,1,0
+PRODUCTVERSION 0,6,1,0
 FILEOS 0x40004
 FILETYPE 0x1
 BEGIN
@@ -13,10 +13,10 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "Odium"
             VALUE "FileDescription", "FRACTURE Native Setup"
-            VALUE "FileVersion", "0.6.0"
+            VALUE "FileVersion", "0.6.1"
             VALUE "InternalName", "FRACTURE Setup"
             VALUE "ProductName", "FRACTURE"
-            VALUE "ProductVersion", "0.6.0"
+            VALUE "ProductVersion", "0.6.1"
         END
     END
     BLOCK "VarFileInfo"

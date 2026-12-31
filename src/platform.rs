@@ -69,7 +69,7 @@ fn known(id: &GUID) -> io::Result<PathBuf> {
     Ok(v)
 }
 fn home_dir() -> io::Result<PathBuf> {
-    Ok(known(&FOLDERID_LocalAppData)?.join("OdiumFileGuard-v060"))
+    Ok(known(&FOLDERID_LocalAppData)?.join("OdiumFileGuard-v061"))
 }
 fn read_language_file(path: &Path) -> Option<Lang> {
     let file = paths::open_local_file(path).ok()?;
@@ -85,7 +85,7 @@ pub fn read_language() -> Option<Lang> {
             return Some(l);
         }
     }
-    // The v0.6.0 marker is independent of previous versions' language choices.
+    // The v0.6.1 marker is independent of previous versions' language choices.
     read_language_file(
         &std::env::current_exe()
             .ok()?
@@ -685,6 +685,43 @@ pub fn scan_av(
     progress(av::Progress::DrWebDone(w));
     (d, c, e, w)
 }
+/// Native Explorer multi-selection. The entire selection is rejected if
+/// malformed or over the eight-file cap; never silently truncate.
+pub fn choose_files(owner: HWND, l: Lang) -> io::Result<Option<Vec<PathBuf>>> {
+    use windows_sys::Win32::UI::Controls::Dialogs::*;
+    let mut buffer = vec![0u16; paths::PICKER_BUFFER_UNITS];
+    let filter = wide("All files\0*.*\0\0");
+    let title = wide(l.t(
+        "Выбрать от 1 до 8 файлов для статической проверки",
+        "Select 1–8 files for static inspection",
+    ));
+    let mut spec: OPENFILENAMEW = unsafe { std::mem::zeroed() };
+    spec.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
+    spec.hwndOwner = owner;
+    spec.lpstrFilter = filter.as_ptr();
+    spec.lpstrFile = buffer.as_mut_ptr();
+    spec.nMaxFile = buffer.len() as u32;
+    spec.lpstrTitle = title.as_ptr();
+    spec.Flags = OFN_EXPLORER
+        | OFN_NOCHANGEDIR
+        | OFN_NODEREFERENCELINKS
+        | OFN_PATHMUSTEXIST
+        | OFN_FILEMUSTEXIST
+        | OFN_ALLOWMULTISELECT
+        | OFN_DONTADDTORECENT;
+    if unsafe { GetOpenFileNameW(&mut spec) } == 0 {
+        let code = unsafe { CommDlgExtendedError() };
+        if code == 0 {
+            return Ok(None);
+        }
+        return Err(io::Error::other(format!(
+            "Windows file picker error 0x{code:04x}"
+        )));
+    }
+    paths::parse_multi_select(&buffer)
+        .map(|names| Some(names.into_iter().map(PathBuf::from).collect()))
+}
+
 pub fn choose_file(owner: HWND, save: bool, json: bool, l: Lang) -> Option<PathBuf> {
     use windows_sys::Win32::UI::Controls::Dialogs::*;
     let mut buf = [0u16; 32768];
@@ -710,7 +747,11 @@ pub fn choose_file(owner: HWND, save: bool, json: bool, l: Lang) -> Option<PathB
     spec.lpstrFile = buf.as_mut_ptr();
     spec.nMaxFile = buf.len() as u32;
     spec.lpstrTitle = title.as_ptr();
-    spec.Flags = OFN_EXPLORER | OFN_NOCHANGEDIR | OFN_NODEREFERENCELINKS | OFN_PATHMUSTEXIST;
+    spec.Flags = OFN_EXPLORER
+        | OFN_NOCHANGEDIR
+        | OFN_NODEREFERENCELINKS
+        | OFN_PATHMUSTEXIST
+        | OFN_DONTADDTORECENT;
     if save {
         spec.lpstrDefExt = def.as_ptr();
         // The report API refuses replacement. A unique suggested name avoids

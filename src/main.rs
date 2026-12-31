@@ -26,6 +26,130 @@ fn validate_output_name(out: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Write only a new, explicitly selected JSON report. The Windows path
+/// guard rejects reparse points, ADS and non-local devices.
+fn write_json_report(out: &Path, report: &[u8]) -> io::Result<()> {
+    use std::io::Write;
+    let valid = out.file_name().and_then(OsStr::to_str).is_some_and(|name| {
+        !name.chars().any(char::is_control) && name.to_ascii_lowercase().ends_with(".json")
+    });
+    if !valid {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Output must be a new .json file",
+        ));
+    }
+    #[cfg(windows)]
+    let mut dest = odium_fileguard::paths::create_local_file(out)?;
+    #[cfg(not(windows))]
+    let mut dest = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(out)?;
+    dest.write_all(report)?;
+    dest.flush()?;
+    dest.sync_all()
+}
+
+/// Versioned, locale-neutral machine-readable local static analysis.
+/// No external scanners, reputation lookup, dynamic execution or safety verdict.
+fn static_json(path: &Path, out: &Path) -> io::Result<()> {
+    if !out.file_name().and_then(OsStr::to_str).is_some_and(|name| {
+        !name.chars().any(char::is_control) && name.to_ascii_lowercase().ends_with(".json")
+    }) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Output must be a new .json file",
+        ));
+    }
+    let r = analysis::inspect(path)?;
+    let db = odium_fileguard::signatures::catalog()
+        .map_err(|_| io::Error::other("Invalid local catalog"))?;
+    let exact_match = r.known_sample.is_some();
+    let local_advisory = odium_fileguard::signatures::lookup(&r.sha256)
+        .map_err(|_| io::Error::other("Invalid local catalog"))?;
+    let doc = serde_json::json!({
+        "schema_version": 1,
+        "application": "FRACTURE",
+        "application_version": env!("CARGO_PKG_VERSION"),
+        "analysis_mode": "static_only",
+        "execution": "not_performed",
+        "external_scanners": "not_requested",
+        "external_reputation": "not_requested",
+        "safety_verdict": "not_established",
+        "catalog_version": db.version(),
+        "catalog_public_record_count": db.count(),
+        "exact_known_sha256_match": exact_match,
+        "public_advisory": local_advisory,
+        "limitations": [
+            "Exact hash match is one indicator; absence of a match does not establish safety.",
+            "Structural, lexical and instruction observations are bounded and are not runtime behavior.",
+            "No sample was loaded as code, executed, extracted or uploaded."
+        ],
+        "report": r
+    });
+    let mut bytes = serde_json::to_vec_pretty(&doc).map_err(io::Error::other)?;
+    bytes.push(b'\n');
+    // Keep output size explicit and bounded even with new evidence fields.
+    if bytes.len() > 2 * 1024 * 1024 {
+        return Err(io::Error::other("JSON report exceeds its 2 MiB limit"));
+    }
+    write_json_report(out, &bytes)
+}
+
+/// Offline exact integrity verification. Read only file bytes; do not invoke
+/// format parsers, third-party scanners, systems or a network. Expected digest
+/// is supplied explicitly and must come from a trusted source.
+fn verify_hash(path: &Path, expected: &str, out: &Path, l: Lang) -> io::Result<bool> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    validate_output_name(out)?;
+    if !odium_fileguard::reputation::is_sha256(expected) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Expected SHA-256 must have 64 hexadecimal digits",
+        ));
+    }
+    let mut f = analysis::open_input(path)?;
+    let initial = f.metadata()?;
+    let modified = initial.modified()?;
+    let mut total = 0u64;
+    let mut digest = Sha256::new();
+    let mut buffer = vec![0u8; 64 * 1024];
+    loop {
+        let n = f.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        total = total
+            .checked_add(n as u64)
+            .ok_or_else(|| io::Error::other("File size overflow"))?;
+        if total > analysis::MAX_FILE {
+            return Err(io::Error::other("File exceeds the 256 MiB limit"));
+        }
+        digest.update(&buffer[..n]);
+    }
+    let after = f.metadata()?;
+    if total != initial.len() || after.len() != total || after.modified()? != modified {
+        return Err(io::Error::other("File changed while hashing"));
+    }
+    let actual = format!("{:x}", digest.finalize());
+    let expected = expected.to_ascii_lowercase();
+    let matched = actual == expected;
+    let filename =
+        analysis::sanitize_display(&path.file_name().unwrap_or_default().to_string_lossy(), 160);
+    let report=format!("{} · FRACTURE {}\n{}: {}\n{}: {}\n{}: {}\n{}: {}\n\n{}\n{}",
+        l.t("ПРОВЕРКА ЦЕЛОСТНОСТИ SHA-256", "SHA-256 INTEGRITY CHECK"),
+        env!("CARGO_PKG_VERSION"),l.t("Файл","File"),filename,
+        l.t("Байт","Bytes"), total,l.t("Ожидаемый SHA-256","Expected SHA-256"),expected,
+        l.t("Фактический SHA-256","Actual SHA-256"),actual,
+        if matched {l.t("Хеши совпали.","Hashes match.")} else {l.t("Хеши НЕ совпали. Не запускайте этот файл.","Hashes DO NOT match. Do not run this file.")},
+        l.t("Только целостность относительно указанного хеша; источник хеша, издатель и безопасность не подтверждены. Файл не запускался.",
+            "Integrity only relative to the supplied hash; hash provenance, publisher and safety are not attested. File was not executed."));
+    write_report(out, &report)?;
+    Ok(matched)
+}
+
 fn write_report(out: &Path, report: &str) -> io::Result<()> {
     use std::io::Write;
     validate_output_name(out)?;
@@ -102,7 +226,7 @@ fn vendor_report(path: &Path, out: &Path, l: Lang) -> io::Result<()> {
 /// Explicit batch of regular local files; no folder traversal, wildcard
 /// expansion, archive extraction, external scanner or execution. Every
 /// successfully analyzed object receives its own full report.
-const MAX_BATCH: usize = 8;
+const MAX_BATCH: usize = odium_fileguard::paths::MAX_BATCH_FILES;
 
 fn multiple_report(paths: &[std::ffi::OsString], out: &Path, l: Lang) -> io::Result<bool> {
     use std::fmt::Write;
@@ -415,6 +539,35 @@ fn main() {
         }
         return;
     }
+    if args.len() == 3 && args[0] == "--inspect-json" {
+        if let Err(e) = static_json(Path::new(&args[1]), Path::new(&args[2])) {
+            eprintln!("{e}");
+            std::process::exit(2);
+        }
+        return;
+    }
+    if args.len() == 5 && args[0] == "--verify-hash" {
+        let result = args[4]
+            .to_str()
+            .and_then(Lang::parse)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Use en or ru"))
+            .and_then(|l| {
+                args[2]
+                    .to_str()
+                    .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Invalid SHA-256"))
+                    .and_then(|expected| {
+                        verify_hash(Path::new(&args[1]), expected, Path::new(&args[3]), l)
+                    })
+            });
+        match result {
+            Ok(true) => return,
+            Ok(false) => std::process::exit(3),
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(2);
+            }
+        }
+    }
     if args.len() == 4 && args[0] == "--inspect" {
         let result = args[3]
             .to_str()
@@ -477,7 +630,7 @@ fn main() {
     }
     if args.len() == 1 && args[0] == OsStr::new("--help") {
         println!(
-            "FRACTURE: --inspect <input> <new-output.txt> <en|ru>\nFRACTURE: --inspect-av <input> <new-output.txt> <en|ru> --consent-vendor-policy\nFRACTURE: --engines <new-output.txt> <en|ru>\nFRACTURE: --engine-trust <new-output.txt> <en|ru>\nFRACTURE: --lab-status <new-output.txt> <en|ru>\nFRACTURE: --signatures <new-output.txt> <en|ru>\nFRACTURE: --self-test <new-output.txt> <en|ru>\nFRACTURE: --inspect-many <new-output.txt> <en|ru> <file1> [file2 ... file8]"
+            "FRACTURE: --inspect <input> <new-output.txt> <en|ru>\nFRACTURE: --inspect-json <input> <new-output.json>\nFRACTURE: --verify-hash <input> <expected-sha256> <new-output.txt> <en|ru>\nFRACTURE: --inspect-av <input> <new-output.txt> <en|ru> --consent-vendor-policy\nFRACTURE: --engines <new-output.txt> <en|ru>\nFRACTURE: --engine-trust <new-output.txt> <en|ru>\nFRACTURE: --lab-status <new-output.txt> <en|ru>\nFRACTURE: --signatures <new-output.txt> <en|ru>\nFRACTURE: --self-test <new-output.txt> <en|ru>\nFRACTURE: --inspect-many <new-output.txt> <en|ru> <file1> [file2 ... file8]"
         );
         return;
     }

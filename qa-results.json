@@ -1,6 +1,6 @@
 {
-  "app_tests_passed": 86,
-  "setup_tests_passed": 20,
+  "app_tests_passed": 94,
+  "setup_tests_passed": 21,
   "signature_catalog_version": "2026.12.31.3",
   "signature_catalog_date": "2026-12-31",
   "signature_catalog_sha256": "bad8e0d317d47ae343dea91da2eae2ff03f7bf5f394c2fc9100f431a58fc5b1f",
@@ -10,8 +10,8 @@
   "signature_catalog_distinct_public_documents": 18,
   "signature_catalog_validation": "offline structural and SHA-256 format check; advisory provenance is recorded, not a new malware execution test",
   "research_model_tests_passed": 16,
-  "cli_cases_passed": 461,
-  "synthetic_32MiB_seconds": 0.184,
+  "cli_cases_passed": 477,
+  "synthetic_32MiB_seconds": 0.249,
   "sample_execution": false,
   "exact_256MiB_limit_verified": true,
   "note": "Native Linux CLI only; Windows verification separate.",
@@ -20,13 +20,13 @@
   "native_windows_tested": false,
   "dynamic_execution_enabled": false,
   "incorrect_setup_digest_rejected": true,
-  "source_fingerprint_sha256": "0abaaa0c10c638fc48e5386dc3fd15ab21e1608db10ca3df55dec29d6da66ca4",
+  "source_fingerprint_sha256": "2e5716f0588fd3464f141ccbe570cd4ee360eb4ff5617942e5e633ec8d38e4a9",
   "toolchain": {
     "cargo": "cargo 1.101.0 (6b5fa4792 2026-12-16)",
     "rustc": "rustc 1.101.0 (4fe83d837 2026-12-22)\nbinary: rustc\ncommit-hash: 4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25\ncommit-date: 2026-12-22\nhost: x86_64-unknown-linux-gnu\nrelease: 1.101.0\nLLVM version: 23.1.8",
     "linker": "x86_64-w64-mingw32-gcc-posix (GCC) 14-posix",
     "windres": "GNU windres (GNU Binutils) 2.44"
   },
-  "app_sha256": "d1d017557c048ea442391bedd21de2def036e7f977a19d2422d3dd6da706c6e3",
-  "setup_sha256": "12d19ae7cf238f674e22a88716aeb279e6801a458626d52f83a88b7bb07239d9"
+  "app_sha256": "98fa6319ebf88f067fa159a24c2e1b0c372bcd570836ff52a2ecdedbf3376754",
+  "setup_sha256": "6ceb90fe2d573ea617630f7c907b2c3c150604e1561984423687bcce35af1b52"
 }

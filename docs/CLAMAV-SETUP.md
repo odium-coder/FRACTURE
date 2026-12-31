@@ -16,7 +16,7 @@ proof of an active, licensed, up-to-date or correctly configured external engine
 
 Official page: https://www.clamav.net/downloads
 
-FRACTURE v0.6.0 pins the official **ClamAV 1.5.5 Windows x64 MSI** release for
+FRACTURE v0.6.1 pins the official **ClamAV 1.5.5 Windows x64 MSI** release for
 this optional guide. Security releases supersede this pin; consult the official
 downloads/release page for later updates. Do not use an untrusted mirror.
 
@@ -29,15 +29,15 @@ downloads/release page for later updates. Do not use an untrusted mirror.
 Optional helper, from the FRACTURE installation directory (or portable support
 folder), in an ordinary non-elevated PowerShell:
 ```powershell
-.\ClamAV-Download.ps1
-.\ClamAV-Download.ps1 -Download
+.\ClamAV-Download.ps1 -GuideOnly -Language ru
+.\ClamAV-Download.ps1 -Download -Language ru
 ```
-The first invocation only displays guidance. The second requests explicit
-DOWNLOAD confirmation, contacts official HTTPS GitHub asset hosts, writes to
+The first invocation (also available without any parameters) only displays guidance, in Russian or English. The default language follows Windows UI language; use -Language ru or -Language en to choose explicitly. Windows PowerShell 5.1 or newer is required. The second requests explicit
+DOWNLOAD confirmation, contacts official HTTPS GitHub asset hosts, verifies the tiny detached signature asset before downloading the MSI, writes to
 a fresh user-local Temp folder with protected ACL, bounds size, reports real bytes downloaded, matches pinned hashes, preserves
 Internet zone marking, and stops. It never starts the MSI or antivirus. If
 PowerShell policy blocks the helper, use the official browser links above;
-do not bypass the policy. Downloading requires network access and approximately 215 MiB of transfer, with at least 250 MiB free space (plus installation/database space). On failure, do not run partial files. The helper refuses unsuitable directory permissions and insufficient disk space. Use the browser path instead if necessary.
+do not bypass the policy. Downloading requires network access and approximately 215 MiB of transfer, with at least 250 MiB free space (plus installation/database space). On failure, do not run partial files. The helper refuses an untrusted download-folder owner, unsuitable directory permissions and insufficient disk space. Use the browser path instead if necessary.
 
 Альтернатива: скачай MSI и его подпись в браузере по официальным ссылкам.
 Проверь SHA-256 без запуска:

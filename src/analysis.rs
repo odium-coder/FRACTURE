@@ -25,6 +25,7 @@ pub enum Kind {
     Png,
     Jpeg,
     Ole,
+    ShellLink,
     Text,
     Unknown,
 }
@@ -302,6 +303,109 @@ impl ZipInventory {
         }
     }
 }
+/// Bounded text metadata; none of these fields imply executable behavior.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextEncoding {
+    Utf8,
+    Utf8Bom,
+    Utf16LeBom,
+    Utf16BeBom,
+    Utf32LeBom,
+    Utf32BeBom,
+    Unknown,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextStatus {
+    Complete,
+    PrefixLimit,
+    InvalidEncoding,
+    NonText,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScriptFamily {
+    PowerShell,
+    WindowsBatch,
+    JavaScript,
+    VbScript,
+    WindowsScriptHost,
+    HtmlApplication,
+    Python,
+    PosixShell,
+    RegistryFile,
+    InternetShortcut,
+    Ruby,
+    Perl,
+    UnknownInterpreter,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScriptDeclaration {
+    Shebang,
+    PowerShellRequires,
+    BatchHeader,
+    RegistryHeader,
+    InternetShortcutHeader,
+    WindowsScriptMarkup,
+    HtmlApplicationMarkup,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScriptIndicator {
+    Network,
+    Process,
+    EncodedData,
+    DynamicEvaluation,
+    Persistence,
+    CredentialWords,
+    FileMutation,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScriptCombination {
+    NetworkAndProcess,
+    EncodedAndEvaluation,
+    PersistenceAndProcess,
+    CredentialWordsAndNetwork,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct TextInspection {
+    pub encoding: TextEncoding,
+    pub status: TextStatus,
+    pub inspected_bytes: usize,
+    pub extension_family: Option<ScriptFamily>,
+    pub declaration_family: Option<ScriptFamily>,
+    pub declaration: Option<ScriptDeclaration>,
+    pub script_vocabulary_checked: bool,
+    pub indicators: Vec<ScriptIndicator>,
+    pub combinations: Vec<ScriptCombination>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShellLinkStatus {
+    NotRecognized,
+    LengthChecked,
+    OutsidePrefix,
+    Malformed,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ShellLinkInspection {
+    pub status: ShellLinkStatus,
+    pub inspected_bytes: usize,
+    pub header_flags: Option<u32>,
+    pub target_id_list: bool,
+    pub link_info: bool,
+    pub relative_path: bool,
+    pub working_directory: bool,
+    pub arguments: bool,
+    pub icon_location: bool,
+    pub unicode_strings: bool,
+    pub network_location_declared: Option<bool>,
+    pub argument_characters: Option<u16>,
+    pub reserved_nonzero: bool,
+}
 #[derive(Clone, Debug, Serialize)]
 pub struct Report {
     pub filename: String,
@@ -312,6 +416,8 @@ pub struct Report {
     pub pe_problem: Option<PeProblem>,
     pub disassembly: Option<crate::disasm::DisasmReport>,
     pub zip_inventory: Option<ZipInventory>,
+    pub text_inspection: Option<TextInspection>,
+    pub shell_link: Option<ShellLinkInspection>,
     pub filename_extension: String,
     pub filename_observations: Vec<FilenameObservation>,
     pub extension_status: ExtensionStatus,
@@ -464,6 +570,8 @@ pub fn inspect(path: &Path) -> io::Result<Report> {
     let filename_extension =
         sanitize_display(&path.extension().unwrap_or_default().to_string_lossy(), 32);
     let extension_status = extension_status(&filename_extension, kind);
+    let text_inspection = inspect_text(&prefix, size, kind, &filename_extension);
+    let shell_link = inspect_shell_link(&prefix, size, &filename_extension);
     Ok(Report {
         filename: sanitize_display(&raw_filename, 180),
         size,
@@ -473,6 +581,8 @@ pub fn inspect(path: &Path) -> io::Result<Report> {
         pe_problem,
         disassembly,
         zip_inventory,
+        text_inspection,
+        shell_link,
         filename_extension,
         filename_observations,
         extension_status,
@@ -550,7 +660,10 @@ fn filename_observations(name: &str) -> Vec<FilenameObservation> {
                 | "bat"
                 | "cmd"
                 | "ps1"
+                | "psm1"
                 | "js"
+                | "mjs"
+                | "cjs"
                 | "jse"
                 | "vbs"
                 | "vbe"
@@ -558,9 +671,15 @@ fn filename_observations(name: &str) -> Vec<FilenameObservation> {
                 | "wsh"
                 | "hta"
                 | "lnk"
+                | "url"
                 | "reg"
                 | "jar"
                 | "py"
+                | "pyw"
+                | "sh"
+                | "bash"
+                | "rb"
+                | "pl"
                 | "cpl"
                 | "ocx"
                 | "appx"
@@ -1504,9 +1623,11 @@ fn extension_status(extension: &str, kind: Kind) -> ExtensionStatus {
         "pdf" => Kind::Pdf,
         "png" => Kind::Png,
         "jpg" | "jpeg" => Kind::Jpeg,
+        "lnk" => Kind::ShellLink,
         "msi" | "msp" | "doc" | "xls" | "ppt" | "msg" => Kind::Ole,
         "txt" | "csv" | "json" | "xml" | "html" | "htm" | "ps1" | "bat" | "cmd" | "py" | "js"
         | "vbs" | "sh" | "ini" | "md" | "log" => Kind::Text,
+        s if is_text_extension(s) => Kind::Text,
         _ => return ExtensionStatus::Unrecognized,
     };
     if kind == expected {
@@ -1828,7 +1949,10 @@ fn zip_executable_suffix(raw: &[u8]) -> bool {
             | b"bat"
             | b"cmd"
             | b"ps1"
+            | b"psm1"
             | b"js"
+            | b"mjs"
+            | b"cjs"
             | b"jse"
             | b"vbs"
             | b"vbe"
@@ -1840,6 +1964,7 @@ fn zip_executable_suffix(raw: &[u8]) -> bool {
             | b"appx"
             | b"msix"
             | b"lnk"
+            | b"url"
             | b"jar"
             | b"hta"
             | b"sh"
@@ -1998,50 +2123,568 @@ fn parse_zip_directory(
     out
 }
 
-fn utf16_bom_text(bytes: &[u8], file_size: u64) -> bool {
-    let little = match bytes.get(..2) {
-        Some([0xff, 0xfe]) => true,
-        Some([0xfe, 0xff]) => false,
-        _ => return false,
-    };
-    let body = &bytes[2..];
+const TEXT_METADATA_CAP: usize = 128 * 1024;
+struct DecodedText {
+    encoding: TextEncoding,
+    status: TextStatus,
+    text: Option<String>,
+}
+fn has_text_bom(bytes: &[u8]) -> bool {
+    bytes.starts_with(&[0xef, 0xbb, 0xbf])
+        || bytes.starts_with(&[0xff, 0xfe])
+        || bytes.starts_with(&[0xfe, 0xff])
+        || bytes.starts_with(&[0, 0, 0xfe, 0xff])
+}
+fn decode_text_prefix(bytes: &[u8], file_size: u64) -> DecodedText {
     let partial = (bytes.len() as u64) < file_size;
-    if !partial && body.len() % 2 != 0 {
-        return false;
-    }
-    let mut units = body
-        .chunks_exact(2)
-        .map(|c| {
-            if little {
-                u16::from_le_bytes([c[0], c[1]])
-            } else {
-                u16::from_be_bytes([c[0], c[1]])
+    // UTF-32 LE must be recognized before its UTF-16 LE BOM prefix.
+    let (encoding, skip, width, little) = if bytes.starts_with(&[0xff, 0xfe, 0, 0]) {
+        (TextEncoding::Utf32LeBom, 4, 4, true)
+    } else if bytes.starts_with(&[0, 0, 0xfe, 0xff]) {
+        (TextEncoding::Utf32BeBom, 4, 4, false)
+    } else if bytes.starts_with(&[0xff, 0xfe]) {
+        (TextEncoding::Utf16LeBom, 2, 2, true)
+    } else if bytes.starts_with(&[0xfe, 0xff]) {
+        (TextEncoding::Utf16BeBom, 2, 2, false)
+    } else if bytes.starts_with(&[0xef, 0xbb, 0xbf]) {
+        (TextEncoding::Utf8Bom, 3, 1, true)
+    } else {
+        (TextEncoding::Utf8, 0, 1, true)
+    };
+    let body = &bytes[skip..];
+    let bad = || DecodedText {
+        encoding: if encoding == TextEncoding::Utf8 {
+            TextEncoding::Unknown
+        } else {
+            encoding
+        },
+        status: TextStatus::InvalidEncoding,
+        text: None,
+    };
+    let text = if width == 1 {
+        match std::str::from_utf8(body) {
+            Ok(s) => s.to_owned(),
+            Err(e) if partial && e.error_len().is_none() => {
+                match std::str::from_utf8(&body[..e.valid_up_to()]) {
+                    Ok(s) => s.to_owned(),
+                    Err(_) => return bad(),
+                }
             }
-        })
-        .collect::<Vec<_>>();
-    // The captured prefix can end in the first half of a surrogate pair.
-    if partial && units.last().is_some_and(|c| (0xd800..=0xdbff).contains(c)) {
-        units.pop();
+            Err(_) => return bad(),
+        }
+    } else {
+        if !partial && body.len() % width != 0 {
+            return bad();
+        }
+        if width == 2 {
+            let mut units = body
+                .chunks_exact(2)
+                .map(|c| {
+                    if little {
+                        u16::from_le_bytes([c[0], c[1]])
+                    } else {
+                        u16::from_be_bytes([c[0], c[1]])
+                    }
+                })
+                .collect::<Vec<_>>();
+            if partial && units.last().is_some_and(|u| (0xd800..=0xdbff).contains(u)) {
+                units.pop();
+            }
+            match String::from_utf16(&units) {
+                Ok(s) => s,
+                Err(_) => return bad(),
+            }
+        } else {
+            let mut s = String::new();
+            for c in body.chunks_exact(4) {
+                let n = if little {
+                    u32::from_le_bytes([c[0], c[1], c[2], c[3]])
+                } else {
+                    u32::from_be_bytes([c[0], c[1], c[2], c[3]])
+                };
+                let Some(ch) = char::from_u32(n) else {
+                    return bad();
+                };
+                s.push(ch);
+            }
+            s
+        }
+    };
+    if text.is_empty()
+        || !text
+            .chars()
+            .all(|c| !c.is_control() || matches!(c, '\n' | '\t' | '\r'))
+    {
+        return DecodedText {
+            encoding,
+            status: TextStatus::NonText,
+            text: None,
+        };
     }
-    !units.is_empty()
-        && char::decode_utf16(units)
-            .all(|c| c.is_ok_and(|c| !c.is_control() || matches!(c, '\n' | '\t' | '\r')))
+    DecodedText {
+        encoding,
+        status: if partial {
+            TextStatus::PrefixLimit
+        } else {
+            TextStatus::Complete
+        },
+        text: Some(text),
+    }
+}
+fn script_family_for_extension(ext: &str) -> Option<ScriptFamily> {
+    use ScriptFamily::*;
+    Some(match ext.to_ascii_lowercase().as_str() {
+        "ps1" | "psm1" | "psd1" => PowerShell,
+        "bat" | "cmd" => WindowsBatch,
+        "js" | "mjs" | "cjs" | "jse" => JavaScript,
+        "vbs" | "vbe" => VbScript,
+        "wsf" | "wsh" => WindowsScriptHost,
+        "hta" => HtmlApplication,
+        "py" | "pyw" => Python,
+        "sh" | "bash" | "zsh" | "ksh" | "fish" => PosixShell,
+        "reg" => RegistryFile,
+        "url" => InternetShortcut,
+        "rb" => Ruby,
+        "pl" => Perl,
+        _ => return None,
+    })
+}
+fn is_text_extension(ext: &str) -> bool {
+    script_family_for_extension(ext).is_some()
+        || matches!(
+            ext.to_ascii_lowercase().as_str(),
+            "txt"
+                | "csv"
+                | "json"
+                | "xml"
+                | "html"
+                | "htm"
+                | "ini"
+                | "md"
+                | "log"
+                | "yaml"
+                | "yml"
+                | "toml"
+                | "cfg"
+                | "conf"
+        )
+}
+fn shebang_family(line: &str) -> ScriptFamily {
+    use ScriptFamily::*;
+    let mut tokens = line
+        .strip_prefix("#!")
+        .unwrap_or("")
+        .split_ascii_whitespace();
+    fn basename(s: &str) -> &str {
+        s.rsplit('/').next().unwrap_or(s)
+    }
+    let mut interpreter = tokens.next().map(basename).unwrap_or("");
+    if interpreter == "env" {
+        interpreter = match tokens.next() {
+            Some("-S") => tokens.next().map(basename).unwrap_or(""),
+            Some(name) if !name.starts_with('-') && !name.contains('=') => basename(name),
+            _ => "",
+        };
+    }
+    match interpreter {
+        "pwsh" | "powershell" => PowerShell,
+        "node" | "nodejs" | "deno" | "bun" => JavaScript,
+        "sh" | "bash" | "dash" | "zsh" | "ksh" | "fish" => PosixShell,
+        "ruby" => Ruby,
+        "perl" => Perl,
+        "python" | "python2" | "python3" => Python,
+        s if s.strip_prefix("python").is_some_and(|v| {
+            let mut parts = v.split('.');
+            let major = parts.next().unwrap_or("");
+            matches!(major, "2" | "3")
+                && parts.clone().next().is_some()
+                && parts.all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+        }) =>
+        {
+            Python
+        }
+        _ => UnknownInterpreter,
+    }
+}
+fn script_declaration(text: &str) -> Option<(ScriptFamily, ScriptDeclaration)> {
+    use ScriptDeclaration as D;
+    use ScriptFamily as F;
+    // A shebang is meaningful only at the very first decoded line; it is
+    // still a declaration and never proof Windows would execute it.
+    let first = text.lines().next().unwrap_or("");
+    if first.starts_with("#!") && first.chars().count() <= 256 {
+        return Some((shebang_family(first), D::Shebang));
+    }
+    let first_significant = text
+        .lines()
+        .take(12)
+        .map(str::trim)
+        .find(|s| !s.is_empty())
+        .unwrap_or("");
+    let lower = first_significant.to_ascii_lowercase();
+    if lower == "@echo off" || lower == "echo off" {
+        return Some((F::WindowsBatch, D::BatchHeader));
+    }
+    if lower == "windows registry editor version 5.00" || lower == "regedit4" {
+        return Some((F::RegistryFile, D::RegistryHeader));
+    }
+    if lower == "[internetshortcut]" {
+        return Some((F::InternetShortcut, D::InternetShortcutHeader));
+    }
+    // #Requires is a PowerShell directive, not arbitrary occurrence in prose.
+    if lower.starts_with("#requires ") || lower.starts_with("#requires\t") {
+        return Some((F::PowerShell, D::PowerShellRequires));
+    }
+    let header = text
+        .chars()
+        .take(4096)
+        .collect::<String>()
+        .to_ascii_lowercase();
+    let trimmed = header.trim_start();
+    let markup_token = |s: &str, token: &str| {
+        s.strip_prefix(token).is_some_and(|tail| {
+            tail.starts_with(|c: char| c.is_ascii_whitespace() || c == '>' || c == '/')
+        })
+    };
+    let xml_root = if trimmed.starts_with("<?xml") {
+        trimmed
+            .split_once("?>")
+            .map(|(_, tail)| tail.trim_start())
+            .unwrap_or("")
+    } else {
+        trimmed
+    };
+    if (markup_token(xml_root, "<job") || markup_token(xml_root, "<package"))
+        && header.contains("<script")
+    {
+        return Some((F::WindowsScriptHost, D::WindowsScriptMarkup));
+    }
+    if (markup_token(trimmed, "<html")
+        || trimmed.starts_with("<!doctype html")
+        || markup_token(trimmed, "<hta:application"))
+        && header.contains("<hta:application")
+    {
+        return Some((F::HtmlApplication, D::HtmlApplicationMarkup));
+    }
+    None
+}
+const SCRIPT_TERMS: [(ScriptIndicator, &[&str]); 7] = [
+    (
+        ScriptIndicator::Network,
+        &[
+            "invoke-webrequest",
+            "invoke-restmethod",
+            "webclient",
+            "httpclient",
+            "requests.get",
+            "urllib.request",
+            "fetch",
+            "curl",
+            "wget",
+        ],
+    ),
+    (
+        ScriptIndicator::Process,
+        &[
+            "start-process",
+            "system.diagnostics.process",
+            "wscript.shell",
+            "shellexecute",
+            "subprocess",
+            "child_process",
+            "os.system",
+            "cmd.exe",
+            "powershell.exe",
+        ],
+    ),
+    (
+        ScriptIndicator::EncodedData,
+        &[
+            "frombase64string",
+            "base64.b64decode",
+            "atob",
+            "decodebase64",
+        ],
+    ),
+    (
+        ScriptIndicator::DynamicEvaluation,
+        &["invoke-expression", "eval", "exec", "scriptblock.create"],
+    ),
+    (
+        ScriptIndicator::Persistence,
+        &[
+            "schtasks",
+            "register-scheduledtask",
+            "currentversion\\run",
+            "reg add",
+        ],
+    ),
+    (
+        ScriptIndicator::CredentialWords,
+        &[
+            "cryptunprotectdata",
+            "login data",
+            "cookies.sqlite",
+            "get-credential",
+        ],
+    ),
+    (
+        ScriptIndicator::FileMutation,
+        &[
+            "remove-item",
+            "deletefile",
+            "unlink",
+            "writefile",
+            "set-content",
+            "move-item",
+            "os.remove",
+            "shutil.rmtree",
+        ],
+    ),
+];
+fn literal_term(line: &str, term: &str) -> bool {
+    // Bounded ASCII identifier matching, not a lexer; avoid substring hits
+    // like evaluate, prefetched or curlhelper. Strings remain vocabulary.
+    let word = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-');
+    line.match_indices(term).any(|(i, _)| {
+        !i.checked_sub(1)
+            .and_then(|p| line.as_bytes().get(p))
+            .is_some_and(|&b| word(b))
+            && !line
+                .as_bytes()
+                .get(i + term.len())
+                .is_some_and(|&b| word(b))
+    })
+}
+fn obvious_full_line_comment(line: &str, family: ScriptFamily) -> bool {
+    use ScriptFamily::*;
+    let t = line.trim_start();
+    match family {
+        PowerShell | Python | PosixShell | Ruby | Perl | UnknownInterpreter => t.starts_with('#'),
+        JavaScript => t.starts_with("//"),
+        VbScript | WindowsBatch => {
+            let l = t.to_ascii_lowercase();
+            l == "rem"
+                || l.starts_with("rem ")
+                || l.starts_with("rem\t")
+                || l.starts_with("::")
+                || (family == VbScript && l.starts_with('\''))
+        }
+        WindowsScriptHost | HtmlApplication => {
+            t.starts_with("<!--") && t.trim_end().ends_with("-->")
+        }
+        _ => false,
+    }
+}
+fn inspect_text(
+    bytes: &[u8],
+    file_size: u64,
+    kind: Kind,
+    extension: &str,
+) -> Option<TextInspection> {
+    if kind != Kind::Text && !has_text_bom(bytes) && !is_text_extension(extension) {
+        return None;
+    }
+    let part = &bytes[..bytes.len().min(TEXT_METADATA_CAP)];
+    let decoded = decode_text_prefix(part, file_size);
+    let extension_family = script_family_for_extension(extension);
+    let declared = decoded.text.as_deref().and_then(script_declaration);
+    let declaration_family = declared.map(|(f, _)| f);
+    let declaration = declared.map(|(_, d)| d);
+    let mut out = TextInspection {
+        encoding: decoded.encoding,
+        status: decoded.status,
+        inspected_bytes: part.len(),
+        extension_family,
+        declaration_family,
+        declaration,
+        script_vocabulary_checked: false,
+        indicators: Vec::new(),
+        combinations: Vec::new(),
+    };
+    let family = declaration_family.or(extension_family);
+    let (Some(text), Some(family)) = (decoded.text, family) else {
+        return Some(out);
+    };
+    if matches!(
+        family,
+        ScriptFamily::RegistryFile | ScriptFamily::InternetShortcut
+    ) {
+        return Some(out);
+    }
+    out.script_vocabulary_checked = true;
+    let mut seen = [false; SCRIPT_TERMS.len()];
+    for line in text.lines() {
+        if obvious_full_line_comment(line, family) {
+            continue;
+        }
+        let line = line.to_ascii_lowercase();
+        for (i, (_, terms)) in SCRIPT_TERMS.iter().enumerate() {
+            if !seen[i] && terms.iter().any(|term| literal_term(&line, term)) {
+                seen[i] = true
+            }
+        }
+        if seen.iter().all(|x| *x) {
+            break;
+        }
+    }
+    out.indicators = SCRIPT_TERMS
+        .iter()
+        .zip(seen)
+        .filter_map(|((k, _), hit)| hit.then_some(*k))
+        .collect();
+    let has = |i| out.indicators.contains(&i);
+    use ScriptCombination as C;
+    use ScriptIndicator as I;
+    for (a, b, c) in [
+        (I::Network, I::Process, C::NetworkAndProcess),
+        (
+            I::EncodedData,
+            I::DynamicEvaluation,
+            C::EncodedAndEvaluation,
+        ),
+        (I::Persistence, I::Process, C::PersistenceAndProcess),
+        (I::CredentialWords, I::Network, C::CredentialWordsAndNetwork),
+    ] {
+        if has(a) && has(b) {
+            out.combinations.push(c)
+        }
+    }
+    Some(out)
+}
+
+const SHELL_LINK_HEADER_SIZE: usize = 76;
+const SHELL_LINK_PREFIX_CAP: usize = 128 * 1024;
+// MS-SHLLINK fixed HeaderSize and binary, little-endian LinkCLSID.
+fn shell_link_magic(bytes: &[u8]) -> bool {
+    bytes.get(..20)
+        == Some(&[
+            0x4c, 0, 0, 0, 0x01, 0x14, 0x02, 0, 0, 0, 0, 0, 0xc0, 0, 0, 0, 0, 0, 0, 0x46,
+        ])
+}
+fn shell_link_range(
+    bytes: &[u8],
+    file_size: u64,
+    start: usize,
+    len: usize,
+) -> Result<&[u8], ShellLinkStatus> {
+    let end = start.checked_add(len).ok_or(ShellLinkStatus::Malformed)?;
+    if end as u64 > file_size {
+        return Err(ShellLinkStatus::Malformed);
+    }
+    bytes.get(start..end).ok_or(ShellLinkStatus::OutsidePrefix)
+}
+fn shell_link_optional_lengths(
+    out: &mut ShellLinkInspection,
+    bytes: &[u8],
+    file_size: u64,
+) -> Result<(), ShellLinkStatus> {
+    let mut pos = SHELL_LINK_HEADER_SIZE;
+    let flags = out.header_flags.unwrap_or(0);
+    if out.target_id_list {
+        let length = u16_at(shell_link_range(bytes, file_size, pos, 2)?, 0)
+            .ok_or(ShellLinkStatus::Malformed)? as usize;
+        pos += 2;
+        if length < 2 {
+            return Err(ShellLinkStatus::Malformed);
+        }
+        let list = shell_link_range(bytes, file_size, pos, length)?;
+        // Check only the declared outer range and terminal ID, never interpret
+        // shell namespace items or perform target resolution.
+        if list.get(length - 2..) != Some(&[0, 0]) {
+            return Err(ShellLinkStatus::Malformed);
+        }
+        pos = pos.checked_add(length).ok_or(ShellLinkStatus::Malformed)?;
+    }
+    if out.link_info {
+        let header = shell_link_range(bytes, file_size, pos, 12)?;
+        let size = u32_at(header, 0).ok_or(ShellLinkStatus::Malformed)? as usize;
+        let header_size = u32_at(header, 4).ok_or(ShellLinkStatus::Malformed)? as usize;
+        let info_flags = u32_at(header, 8).ok_or(ShellLinkStatus::Malformed)?;
+        if size < 0x1c || header_size > size || !(header_size == 0x1c || header_size >= 0x24) {
+            return Err(ShellLinkStatus::Malformed);
+        }
+        shell_link_range(bytes, file_size, pos, size)?;
+        out.network_location_declared = Some(info_flags & 2 != 0);
+        // Do not read referenced paths, offsets, volumes or network strings.
+        pos = pos.checked_add(size).ok_or(ShellLinkStatus::Malformed)?;
+    }
+    for bit in [2u32, 3, 4, 5, 6] {
+        if flags & (1 << bit) == 0 {
+            continue;
+        }
+        let count = u16_at(shell_link_range(bytes, file_size, pos, 2)?, 0)
+            .ok_or(ShellLinkStatus::Malformed)?;
+        pos += 2;
+        let size = count as usize * if out.unicode_strings { 2 } else { 1 };
+        shell_link_range(bytes, file_size, pos, size)?;
+        if bit == 5 {
+            out.argument_characters = Some(count)
+        }
+        pos = pos.checked_add(size).ok_or(ShellLinkStatus::Malformed)?;
+    }
+    // ExtraData, item details, string contents and target existence are outside
+    // scope; this return says only the header/optional outer lengths were read.
+    Ok(())
+}
+fn inspect_shell_link(
+    bytes: &[u8],
+    file_size: u64,
+    extension: &str,
+) -> Option<ShellLinkInspection> {
+    let magic = shell_link_magic(bytes);
+    if !magic && !extension.eq_ignore_ascii_case("lnk") {
+        return None;
+    }
+    let bytes = &bytes[..bytes.len().min(SHELL_LINK_PREFIX_CAP)];
+    let mut out = ShellLinkInspection {
+        status: ShellLinkStatus::NotRecognized,
+        inspected_bytes: bytes.len(),
+        header_flags: None,
+        target_id_list: false,
+        link_info: false,
+        relative_path: false,
+        working_directory: false,
+        arguments: false,
+        icon_location: false,
+        unicode_strings: false,
+        network_location_declared: None,
+        argument_characters: None,
+        reserved_nonzero: false,
+    };
+    if !magic {
+        return Some(out);
+    }
+    let header = match shell_link_range(bytes, file_size, 0, SHELL_LINK_HEADER_SIZE) {
+        Ok(h) => h,
+        Err(status) => {
+            out.status = status;
+            return Some(out);
+        }
+    };
+    let Some(flags) = u32_at(header, 20) else {
+        out.status = ShellLinkStatus::Malformed;
+        return Some(out);
+    };
+    out.header_flags = Some(flags);
+    out.target_id_list = flags & 1 != 0;
+    out.link_info = flags & 2 != 0;
+    out.relative_path = flags & 8 != 0;
+    out.working_directory = flags & 16 != 0;
+    out.arguments = flags & 32 != 0;
+    out.icon_location = flags & 64 != 0;
+    out.unicode_strings = flags & 128 != 0;
+    out.reserved_nonzero = header[66..76].iter().any(|b| *b != 0);
+    out.status = match shell_link_optional_lengths(&mut out, bytes, file_size) {
+        Ok(()) => ShellLinkStatus::LengthChecked,
+        Err(s) => s,
+    };
+    Some(out)
 }
 fn identify(bytes: &[u8], file_size: u64, parsed_pe: bool) -> Kind {
-    let text = match std::str::from_utf8(bytes) {
-        Ok(s) => Some(s),
-        Err(e) if e.error_len().is_none() && (bytes.len() as u64) < file_size => {
-            std::str::from_utf8(&bytes[..e.valid_up_to()]).ok()
-        }
-        Err(_) => None,
-    };
-    let is_text = text.is_some_and(|s| {
-        !s.is_empty()
-            && s.chars()
-                .all(|c| !c.is_control() || matches!(c, '\n' | '\t' | '\r'))
-    });
     match bytes {
         _ if parsed_pe => Kind::Pe,
+        b if b.len() >= 76 && shell_link_magic(b) => Kind::ShellLink,
         b if b.starts_with(b"MZ") => Kind::Mz,
         b if [b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08"]
             .iter()
@@ -2054,7 +2697,7 @@ fn identify(bytes: &[u8], file_size: u64, parsed_pe: bool) -> Kind {
         b if b.starts_with(b"\x89PNG\r\n\x1a\n") => Kind::Png,
         b if b.starts_with(b"\xff\xd8\xff") => Kind::Jpeg,
         b if b.starts_with(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1") => Kind::Ole,
-        _ if is_text || utf16_bom_text(bytes, file_size) => Kind::Text,
+        _ if decode_text_prefix(bytes, file_size).text.is_some() => Kind::Text,
         _ => Kind::Unknown,
     }
 }
@@ -2256,6 +2899,225 @@ mod tests {
         assert_eq!(result.kind, Kind::Zip);
         assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 1);
         result.zip_inventory.unwrap()
+    }
+    #[test]
+    fn text_encoding_boms_and_prefix_boundaries_are_distinguished() {
+        let content = "A harmless line 🚀\n";
+        let mut utf8 = vec![0xef, 0xbb, 0xbf];
+        utf8.extend(content.as_bytes());
+        let mut cases = vec![
+            (content.as_bytes().to_vec(), TextEncoding::Utf8),
+            (utf8, TextEncoding::Utf8Bom),
+        ];
+        for little in [true, false] {
+            let mut utf16 = if little {
+                vec![0xff, 0xfe]
+            } else {
+                vec![0xfe, 0xff]
+            };
+            for ch in content.encode_utf16() {
+                utf16.extend(if little {
+                    ch.to_le_bytes()
+                } else {
+                    ch.to_be_bytes()
+                })
+            }
+            cases.push((
+                utf16,
+                if little {
+                    TextEncoding::Utf16LeBom
+                } else {
+                    TextEncoding::Utf16BeBom
+                },
+            ));
+            let mut utf32 = if little {
+                vec![0xff, 0xfe, 0, 0]
+            } else {
+                vec![0, 0, 0xfe, 0xff]
+            };
+            for ch in content.chars() {
+                let n = ch as u32;
+                utf32.extend(if little {
+                    n.to_le_bytes()
+                } else {
+                    n.to_be_bytes()
+                })
+            }
+            cases.push((
+                utf32,
+                if little {
+                    TextEncoding::Utf32LeBom
+                } else {
+                    TextEncoding::Utf32BeBom
+                },
+            ));
+        }
+        for (bytes, encoding) in cases {
+            let decoded = decode_text_prefix(&bytes, bytes.len() as u64);
+            assert_eq!(decoded.encoding, encoding);
+            assert_eq!(decoded.status, TextStatus::Complete);
+            assert_eq!(decoded.text.as_deref(), Some(content));
+            assert_eq!(identify(&bytes, bytes.len() as u64, false), Kind::Text);
+        }
+        let truncated_utf8 = b"A \xf0\x9f";
+        assert_eq!(
+            decode_text_prefix(truncated_utf8, 20).status,
+            TextStatus::PrefixLimit
+        );
+        assert_eq!(
+            decode_text_prefix(truncated_utf8, 4).status,
+            TextStatus::InvalidEncoding
+        );
+        let truncated_utf16 = [0xff, 0xfe, b'A', 0, 0x3d, 0xd8];
+        assert_eq!(
+            decode_text_prefix(&truncated_utf16, 12).status,
+            TextStatus::PrefixLimit
+        );
+        assert_eq!(
+            decode_text_prefix(&truncated_utf16, 6).status,
+            TextStatus::InvalidEncoding
+        );
+        let malformed32 = [0, 0, 0xfe, 0xff, 0, 0x11, 0, 0];
+        assert_eq!(
+            decode_text_prefix(&malformed32, 8).status,
+            TextStatus::InvalidEncoding
+        );
+        assert_eq!(
+            decode_text_prefix(b"binary\0bytes", 12).status,
+            TextStatus::NonText
+        );
+        let long = vec![b'x'; TEXT_METADATA_CAP + 100];
+        let t = inspect_text(&long, long.len() as u64, Kind::Text, "txt").unwrap();
+        assert_eq!(t.status, TextStatus::PrefixLimit);
+        assert_eq!(t.inspected_bytes, TEXT_METADATA_CAP);
+    }
+    #[test]
+    fn script_declaration_is_not_inferred_from_document_vocabulary() {
+        let doc = b"Notes: curl start-process eval base64.b64decode are ordinary examples.";
+        let info = inspect_text(doc, doc.len() as u64, Kind::Text, "txt").unwrap();
+        assert!(!info.script_vocabulary_checked);
+        assert!(info.indicators.is_empty());
+        assert!(info.combinations.is_empty());
+        // Inert strings/comments, no command is executed or evaluated.
+        let script=b"#Requires -Version 5.1\n# curl start-process\n$example = 'curlhelper evaluation prefetched'\n";
+        let info = inspect_text(script, script.len() as u64, Kind::Text, "ps1").unwrap();
+        assert_eq!(
+            info.declaration,
+            Some(ScriptDeclaration::PowerShellRequires)
+        );
+        assert_eq!(info.extension_family, Some(ScriptFamily::PowerShell));
+        assert!(info.script_vocabulary_checked);
+        assert!(info.indicators.is_empty());
+        let strings=b"# comments only\n$example = 'curl start-process frombase64string invoke-expression'\n";
+        let info = inspect_text(strings, strings.len() as u64, Kind::Text, "ps1").unwrap();
+        assert!(
+            info.combinations
+                .contains(&ScriptCombination::NetworkAndProcess)
+        );
+        assert!(
+            info.combinations
+                .contains(&ScriptCombination::EncodedAndEvaluation)
+        );
+        let python = b"#!/usr/bin/env -S python3.11\nprint('hello')\n";
+        let info = inspect_text(python, python.len() as u64, Kind::Text, "txt").unwrap();
+        assert_eq!(info.declaration_family, Some(ScriptFamily::Python));
+        assert_eq!(info.extension_family, None);
+        let fake = b"<?xml version='1.0'?><doc><!-- <job><script> --></doc>";
+        assert!(script_declaration(std::str::from_utf8(fake).unwrap()).is_none());
+        let config = b"Windows Registry Editor Version 5.00\n; example curl start-process\n";
+        let info = inspect_text(config, config.len() as u64, Kind::Text, "reg").unwrap();
+        assert_eq!(info.declaration_family, Some(ScriptFamily::RegistryFile));
+        assert!(!info.script_vocabulary_checked);
+        let shortcut = b"[InternetShortcut]\nURL=about:blank\n";
+        let info = inspect_text(shortcut, shortcut.len() as u64, Kind::Text, "url").unwrap();
+        assert_eq!(
+            info.declaration_family,
+            Some(ScriptFamily::InternetShortcut)
+        );
+        assert!(info.indicators.is_empty());
+    }
+    fn inert_shell_link(flags: u32) -> Vec<u8> {
+        let mut bytes = vec![0u8; SHELL_LINK_HEADER_SIZE];
+        bytes[..20].copy_from_slice(&[
+            0x4c, 0, 0, 0, 0x01, 0x14, 0x02, 0, 0, 0, 0, 0, 0xc0, 0, 0, 0, 0, 0, 0, 0x46,
+        ]);
+        put32(&mut bytes, 20, flags);
+        bytes
+    }
+    #[test]
+    fn shell_link_declared_metadata_never_resolves_target_or_displays_args() {
+        // Metadata-only synthetic structure, no valid target or usable shortcut.
+        let mut link = inert_shell_link(2 | 8 | 32 | 128);
+        let mut info = [0u8; 0x1c];
+        put32(&mut info, 0, 0x1c);
+        put32(&mut info, 4, 0x1c);
+        put32(&mut info, 8, 2);
+        link.extend(info);
+        link.extend(1u16.to_le_bytes());
+        link.extend((b'a' as u16).to_le_bytes());
+        link.extend(5u16.to_le_bytes());
+        for c in "hello".encode_utf16() {
+            link.extend(c.to_le_bytes())
+        }
+        let r = inspect_shell_link(&link, link.len() as u64, "pdf").unwrap();
+        assert_eq!(r.status, ShellLinkStatus::LengthChecked);
+        assert!(r.arguments && r.relative_path && r.unicode_strings);
+        assert_eq!(r.argument_characters, Some(5));
+        assert_eq!(r.network_location_declared, Some(true));
+        assert_eq!(identify(&link, link.len() as u64, false), Kind::ShellLink);
+        assert_eq!(
+            extension_status("pdf", Kind::ShellLink),
+            ExtensionStatus::Mismatch
+        );
+        let serialized = serde_json::to_string(&r).unwrap();
+        assert!(!serialized.contains("hello"));
+        let mut malformed = link.clone();
+        malformed.pop();
+        assert_eq!(
+            inspect_shell_link(&malformed, malformed.len() as u64, "lnk")
+                .unwrap()
+                .status,
+            ShellLinkStatus::Malformed
+        );
+        assert_eq!(
+            inspect_shell_link(&link[..20], 20, "lnk").unwrap().status,
+            ShellLinkStatus::Malformed
+        );
+        assert_eq!(
+            inspect_shell_link(&link[..76], link.len() as u64, "lnk")
+                .unwrap()
+                .status,
+            ShellLinkStatus::OutsidePrefix
+        );
+        assert_eq!(
+            inspect_shell_link(b"ordinary text", 13, "lnk")
+                .unwrap()
+                .status,
+            ShellLinkStatus::NotRecognized
+        );
+        let mut bad = inert_shell_link(1);
+        bad.extend(4u16.to_le_bytes());
+        bad.extend([0, 0, 1, 0]);
+        assert_eq!(
+            inspect_shell_link(&bad, bad.len() as u64, "lnk")
+                .unwrap()
+                .status,
+            ShellLinkStatus::Malformed
+        );
+    }
+    #[test]
+    fn shell_link_and_text_prefix_mutations_are_bounded() {
+        let sample = inert_shell_link(0xffff_ffff);
+        for i in 0..sample.len() {
+            let mut b = sample.clone();
+            b[i] ^= 0xff;
+            let _ = inspect_shell_link(&b, b.len() as u64, "lnk");
+            let _ = inspect_text(&b, b.len() as u64, Kind::Unknown, "ps1");
+        }
+        for n in 0..sample.len() {
+            let b = &sample[..n];
+            let _ = inspect_shell_link(b, sample.len() as u64, "lnk");
+        }
     }
     #[test]
     fn declared_imports_are_exact_bounded_and_not_generic_string_matches() {

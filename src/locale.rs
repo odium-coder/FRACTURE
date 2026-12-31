@@ -209,6 +209,18 @@ fn has_structural_findings(r: &Report) -> bool {
                 || p.import_state == TableState::Malformed
                 || p.import_functions.status == TableState::Malformed
         })
+        || r.text_inspection.as_ref().is_some_and(|x| {
+            (x.script_vocabulary_checked
+                && (!x.indicators.is_empty() || !x.combinations.is_empty()))
+                || matches!((x.extension_family,x.declaration_family),(Some(a),Some(b)) if a!=b)
+        })
+        || r.shell_link.as_ref().is_some_and(|x| {
+            matches!(
+                x.status,
+                crate::analysis::ShellLinkStatus::Malformed
+                    | crate::analysis::ShellLinkStatus::NotRecognized
+            ) || x.reserved_nonzero
+        })
         || r.zip_inventory.as_ref().is_some_and(|z| {
             z.unsafe_paths > 0
                 || z.links_or_special > 0
@@ -225,6 +237,12 @@ fn has_structural_findings(r: &Report) -> bool {
 /// Parsing limits are coverage gaps, not structural anomalies or malware evidence.
 /// Keep them visible even when a higher-priority AV result determines the assessment.
 fn pe_metadata_limit_findings(l: Lang, r: &Report) -> String {
+    if r.pe_problem == Some(PeProblem::HeaderOutsidePrefix) {
+        return format!("{}\n",l.t(
+            "Заголовок PE находится за пределами проверенного префикса; сведения о секциях и коде недоступны. Это ограничение анализа, а не обнаружение вредоносности.",
+            "The PE header lies outside the inspected prefix; section and code metadata are unavailable. This is a coverage limitation, not a malware detection."
+        ));
+    }
     let Some(pe) = &r.pe else {
         return String::new();
     };
@@ -489,6 +507,7 @@ fn coverage_section(l: Lang, r: &Report) -> String {
             Kind::Png => "PNG",
             Kind::Jpeg => "JPEG",
             Kind::Ole => t("OLE / MSI", "OLE / MSI"),
+            Kind::ShellLink => t("Ярлык Windows (Shell Link)", "Windows Shell Link"),
             Kind::Text => t("Текст", "Text"),
             Kind::Unknown => t("неизвестно", "unknown"),
         },
@@ -529,6 +548,7 @@ fn coverage_section(l: Lang, r: &Report) -> String {
 }
 fn recommendations(
     l: Lang,
+    r: &Report,
     level: EvidenceLevel,
     rep: Option<&Reputation>,
     d: Defender,
@@ -583,6 +603,92 @@ fn recommendations(
             )
         );
     }
+    if r.extension_status == ExtensionStatus::Mismatch
+        || r.filename_observations.iter().any(|n| {
+            matches!(
+                n,
+                FilenameObservation::DoubleExtension | FilenameObservation::HiddenFormatting
+            )
+        })
+    {
+        let _ = writeln!(
+            s,
+            "{}",
+            t(
+                "Имя и содержимое требуют сверки: включить отображение расширений в Windows, проверить фактический тип и официальный источник, не открывать файл только по его внешнему имени.",
+                "Verify the filename and content: show file extensions in Windows, confirm the actual type and official source, and do not open a file based solely on its displayed name."
+            )
+        );
+    }
+    if let Some(z) = &r.zip_inventory {
+        if z.unsafe_paths > 0
+            || z.links_or_special > 0
+            || z.path_collisions > 0
+            || z.local_headers.mismatched_entries > 0
+            || z.local_headers.overlapping_ranges > 0
+        {
+            let _ = writeln!(
+                s,
+                "{}",
+                t(
+                    "Архив содержит потенциально небезопасные пути, специальные записи либо несогласованные метаданные. Извлечение и открытие вложений рекомендуется отложить до проверки доверенным инструментом или получения исправной копии из официального источника.",
+                    "The archive has potentially unsafe paths, special entries or inconsistent metadata. Defer extraction and opening attachments until a trusted tool checks the archive or a verified copy is obtained from the official source."
+                )
+            );
+        }
+        if z.large_expansion_entries > 0 {
+            let _ = writeln!(
+                s,
+                "{}",
+                t(
+                    "Есть записи с большим заявленным размером после распаковки. Избегать извлечения без проверки размеров и свободного места; это не подтверждает наличие ZIP-бомбы.",
+                    "Some entries declare a large extracted size. Avoid extraction without checking sizes and available disk space; this does not establish a ZIP bomb."
+                )
+            );
+        }
+    }
+    if let Some(x) = &r.text_inspection {
+        use crate::analysis::ScriptFamily as F;
+        let family = x.declaration_family.or(x.extension_family);
+        if matches!(family, Some(F::InternetShortcut)) {
+            let _ = writeln!(
+                s,
+                "{}",
+                t(
+                    "Интернет-ярлык может открывать внешние ресурсы. Не рекомендуется переходить по неизвестной ссылке; назначение следует подтвердить по доверенному источнику.",
+                    "An internet shortcut may open external resources. Avoid unknown links and verify the intended destination through a trusted source."
+                )
+            );
+        } else if matches!(family, Some(F::RegistryFile)) {
+            let _ = writeln!(
+                s,
+                "{}",
+                t(
+                    "Файл конфигурации реестра может изменять настройки при импорте. Не рекомендуется импортировать неподтверждённый файл; требуется проверить источник.",
+                    "A registry configuration file can change settings when imported. Avoid importing an unverified file; verify its source."
+                )
+            );
+        } else if family.is_some() {
+            let _ = writeln!(
+                s,
+                "{}",
+                t(
+                    "Файл может интерпретироваться как сценарий. Изучать его следует как текст, без запуска или импорта; при наличии сомнений проверить происхождение и назначение.",
+                    "The file may be interpreted as a script. Review it as text without execution or import; if uncertain, verify its origin and intended purpose."
+                )
+            );
+        }
+    }
+    if r.shell_link.is_some() {
+        let _ = writeln!(
+            s,
+            "{}",
+            t(
+                "Ярлык может передавать управление другому объекту. Не рекомендуется открывать неизвестный ярлык; следует подтвердить назначение через доверенный источник. Целевой путь не определялся, целевой файл не исследовался.",
+                "A shortcut may transfer control to another object. Avoid opening an unknown shortcut; verify its intended destination through a trusted source. FRACTURE did not resolve the destination or inspect the target file."
+            )
+        );
+    }
     let tally = local_tally(d, c, e, w);
     if tally.cleanup_failed > 0 {
         let _ = writeln!(
@@ -623,8 +729,8 @@ fn recommendations(
         s,
         "{}",
         t(
-            "FRACTURE не удаляет выбранный файл автоматически и не удостоверяет подлинность цифровой подписи.",
-            "FRACTURE does not automatically delete the selected file or authenticate digital signatures."
+            "FRACTURE не удаляет выбранный файл автоматически. Подлинность цифровой подписи исследуемого файла этим отчётом не удостоверяется.",
+            "FRACTURE does not automatically delete the selected file. This report does not authenticate the analyzed file's digital signature."
         )
     );
     s
@@ -855,6 +961,7 @@ fn render_summary(
     s.push_str(&engine_coverage(l, d, c, e, w));
     s.push_str(&recommendations(
         l,
+        r,
         level,
         matching_reputation(r, rep),
         d,
@@ -1051,6 +1158,12 @@ fn detection_class_explanation(l: Lang, label: Option<&str>) -> &'static str {
 }
 fn filename_findings(l: Lang, r: &Report) -> String {
     let mut s = String::new();
+    if r.extension_status == ExtensionStatus::Mismatch {
+        let _=writeln!(s,"• {}",l.t(
+            "Расширение не соответствует распознанному содержимому. Имя не является доказательством формата; несоответствие не подтверждает вредоносность.",
+            "The extension does not match the recognized content. A filename does not establish format; the mismatch does not establish maliciousness."
+        ));
+    }
     for finding in &r.filename_observations {
         let text=match finding {
             FilenameObservation::ExecutableLookingSuffix=>l.t("Расширение имени относится к исполняемым, сценарным, установочным или ссылочным типам; содержимое и безопасность этим не подтверждаются.","The filename suffix is associated with executable, script, installer or link types; contents and safety are not established by it."),
@@ -1111,6 +1224,8 @@ pub fn render_indicators(l: Lang, r: &Report) -> String {
         let _ = writeln!(s, "• {desc}");
     }
     s.push_str(&filename_findings(l, r));
+    s.push_str(&text_script_findings(l, r));
+    s.push_str(&shell_link_findings(l, r, true));
     s.push_str(&pe_metadata_limit_findings(l, r));
     s.push_str(&import_function_findings(l, r, true));
     s.push_str(&zip_local_findings(l, r, true));
@@ -1130,6 +1245,328 @@ pub fn render_indicators(l: Lang, r: &Report) -> String {
         t(
             "Перечисленные наблюдения не являются антивирусными обнаружениями. Совпадения строк не подтверждают фактическое поведение и не образуют самостоятельного заключения о вредоносности.",
             "These observations are not antivirus detections. String matches do not establish actual behavior or independently determine maliciousness."
+        )
+    );
+    s
+}
+
+fn script_family_label(l: Lang, f: crate::analysis::ScriptFamily) -> &'static str {
+    use crate::analysis::ScriptFamily as F;
+    match f {
+        F::PowerShell => "PowerShell",
+        F::WindowsBatch => l.t("Командный файл Windows", "Windows batch"),
+        F::JavaScript => "JavaScript",
+        F::VbScript => "VBScript",
+        F::WindowsScriptHost => "Windows Script Host",
+        F::HtmlApplication => "HTML Application (HTA)",
+        F::Python => "Python",
+        F::PosixShell => l.t("Оболочка POSIX", "POSIX shell"),
+        F::RegistryFile => l.t("Файл конфигурации реестра", "Registry configuration"),
+        F::InternetShortcut => l.t("Интернет-ярлык", "Internet shortcut"),
+        F::Ruby => "Ruby",
+        F::Perl => "Perl",
+        F::UnknownInterpreter => l.t("Неопознанный интерпретатор", "Unknown interpreter"),
+    }
+}
+fn text_script_findings(l: Lang, r: &Report) -> String {
+    use crate::analysis::{
+        ScriptCombination as C, ScriptDeclaration as D, ScriptIndicator as I, TextEncoding as E,
+        TextStatus as S,
+    };
+    let Some(x) = &r.text_inspection else {
+        return String::new();
+    };
+    let t = |ru, en| l.t(ru, en);
+    let encoding = match x.encoding {
+        E::Utf8 => "UTF-8",
+        E::Utf8Bom => "UTF-8 BOM",
+        E::Utf16LeBom => "UTF-16 LE BOM",
+        E::Utf16BeBom => "UTF-16 BE BOM",
+        E::Utf32LeBom => "UTF-32 LE BOM",
+        E::Utf32BeBom => "UTF-32 BE BOM",
+        E::Unknown => t("не определена", "unconfirmed"),
+    };
+    let status = match x.status {
+        S::Complete => t(
+            "доступный текст проверен в пределах лимита",
+            "text inspected within limit",
+        ),
+        S::PrefixLimit => t(
+            "проверен только префикс; дальнейшее содержимое не разобрано",
+            "prefix only; remaining content not inspected",
+        ),
+        S::InvalidEncoding => t(
+            "некорректное или неподдерживаемое кодирование",
+            "invalid or unsupported encoding",
+        ),
+        S::NonText => t(
+            "текстовое содержимое не подтверждено",
+            "text content unconfirmed",
+        ),
+    };
+    let mut s = format!(
+        "{}: {status}. {}: {encoding}; {}: {} / {} {}.\n",
+        t("ТЕКСТ И СЦЕНАРИИ", "TEXT & SCRIPTS"),
+        t("кодировка", "encoding"),
+        t("текстовое окно (до 128 КиБ)", "text window (up to 128 KiB)"),
+        x.inspected_bytes,
+        r.size,
+        t("байт", "bytes")
+    );
+    if let Some(f) = x.extension_family {
+        let _ = writeln!(
+            s,
+            "{}: {}.",
+            t(
+                "Предполагаемый тип по расширению",
+                "Possible family by filename extension"
+            ),
+            script_family_label(l, f)
+        );
+    }
+    if let Some(f) = x.declaration_family {
+        let decl = match x.declaration {
+            Some(D::Shebang) => "shebang",
+            Some(D::PowerShellRequires) => l.t("директива PowerShell", "PowerShell directive"),
+            Some(D::BatchHeader) => l.t("заголовок командного файла", "batch header"),
+            Some(D::RegistryHeader) => l.t(
+                "заголовок конфигурации реестра",
+                "registry configuration header",
+            ),
+            Some(D::InternetShortcutHeader) => {
+                l.t("заголовок интернет-ярлыка", "internet shortcut header")
+            }
+            Some(D::WindowsScriptMarkup) => {
+                l.t("разметка Windows Script Host", "Windows Script Host markup")
+            }
+            Some(D::HtmlApplicationMarkup) => l.t("разметка HTA", "HTA markup"),
+            None => l.t("маркер не указан", "marker not supplied"),
+        };
+        let _ = writeln!(
+            s,
+            "{}: {} ({decl}).",
+            t("Маркер формата в содержимом", "Format marker in content"),
+            script_family_label(l, f)
+        );
+    }
+    if matches!((x.extension_family,x.declaration_family),(Some(a),Some(b)) if a!=b) {
+        let _ = writeln!(
+            s,
+            "{}",
+            t(
+                "Тип по имени отличается от маркера в тексте. Это ориентир для ручной проверки, не определение фактического интерпретатора.",
+                "The filename family differs from the text marker. This warrants review, not a determination of the actual interpreter."
+            )
+        );
+    }
+    if !x.script_vocabulary_checked {
+        let _ = writeln!(
+            s,
+            "{}",
+            t(
+                "Словарь сценариев не применялся к этому типу текста или кодировке. Отсутствие перечисленных индикаторов не является отрицательным результатом проверки.",
+                "The script vocabulary was not applied to this text type or encoding. No listed indicators is not a negative scan result."
+            )
+        );
+        if x.extension_family.is_none() && x.declaration_family.is_none() {
+            return s;
+        }
+    } else {
+        let _ = writeln!(
+            s,
+            "{}",
+            t(
+                "Ограниченный лексический поиск: учитываются буквальные совпадения в проверенном тексте; очевидные полнострочные комментарии пропускаются. Это не синтаксический или семантический анализ.",
+                "Bounded vocabulary search: literal matches in inspected text; obvious full-line comments are skipped. This is not syntactic or semantic analysis."
+            )
+        );
+        if x.indicators.is_empty() {
+            let _ = writeln!(
+                s,
+                "{}",
+                t(
+                    "Совпадений по проверенному словарю сценариев нет; иные выражения или скрытое содержимое могут быть не видны.",
+                    "No matches in the inspected script vocabulary; other expressions or concealed content may not be visible."
+                )
+            );
+        }
+        for signal in &x.indicators {
+            let desc = match signal {
+                I::Network => t(
+                    "Сеть: найдены термины сетевых обращений; загрузка или передача данных не наблюдалась.",
+                    "Network: terms associated with network requests; downloads or transfers were not observed.",
+                ),
+                I::Process => t(
+                    "Запуск процессов: найдены соответствующие термины; запуск или команды не подтверждены.",
+                    "Process launch: relevant terms; execution or commands were not verified.",
+                ),
+                I::EncodedData => t(
+                    "Кодированные данные: термины преобразования/кодирования; сокрытие полезной нагрузки не доказано.",
+                    "Encoded data: conversion/encoding terms; concealment of a payload is not established.",
+                ),
+                I::DynamicEvaluation => t(
+                    "Динамическое вычисление: термины интерпретации кода; выполнение не наблюдалось.",
+                    "Dynamic evaluation: code interpretation terms; execution was not observed.",
+                ),
+                I::Persistence => t(
+                    "Автозапуск или настройки: соответствующие термины; изменение системы не подтверждено.",
+                    "Autostart or settings: related terms; system modification is not established.",
+                ),
+                I::CredentialWords => t(
+                    "Учётные данные: слова о паролях, токенах или сессиях; доступ к ним или кража не подтверждены.",
+                    "Credentials: words related to passwords, tokens or sessions; access or theft is not established.",
+                ),
+                I::FileMutation => t(
+                    "Изменение файлов: термины записи или удаления; изменения файлов не наблюдались.",
+                    "File modification: write/delete terms; file changes were not observed.",
+                ),
+            };
+            let _ = writeln!(s, "  • {desc}");
+        }
+        for combo in &x.combinations {
+            let desc = match combo {
+                C::NetworkAndProcess => t(
+                    "сетевые обращения + запуск процессов",
+                    "network requests + process launch",
+                ),
+                C::EncodedAndEvaluation => t(
+                    "кодированные данные + динамическое вычисление",
+                    "encoded data + dynamic evaluation",
+                ),
+                C::PersistenceAndProcess => t(
+                    "автозапуск/настройки + запуск процессов",
+                    "autostart/settings + process launch",
+                ),
+                C::CredentialWordsAndNetwork => t(
+                    "учётные данные + сетевые обращения",
+                    "credential words + network requests",
+                ),
+            };
+            let _ = writeln!(
+                s,
+                "{}: {desc}.",
+                t("Совместное совпадение словаря", "Vocabulary co-occurrence")
+            );
+        }
+    }
+    let _ = writeln!(
+        s,
+        "{}",
+        t(
+            "Лексические признаки и маркеры формата встречаются в обычных сценариях. Код не выполнялся, интерпретатор не вызывался, выражения и данные не реконструировались.",
+            "Vocabulary clues and format markers can occur in ordinary scripts. No code was executed, interpreter invoked, or expressions/data reconstructed."
+        )
+    );
+    s
+}
+fn shell_link_findings(l: Lang, r: &Report, detailed: bool) -> String {
+    use crate::analysis::ShellLinkStatus as S;
+    let Some(x) = &r.shell_link else {
+        return String::new();
+    };
+    let t = |ru, en| l.t(ru, en);
+    let status = match x.status {
+        S::NotRecognized => t(
+            "заголовок Shell Link не распознан",
+            "Shell Link header unrecognized",
+        ),
+        S::LengthChecked => t(
+            "заголовок и заявленные длины в пределах префикса",
+            "header and declared lengths within prefix",
+        ),
+        S::OutsidePrefix => t(
+            "структура выходит за проверенный префикс",
+            "structure extends beyond inspected prefix",
+        ),
+        S::Malformed => t(
+            "структура неполна или некорректна",
+            "structure truncated or malformed",
+        ),
+    };
+    let mut s = format!(
+        "{}: {status}. {}: {} / {} {}.\n",
+        t("ЯРЛЫК WINDOWS", "WINDOWS SHORTCUT"),
+        t(
+            "окно метаданных (до 128 КиБ)",
+            "metadata window (up to 128 KiB)"
+        ),
+        x.inspected_bytes,
+        r.size,
+        t("байт", "bytes")
+    );
+    if let Some(flags) = x.header_flags {
+        let presence = |b: bool| {
+            if b {
+                t("заявлено", "declared")
+            } else {
+                t("не заявлено", "not declared")
+            }
+        };
+        let _ = writeln!(
+            s,
+            "{}: {} · {}: {} · {}: {}.",
+            t("Аргументы", "Arguments"),
+            presence(x.arguments),
+            t("относительный путь", "relative path"),
+            presence(x.relative_path),
+            t("рабочая папка", "working directory"),
+            presence(x.working_directory)
+        );
+        if detailed {
+            let _ = writeln!(
+                s,
+                "{}: 0x{flags:08X}; {}: {}; {}: {}; {}: {}; {}: {}.",
+                t("Флаги заголовка", "Header flags"),
+                t("IDList", "IDList"),
+                presence(x.target_id_list),
+                t("LinkInfo", "LinkInfo"),
+                presence(x.link_info),
+                t("значок", "icon location"),
+                presence(x.icon_location),
+                t("Unicode-строки", "Unicode strings"),
+                presence(x.unicode_strings)
+            );
+        }
+        let location = match x.network_location_declared {
+            Some(true) => t("заявлено в LinkInfo", "declared in LinkInfo"),
+            Some(false) => t(
+                "не заявлено в разобранном LinkInfo",
+                "not declared in parsed LinkInfo",
+            ),
+            None => t("не подтверждено", "unconfirmed"),
+        };
+        let _ = writeln!(
+            s,
+            "{}: {location}.",
+            t("Сетевое расположение", "Network location")
+        );
+        if let Some(n) = x.argument_characters {
+            let _ = writeln!(
+                s,
+                "{}: {n}.",
+                t(
+                    "Заявленная длина аргументов (единиц строки)",
+                    "Declared argument length (string units)"
+                )
+            );
+        }
+        if x.reserved_nonzero {
+            let _ = writeln!(
+                s,
+                "{}",
+                t(
+                    "Зарезервированные поля ненулевые: несоответствие метаданных, не доказательство вредоносности.",
+                    "Reserved fields are nonzero: a metadata anomaly, not proof of maliciousness."
+                )
+            );
+        }
+    }
+    let _ = writeln!(
+        s,
+        "{}",
+        t(
+            "Только проверка фиксированного заголовка и заявленных длин: действительность ярлыка не подтверждена. Целевой объект, адреса, пути и содержимое аргументов не разрешались и не отображаются; целевой файл не открывался.",
+            "Fixed header and declared lengths only: shortcut validity is not established. Destinations, addresses, paths and argument contents were not resolved or displayed; the target file was not opened."
         )
     );
     s
@@ -1248,7 +1685,10 @@ fn zip_local_findings(l: Lang, r: &Report, detailed: bool) -> String {
     let status = match v.status {
         ZipLocalStatus::NotChecked => t("не проверялись", "not checked"),
         ZipLocalStatus::Complete => t("проверка метаданных завершена", "metadata check complete"),
-        ZipLocalStatus::PartialLimit => t("частично, достигнут предел", "partial, limit reached"),
+        ZipLocalStatus::PartialLimit => t(
+            "частично: предел разбора или неподдерживаемый локальный формат",
+            "partial: parsing limit or unsupported local format",
+        ),
         ZipLocalStatus::Inconsistent => t("обнаружены несоответствия", "inconsistencies observed"),
         ZipLocalStatus::ReadError => t("ошибка чтения", "read error"),
     };
@@ -1294,8 +1734,8 @@ fn zip_local_findings(l: Lang, r: &Report, detailed: bool) -> String {
             s,
             "{}",
             t(
-                "Коллизии по ASCII-регистру и нормализации разделителей; большое расширение — от 16 МиБ и 100:1 либо нулевой сжатый размер. Это не доказательство ZIP-бомбы.",
-                "Collisions use ASCII case folding and separator normalization; high expansion means at least 16 MiB and a ratio of 100:1 or a zero compressed size. This does not establish a ZIP bomb."
+                "Коллизии по ASCII-регистру и нормализации разделителей; большое расширение — заявленный исходный размер от 16 МиБ при отношении не менее 100:1 или нулевом сжатом размере. Это не доказательство ZIP-бомбы.",
+                "Collisions use ASCII case folding and separator normalization; high expansion means a declared uncompressed size of at least 16 MiB with a ratio of at least 100:1 or a zero compressed size. This does not establish a ZIP bomb."
             )
         );
     }
@@ -1675,6 +2115,7 @@ pub fn render_overview(
     s.push_str(&engine_coverage(l, d, c, e, w));
     s.push_str(&recommendations(
         l,
+        r,
         level,
         matching_reputation(r, rep),
         d,
@@ -1999,6 +2440,8 @@ pub fn render_overview(
         );
     }
     s.push_str(&filename_findings(l, r));
+    s.push_str(&text_script_findings(l, r));
+    s.push_str(&shell_link_findings(l, r, false));
     s.push_str(&pe_metadata_limit_findings(l, r));
     s.push_str(&import_function_findings(l, r, false));
     s.push_str(&zip_local_findings(l, r, false));
@@ -2087,9 +2530,10 @@ pub fn render(
             "Составной документ OLE / MSI",
             "Compound OLE document / MSI",
         ),
+        Kind::ShellLink => t("Ярлык Windows (Shell Link)", "Windows Shell Link"),
         Kind::Text => t(
-            "Текст (UTF-8 / UTF-16 с BOM)",
-            "Text (UTF-8 / BOM-marked UTF-16)",
+            "Текст (UTF-8 / UTF-16 или UTF-32 с BOM)",
+            "Text (UTF-8 / BOM-marked UTF-16 or UTF-32)",
         ),
         Kind::Unknown => t("Неизвестно", "Unknown"),
     };
@@ -3129,6 +3573,162 @@ mod tests {
         r.known_sample = crate::analysis::known_sample(hash);
         r
     }
+    #[test]
+    fn script_vocabulary_is_contextual_and_not_a_behavior_verdict() {
+        use crate::analysis::{
+            ScriptCombination as C, ScriptDeclaration as D, ScriptFamily as F,
+            ScriptIndicator as I, TextEncoding as E, TextInspection, TextStatus as S,
+        };
+        let mut r = harmless_report();
+        r.text_inspection = Some(TextInspection {
+            encoding: E::Utf8,
+            status: S::Complete,
+            inspected_bytes: r.size as usize,
+            extension_family: None,
+            declaration_family: None,
+            declaration: None,
+            script_vocabulary_checked: false,
+            indicators: vec![],
+            combinations: vec![],
+        });
+        assert_eq!(
+            assessment_level(
+                &r,
+                None,
+                Defender::NotRun,
+                Clam::NotRun,
+                Eset::NotRun,
+                DrWeb::NotRun
+            ),
+            EvidenceLevel::Insufficient
+        );
+        let x = r.text_inspection.as_mut().unwrap();
+        x.extension_family = Some(F::PowerShell);
+        x.declaration_family = Some(F::PowerShell);
+        x.declaration = Some(D::PowerShellRequires);
+        x.script_vocabulary_checked = true;
+        x.indicators = vec![I::Network, I::Process];
+        x.combinations = vec![C::NetworkAndProcess];
+        assert_eq!(
+            assessment_level(
+                &r,
+                None,
+                Defender::NotRun,
+                Clam::NotRun,
+                Eset::NotRun,
+                DrWeb::NotRun
+            ),
+            EvidenceLevel::StaticIndicators
+        );
+        for l in [Lang::Ru, Lang::En] {
+            for report in [
+                render(
+                    l,
+                    &r,
+                    None,
+                    Defender::NotRun,
+                    Clam::NotRun,
+                    Eset::NotRun,
+                    DrWeb::NotRun,
+                ),
+                render_overview(
+                    l,
+                    &r,
+                    None,
+                    Defender::NotRun,
+                    Clam::NotRun,
+                    Eset::NotRun,
+                    DrWeb::NotRun,
+                ),
+            ] {
+                assert!(report.contains(l.t("ТЕКСТ И СЦЕНАРИИ", "TEXT & SCRIPTS")));
+                assert!(
+                    report
+                        .contains(l.t("Совместное совпадение словаря", "Vocabulary co-occurrence"))
+                );
+                assert!(report.contains(l.t("Код не выполнялся", "No code was executed")));
+                assert!(report.contains(l.t("Изучать его следует как текст", "Review it as text")));
+                assert!(!report.contains(EvidenceLevel::LocalDetection.headline(l)));
+            }
+        }
+    }
+    #[test]
+    fn shortcut_flags_are_metadata_and_not_target_inspection() {
+        use crate::analysis::{ShellLinkInspection, ShellLinkStatus as S};
+        let mut r = harmless_report();
+        r.kind = Kind::ShellLink;
+        r.shell_link = Some(ShellLinkInspection {
+            status: S::LengthChecked,
+            inspected_bytes: 30,
+            header_flags: Some(0x0082),
+            target_id_list: false,
+            link_info: true,
+            relative_path: false,
+            working_directory: false,
+            arguments: true,
+            icon_location: false,
+            unicode_strings: true,
+            network_location_declared: Some(true),
+            argument_characters: Some(4),
+            reserved_nonzero: false,
+        });
+        assert_eq!(
+            assessment_level(
+                &r,
+                None,
+                Defender::NotRun,
+                Clam::NotRun,
+                Eset::NotRun,
+                DrWeb::NotRun
+            ),
+            EvidenceLevel::Insufficient
+        );
+        for l in [Lang::Ru, Lang::En] {
+            let full = render(
+                l,
+                &r,
+                None,
+                Defender::NotRun,
+                Clam::NotRun,
+                Eset::NotRun,
+                DrWeb::NotRun,
+            );
+            let brief = render_overview(
+                l,
+                &r,
+                None,
+                Defender::NotRun,
+                Clam::NotRun,
+                Eset::NotRun,
+                DrWeb::NotRun,
+            );
+            assert!(full.contains("0x00000082") && !brief.contains("0x00000082"));
+            for report in [full, brief] {
+                assert!(report.contains(l.t("ЯРЛЫК WINDOWS", "WINDOWS SHORTCUT")));
+                assert!(report.contains(l.t(
+                    "действительность ярлыка не подтверждена",
+                    "shortcut validity is not established"
+                )));
+                assert!(report.contains(l.t(
+                    "целевой файл не открывался",
+                    "the target file was not opened"
+                )));
+            }
+        }
+        r.shell_link.as_mut().unwrap().status = S::Malformed;
+        assert_eq!(
+            assessment_level(
+                &r,
+                None,
+                Defender::NotRun,
+                Clam::NotRun,
+                Eset::NotRun,
+                DrWeb::NotRun
+            ),
+            EvidenceLevel::StaticIndicators
+        );
+    }
+
     #[test]
     fn trust_block_is_never_scan_success_and_remediation_is_early() {
         let r = harmless_report();

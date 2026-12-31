@@ -48,6 +48,81 @@ with tempfile.TemporaryDirectory(prefix="fracture-cli-qa-") as tmp:
             assert any("\u0400" <= c <= "\u04ff" for c in report)
         assert invoke(txt, d / f"report-{lang}.txt", lang, 2) is None
         assert (d / f"report-{lang}.txt").read_text(encoding="utf-8") == report
+    # Machine-readable static results carry explicit non-execution and non-verdict.
+    jpath = d / "report-json.json"
+    for expected in (0, 2):
+        p = subprocess.run([str(cli), "--inspect-json", str(txt), str(jpath)],
+                           capture_output=True, timeout=30)
+        assert p.returncode == expected, (p.returncode,p.stderr)
+        cases += 1
+        raw = jpath.read_text(encoding="utf-8")
+        doc = json.loads(raw)
+        assert doc["schema_version"]==1 and doc["analysis_mode"]=="static_only"
+        assert doc["execution"]=="not_performed" and doc["external_scanners"]=="not_requested"
+        assert doc["safety_verdict"]=="not_established" and not doc["exact_known_sha256_match"]
+        assert doc["public_advisory"] is None and doc["report"]["sha256"]==hashlib.sha256(txt.read_bytes()).hexdigest()
+        assert doc["report"]["filename"]==txt.name and str(d) not in raw
+        if expected==0:baseline=raw
+        else:assert raw==baseline
+    for bad_name in ("invalid_json.txt", "invalid_json.exe"):
+        p=subprocess.run([str(cli),"--inspect-json",str(txt),str(d/bad_name)],capture_output=True)
+        assert p.returncode==2 and not (d/bad_name).exists();cases+=1
+    # New runtime entry point: bounded lexical and shortcut header evidence.
+    # These fixtures contain only inert literal vocabulary or a shortcut
+    # header with no target. They are read as bytes, never executed/opened.
+    literal = "$example = 'curl start-process frombase64string invoke-expression'"
+    for name,content,expected_checked in (
+        ("inert.ps1",literal.encode(),True),
+        ("ordinary-document.txt",literal.encode(),False),
+        ("utf32-doc.txt",b"\xff\xfe\x00\x00"+"Synthetic text".encode("utf-32-le"),False),
+    ):
+        source=d/name;source.write_bytes(content)
+        out=d/(name+".json")
+        run=subprocess.run([str(cli),"--inspect-json",str(source),str(out)],capture_output=True,timeout=30)
+        assert run.returncode==0,(run.returncode,run.stderr);cases+=1
+        doc=json.loads(out.read_text(encoding="utf-8"));t=doc["report"]["text_inspection"]
+        assert t["script_vocabulary_checked"]==expected_checked
+        if expected_checked:
+            assert {"network","process","encoded_data","dynamic_evaluation"}<=set(t["indicators"])
+            assert {"network_and_process","encoded_and_evaluation"}<=set(t["combinations"])
+        else:
+            assert not t["indicators"] and not t["combinations"]
+        if name=="utf32-doc.txt":assert t["encoding"]=="utf32_le_bom"
+    hdr=bytearray(bytes([0x4c,0,0,0,1,0x14,2,0,0,0,0,0,0xc0,0,0,0,0,0,0,0x46])+56*b"\0")
+    struct.pack_into("<I",hdr,20,32|128)
+    hdr.extend(struct.pack("<H",5));hdr.extend("hello".encode("utf-16-le"))
+    for name,content,status in (("header-only.pdf",hdr,"length_checked"),("truncated.lnk",hdr[:-1],"malformed")):
+        source=d/name;source.write_bytes(content);out=d/(name+".json")
+        run=subprocess.run([str(cli),"--inspect-json",str(source),str(out)],capture_output=True,timeout=30)
+        assert run.returncode==0,(run.returncode,run.stderr);cases+=1
+        raw=out.read_text(encoding="utf-8");doc=json.loads(raw);r=doc["report"]
+        assert r["kind"]=="shell_link" and r["shell_link"]["status"]==status
+        assert "hello" not in raw and r["shell_link"]["arguments"]
+        if status=="length_checked":
+            assert r["shell_link"]["argument_characters"]==5
+    # SHA-256 integrity mode returns 3 with a real mismatch report; never
+    # creates output for invalid digest, never claims authenticity or safety.
+    digest=hashlib.sha256(txt.read_bytes()).hexdigest()
+    for lang in ("ru","en"):
+        dest=d/f"verify-match-{lang}.txt"
+        for expected in (0,2):
+            p=subprocess.run([str(cli),"--verify-hash",str(txt),digest.upper(),str(dest),lang],
+                             capture_output=True,timeout=30)
+            assert p.returncode==expected
+            cases+=1
+            report=dest.read_text(encoding="utf-8")
+            assert digest in report and ("Хеши совпали." if lang=="ru" else "Hashes match.") in report
+            if expected==0:baseline=report
+            else:assert report==baseline
+        miss=d/f"verify-mismatch-{lang}.txt"
+        p=subprocess.run([str(cli),"--verify-hash",str(txt),"0"*64,str(miss),lang],capture_output=True,timeout=30)
+        assert p.returncode==3
+        cases+=1
+        report=miss.read_text(encoding="utf-8")
+        assert digest in report and ("Хеши НЕ совпали." if lang=="ru" else "Hashes DO NOT match.") in report
+    invalid=d/"invalid-digest.txt"
+    p=subprocess.run([str(cli),"--verify-hash",str(txt),"not-a-hash",str(invalid),"en"],capture_output=True)
+    assert p.returncode==2 and not invalid.exists();cases+=1
     # Linux cannot run the Windows scanner path, and no vendor scan may be
     # invoked without the explicit consent switch.
     for suffix in ([], ["--consent-vendor-policy"], ["--wrong-switch"]):

@@ -413,7 +413,7 @@ fn preflight_parent(target: &Path) -> io::Result<PathBuf> {
 }
 fn current_destination(p: &Path) -> io::Result<()> {
     if !p.to_str().is_some_and(core::valid_install_destination) {
-        return Err(err("Choose a new separate FRACTURE-v060 folder"));
+        return Err(err("Choose a new separate FRACTURE-v061 folder"));
     }
     local_tree(p)?;
     preflight_parent(p)?;
@@ -498,6 +498,10 @@ fn def_registration() -> io::Result<bool> {
     registry_exists(THIS_KEY)
 }
 fn register(target: &Path, installed_bytes: u64) -> io::Result<()> {
+    let path = target
+        .to_str()
+        .ok_or_else(|| err("Invalid installation path"))?;
+    let cmd = core::uninstall_command(path).ok_or_else(|| err("Invalid uninstall command path"))?;
     let mut h: HKEY = null_mut();
     let mut disposition = 0;
     let k = wide(THIS_KEY);
@@ -521,10 +525,8 @@ fn register(target: &Path, installed_bytes: u64) -> io::Result<()> {
         unsafe {
             RegCloseKey(h);
         }
-        return Err(err("FRACTURE v0.6.0 is already registered"));
+        return Err(err("FRACTURE v0.6.1 is already registered"));
     }
-    let path = target.to_string_lossy();
-    let cmd = format!("\"{}\" --uninstall", target.join("Uninstall.exe").display());
     let write = |name: &str, value: &str| -> io::Result<()> {
         let n = wide(name);
         let v = wide(value);
@@ -784,7 +786,7 @@ pub fn pick_folder(hwnd: HWND) -> Option<PathBuf> {
 pub fn check_destination(path: &Path) -> io::Result<()> {
     if def_registration()? {
         return Err(err(
-            "FRACTURE v0.6.0 is already registered; remove it through Windows Apps first",
+            "FRACTURE v0.6.1 is already registered; remove it through Windows Apps first",
         ));
     }
     if pending_journal()?.is_some() {
@@ -827,7 +829,7 @@ fn create_shortcut(folder: &Path, exe: &Path) -> io::Result<PathBuf> {
     let dest = folder.join(SHORTCUT);
     require_missing_link(&dest)?;
     let stage = tempfile::Builder::new()
-        .prefix(".fracture-v060-link-")
+        .prefix(".fracture-v061-link-")
         .tempdir_in(folder)?
         .keep();
     let linkpath = stage.join("new.lnk");
@@ -866,7 +868,7 @@ fn remove_matching_link(folder: &Path, name: &str, exe: &Path) -> io::Result<()>
     fs::remove_file(p)
 }
 fn remove_old(old: &Old) -> io::Result<()> {
-    // v0.4 and v0.5.0–0.5.6 are deliberately read-only in this release. No previous native executable
+    // v0.4 through v0.6.0 are deliberately read-only in this release. No previous native executable
     // is launched; only opt-in exact-file removal of independently known v0.1–v0.3.
     if !core::legacy_removal_allowed(old.key, &old.version) || !old.removable() {
         return Err(err("This previous release is preserved"));
@@ -1002,7 +1004,7 @@ fn write_log(lines: &[String]) -> Option<PathBuf> {
     let folder = known(&FOLDERID_LocalAppData).ok()?;
     let _pins = pin_tree(&folder, true, false).ok()?;
     let mut log = tempfile::Builder::new()
-        .prefix("FRACTURE-v060-setup-")
+        .prefix("FRACTURE-v061-setup-")
         .suffix(".log")
         .tempfile_in(folder)
         .ok()?;
@@ -1021,7 +1023,7 @@ pub fn install(
     progress(12, "verified");
     if def_registration()? {
         return Err(err(
-            "FRACTURE v0.6.0 is already registered. Uninstall it through Windows Apps first.",
+            "FRACTURE v0.6.1 is already registered. Uninstall it through Windows Apps first.",
         ));
     }
     current_destination(&o.target)?;
@@ -1168,7 +1170,7 @@ pub fn install(
 
 pub fn validate_uninstall(path: &Path) -> io::Result<(Manifest, Vec<Owned>)> {
     if !path.to_str().is_some_and(core::valid_install_destination) {
-        return Err(err("Not a dedicated FRACTURE-v060 folder"));
+        return Err(err("Not a dedicated FRACTURE-v061 folder"));
     }
     local_tree(path)?;
     let parent = path
@@ -1182,17 +1184,22 @@ pub fn validate_uninstall(path: &Path) -> io::Result<(Manifest, Vec<Owned>)> {
     {
         return Err(err("Unsupported canonical installation path"));
     }
-    if !expect_reg(THIS_KEY, "DisplayName", DISPLAY_NAME)
+    // current_exe may use canonical casing while the folder picker stored an
+    // equivalent spelling. Resolve and pin both, then compare the exact canonical
+    // paths. Never authorize a separate case-sensitive path based on case folding.
+    let registered = reg(THIS_KEY, "InstallLocation")?
+        .ok_or_else(|| err("Registered installation path is missing"))?;
+    let registered_path = Path::new(&registered);
+    let command = core::uninstall_command(&registered)
+        .ok_or_else(|| err("Registered uninstall path is unsupported"))?;
+    let _registered_pins = pin_tree(registered_path, true, false)?;
+    if canonical_local(registered_path)? != canonical_local(path)?
+        || !expect_reg(THIS_KEY, "DisplayName", DISPLAY_NAME)
         || !expect_reg(THIS_KEY, "DisplayVersion", VERSION)
-        || !expect_reg(THIS_KEY, "InstallLocation", &path.to_string_lossy())
         || !expect_reg(THIS_KEY, "Publisher", "Odium")
-        || !expect_reg(
-            THIS_KEY,
-            "UninstallString",
-            &format!("\"{}\" --uninstall", path.join("Uninstall.exe").display()),
-        )
+        || !expect_reg(THIS_KEY, "UninstallString", &command)
     {
-        return Err(err("Not a registered FRACTURE v0.6.0 installation"));
+        return Err(err("Not a registered FRACTURE v0.6.1 installation"));
     }
     let json = core::read_bounded(&path.join("installation.json"))?;
     let manifest: Manifest = serde_json::from_slice(&json).map_err(io::Error::other)?;

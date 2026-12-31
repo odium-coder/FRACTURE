@@ -16,7 +16,11 @@ use std::{
     io::Write,
     path::PathBuf,
     ptr::{null, null_mut},
-    sync::mpsc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     time::Instant,
 };
 use windows_sys::Win32::{
@@ -59,6 +63,7 @@ const AUTO_AV: usize = 111;
 const ENGINE_CHECK: usize = 112;
 const CLEAR_RECENT: usize = 113;
 const VT_LOOKUP: usize = 114;
+const BATCH_PICK: usize = 115;
 const ENGINE_NAMES: [&str; 4] = ["Microsoft Defender", "ClamAV", "ESET", "Dr.Web"];
 const N_ANALYSIS: usize = 201;
 const N_BEHAVIOR: usize = 202;
@@ -262,6 +267,7 @@ struct ButtonPaint {
     has_report: bool,
     show_details: bool,
     auto_av: bool,
+    batch_running: bool,
     motion: NavMotion,
 }
 struct Ui {
@@ -286,6 +292,9 @@ enum Work {
     AvProgress(Progress),
     Import(Result<Reputation, String>),
     VtLookup(Result<Reputation, LookupError>),
+    BatchStarted(usize),
+    BatchItem(usize, Result<BatchEvidence, String>),
+    BatchFinished(bool),
     Lab(HostEvidence),
     Readiness([bool; 4]),
     AutoConsentChanged,
@@ -379,10 +388,301 @@ impl VtRequest {
         )
     }
 }
+// Sequential, explicitly selected static batch. A batch owns no file bytes,
+// disassembly export, vendor scanner request, API key, or network capability.
+#[derive(Clone, Debug)]
+struct BatchEvidence {
+    name: String,
+    sha256: String,
+    bytes: u64,
+    kind: String,
+    level: EvidenceLevel,
+    known: Option<String>,
+}
+impl BatchEvidence {
+    fn from_report(r: Report) -> Self {
+        let level = locale::assessment_level(
+            &r,
+            None,
+            Defender::NotRun,
+            Clam::NotRun,
+            Eset::NotRun,
+            DrWeb::NotRun,
+        );
+        Self {
+            name: analysis::sanitize_display(&r.filename, 140),
+            sha256: r.sha256,
+            bytes: r.size,
+            kind: format!("{:?}", r.kind),
+            level,
+            known: r.known_sample.map(|n| analysis::sanitize_display(n, 180)),
+        }
+    }
+}
+#[derive(Debug)]
+enum BatchRowState {
+    Pending,
+    Running,
+    Complete(BatchEvidence),
+    Failed(String),
+    Skipped,
+    Interrupted,
+}
+struct BatchRow {
+    name: String,
+    state: BatchRowState,
+}
+struct BatchReport {
+    rows: Vec<BatchRow>,
+    running: bool,
+    stop_requested: bool,
+    cancel: Arc<AtomicBool>,
+}
+impl BatchReport {
+    fn new(paths: &[PathBuf]) -> Option<Self> {
+        if paths.is_empty() || paths.len() > odium_fileguard::paths::MAX_BATCH_FILES {
+            return None;
+        }
+        Some(Self {
+            rows: paths
+                .iter()
+                .map(|p| BatchRow {
+                    name: p
+                        .file_name()
+                        .map(|n| analysis::sanitize_display(&n.to_string_lossy(), 140))
+                        .unwrap_or_default(),
+                    state: BatchRowState::Pending,
+                })
+                .collect(),
+            running: true,
+            stop_requested: false,
+            cancel: Arc::new(AtomicBool::new(false)),
+        })
+    }
+    fn start(&mut self, index: usize) {
+        if self.running {
+            if let Some(row) = self.rows.get_mut(index) {
+                if matches!(row.state, BatchRowState::Pending) {
+                    row.state = BatchRowState::Running;
+                }
+            }
+        }
+    }
+    fn completed(
+        &mut self,
+        index: usize,
+        result: Result<BatchEvidence, String>,
+    ) -> Option<&BatchEvidence> {
+        if !self.running {
+            return None;
+        }
+        let row = self.rows.get_mut(index)?;
+        if !matches!(row.state, BatchRowState::Running) {
+            return None;
+        }
+        row.state = match result {
+            Ok(evidence) => BatchRowState::Complete(evidence),
+            Err(error) => BatchRowState::Failed(analysis::sanitize_display(&error, 220)),
+        };
+        if let BatchRowState::Complete(evidence) = &row.state {
+            Some(evidence)
+        } else {
+            None
+        }
+    }
+    fn stop(&mut self) {
+        if self.running {
+            self.stop_requested = true;
+            self.cancel.store(true, Ordering::Release);
+        }
+    }
+    fn finish(&mut self, cancelled: bool) {
+        // Only a confirmed worker cancellation marks a waiting file skipped.
+        // A missing result/worker disconnect is not presented as success.
+        for row in &mut self.rows {
+            match row.state {
+                BatchRowState::Pending if cancelled => row.state = BatchRowState::Skipped,
+                BatchRowState::Pending | BatchRowState::Running => {
+                    row.state = BatchRowState::Interrupted
+                }
+                _ => (),
+            }
+        }
+        self.running = false;
+    }
+    fn counts(&self) -> [usize; 7] {
+        // complete, failed, skipped, interrupted, running, pending, exact
+        let mut count = [0; 7];
+        for row in &self.rows {
+            match &row.state {
+                BatchRowState::Complete(e) => {
+                    count[0] += 1;
+                    count[6] += usize::from(e.level == EvidenceLevel::KnownSample);
+                }
+                BatchRowState::Failed(_) => count[1] += 1,
+                BatchRowState::Skipped => count[2] += 1,
+                BatchRowState::Interrupted => count[3] += 1,
+                BatchRowState::Running => count[4] += 1,
+                BatchRowState::Pending => count[5] += 1,
+            }
+        }
+        count
+    }
+    fn status(&self, l: Lang) -> String {
+        let n = self.counts();
+        if self.running {
+            if self.stop_requested {
+                l.t(
+                    "Остановка после текущего файла…",
+                    "Stopping after the current file…",
+                )
+                .into()
+            } else {
+                format!(
+                    "{}: {}/{}",
+                    l.t("Обработано", "Processed"),
+                    n[0] + n[1],
+                    self.rows.len()
+                )
+            }
+        } else {
+            format!(
+                "{}: {}/{} · {} {} · {} {}",
+                l.t("Статический анализ завершён", "Static batch ended"),
+                n[0],
+                self.rows.len(),
+                n[1],
+                l.t("ошибок", "errors"),
+                n[2] + n[3],
+                l.t("не проверено", "not inspected")
+            )
+        }
+    }
+    fn render(&self, l: Lang) -> String {
+        use std::fmt::Write as _;
+        let t = |ru, en| l.t(ru, en);
+        let n = self.counts();
+        let mut out = format!(
+            "{}\n{}\n{}\n\n",
+            t("ПАКЕТНЫЙ СТАТИЧЕСКИЙ АНАЛИЗ", "STATIC BATCH INSPECTION"),
+            self.status(l),
+            t(
+                "Только выбранные файлы. Антивирусы, VirusTotal и исполнение файлов для пакета отключены, даже при включённой автоматической AV-проверке.",
+                "Only selected files. Vendor antivirus scans, VirusTotal and file execution are disabled for the batch, even with automatic AV enabled."
+            )
+        );
+        let _ = writeln!(
+            out,
+            "{}: {} · {}: {} · {}: {} · {}: {} · {}: {} · {}: {}\n{}: {}\n",
+            t("Всего", "Total"),
+            self.rows.len(),
+            t("Завершено", "Completed"),
+            n[0],
+            t("Ошибки", "Errors"),
+            n[1],
+            t("Пропущено", "Skipped"),
+            n[2],
+            t("Прервано", "Interrupted"),
+            n[3],
+            t("Ожидают / проверяются", "Waiting / inspecting"),
+            n[4] + n[5],
+            t(
+                "Точные совпадения с известными SHA-256",
+                "Exact known malicious SHA-256 matches"
+            ),
+            n[6]
+        );
+        for (i, row) in self.rows.iter().enumerate() {
+            let name = if row.name.is_empty() {
+                t("(имя недоступно)", "(name unavailable)")
+            } else {
+                &row.name
+            };
+            let _ = writeln!(out, "{}. {name}", i + 1);
+            match &row.state {
+                BatchRowState::Complete(e) => {
+                    let _ = writeln!(
+                        out,
+                        "   {}: {} {} · {}: {}\n   SHA-256: {}\n   {}",
+                        t("Размер", "Size"),
+                        e.bytes,
+                        t("байт", "bytes"),
+                        t("Тип", "Type"),
+                        e.kind,
+                        e.sha256,
+                        e.level.headline(l)
+                    );
+                    if let Some(known) = &e.known {
+                        let _ = writeln!(
+                            out,
+                            "   {}: {known}",
+                            t(
+                                "Точная запись локальной базы",
+                                "Exact local database record"
+                            )
+                        );
+                    }
+                }
+                BatchRowState::Failed(error) => {
+                    let _ = writeln!(
+                        out,
+                        "   {}: {error}",
+                        t(
+                            "Ошибка локального анализа; вердикт отсутствует",
+                            "Static inspection failed; no verdict"
+                        )
+                    );
+                }
+                BatchRowState::Pending => {
+                    let _ = writeln!(out, "   {}", t("Ожидает анализа", "Waiting for inspection"));
+                }
+                BatchRowState::Running => {
+                    let _ = writeln!(
+                        out,
+                        "   {}",
+                        t(
+                            "Чтение файла… результат ещё не получен",
+                            "Reading file… no result yet"
+                        )
+                    );
+                }
+                BatchRowState::Skipped => {
+                    let _ = writeln!(
+                        out,
+                        "   {}",
+                        t("Пропущен после остановки", "Skipped after cancellation")
+                    );
+                }
+                BatchRowState::Interrupted => {
+                    let _ = writeln!(
+                        out,
+                        "   {}",
+                        t(
+                            "Анализ прерван без результата",
+                            "Interrupted without a result"
+                        )
+                    );
+                }
+            }
+            out.push('\n');
+        }
+        let _ = writeln!(
+            out,
+            "{}",
+            t(
+                "Это сводка, не заключение о безопасности. Для подробного отчёта выберите файл отдельно. Имена, размеры и SHA-256 относятся к прочитанным данным на момент анализа.",
+                "This is a summary, not a safety verdict. Select a file individually for its detailed report. Names, sizes and SHA-256 refer to the data inspected at the time of analysis."
+            )
+        );
+        out
+    }
+}
+
 struct Host {
     path: Option<PathBuf>,
     selection_size: Option<u64>,
     report: Option<Report>,
+    batch: Option<BatchReport>,
     reputation: Option<Reputation>,
     vt_request: VtRequest,
     defender: Defender,
@@ -403,6 +703,7 @@ impl Default for Host {
             path: None,
             selection_size: None,
             report: None,
+            batch: None,
             reputation: None,
             vt_request: VtRequest::NotRequested,
             defender: Defender::NotRun,
@@ -1261,6 +1562,7 @@ fn create(l: Lang) {
             PICK,
             SCAN,
             AV,
+            BATCH_PICK,
             RESET,
             LANGUAGE,
             DETAILS,
@@ -1387,12 +1689,15 @@ impl App {
                 has_report: self.host.report.is_some(),
                 show_details: self.show_details,
                 auto_av: self.auto_av,
+                batch_running: self.host.batch.as_ref().is_some_and(|b| b.running),
                 motion: self.motion,
             }))
         });
     }
     fn caption(&self, id: usize) -> &'static str {
-        if id == AUTO_AV {
+        if id == RESET && self.host.batch.as_ref().is_some_and(|b| b.running) {
+            self.t("Стоп", "Stop")
+        } else if id == AUTO_AV {
             auto_caption(self.l, self.auto_av)
         } else if id == SCAN && self.auto_av {
             self.t("Анализ + AV", "Inspect + AV")
@@ -1767,17 +2072,22 @@ impl App {
             Page::Analysis => (
                 self.t("Главная", "Home"),
                 self.t(
-                    "Статический анализ файла без исполнения.",
-                    "Static inspection without file execution.",
+                    "Статический анализ одного файла или пакета до 8 файлов без исполнения.",
+                    "Static inspection of one file or up to 8 files without execution.",
                 ),
                 self.t("Результаты анализа", "Analysis results"),
             ),
             Page::Report => (
                 self.t("Отчёт", "Report"),
-                if self.show_details {
+                if host.batch.is_some() {
                     self.t(
-                        "Расширенный аналитический отчёт. Экспорт в настройках.",
-                        "Extended analysis report. Export from Settings.",
+                        "Сводка пакета. Только статический анализ; экспорт TXT.",
+                        "Batch summary. Static inspection only; TXT export.",
+                    )
+                } else if self.show_details {
+                    self.t(
+                        "Расширенный отчёт. Экспорт и внешние сведения доступны здесь.",
+                        "Extended report. Export and external evidence are available here.",
                     )
                 } else {
                     self.t(
@@ -1836,13 +2146,22 @@ impl App {
                 self.document_mark(hdc, l + 16, y + 13);
             }
             let tx = l + if wide_card { 66 } else { 13 };
-            let name = host
-                .path
-                .as_ref()
-                .and_then(|p| p.file_name())
-                .map(|s| analysis::sanitize_display(&s.to_string_lossy(), 140))
-                .unwrap_or_else(|| self.t("Файл не выбран", "No file selected").into());
-            let detail = if let Some(bytes) = host.selection_size {
+            let name = if let Some(batch) = &host.batch {
+                format!(
+                    "{}: {}",
+                    self.t("Пакет файлов", "Batch files"),
+                    batch.rows.len()
+                )
+            } else {
+                host.path
+                    .as_ref()
+                    .and_then(|p| p.file_name())
+                    .map(|s| analysis::sanitize_display(&s.to_string_lossy(), 140))
+                    .unwrap_or_else(|| self.t("Файл не выбран", "No file selected").into())
+            };
+            let detail = if let Some(batch) = &host.batch {
+                batch.status(self.l)
+            } else if let Some(bytes) = host.selection_size {
                 format!(
                     "{bytes} {} · {}",
                     self.t("байт", "bytes"),
@@ -2143,6 +2462,9 @@ impl App {
         )
     }
     fn report_contents(&self, g: &Host) -> String {
+        if let Some(batch) = &g.batch {
+            return batch.render(self.l);
+        }
         let Some(r) = &g.report else {
             let heading = if g.work.is_some() {
                 self.status.as_str()
@@ -2233,6 +2555,10 @@ impl App {
             SendMessageW(hw, EM_SETREADONLY, 0, 0);
         }
         let sections = [
+            self.t("ПАКЕТНЫЙ СТАТИЧЕСКИЙ АНАЛИЗ", "STATIC BATCH INSPECTION"),
+            self.t("ОБЪЁМ ПРОВЕРКИ", "INSPECTION COVERAGE"),
+            self.t("ИМПОРТ ФУНКЦИЙ PE", "PE FUNCTION IMPORTS"),
+            self.t("ЛОКАЛЬНЫЕ ЗАГОЛОВКИ ZIP", "ZIP LOCAL HEADERS"),
             self.t("ОЦЕНКА", "ASSESSMENT"),
             self.t("РЕКОМЕНДАЦИИ", "RECOMMENDATIONS"),
             self.t("СТАТИЧЕСКИЕ НАБЛЮДЕНИЯ", "STATIC OBSERVATIONS"),
@@ -2451,12 +2777,18 @@ impl App {
             ) {
                 true
             } else if g.work.is_some() {
-                false
+                *id == RESET
+                    && g.batch
+                        .as_ref()
+                        .is_some_and(|b| b.running && !b.stop_requested)
             } else {
                 match *id {
-                    PICK | LANGUAGE | DETAILS | LAB_CHECK | AUTO_AV | ENGINE_CHECK => true,
+                    PICK | BATCH_PICK | LANGUAGE | LAB_CHECK | AUTO_AV | ENGINE_CHECK => true,
+                    DETAILS => g.batch.is_none(),
+                    SAVE => g.report.is_some() || g.batch.as_ref().is_some_and(|b| !b.running),
                     CLEAR_RECENT => !g.recent.entries.is_empty(),
-                    SCAN | RESET => g.path.is_some(),
+                    SCAN => g.path.is_some(),
+                    RESET => g.path.is_some() || g.batch.is_some(),
                     _ => g.report.is_some(),
                 }
             };
@@ -2489,6 +2821,9 @@ impl App {
                     h.av_request = AvRequest::Interrupted;
                 }
                 h.av_live = None;
+                if let Some(batch) = h.batch.as_mut().filter(|b| b.running) {
+                    batch.finish(false);
+                }
                 if h.vt_request == VtRequest::Requested {
                     h.vt_request = VtRequest::Interrupted;
                 }
@@ -2528,6 +2863,7 @@ impl App {
                 return;
             }
         };
+        g.batch = None;
         g.path = Some(p);
         g.selection_size = Some(size);
         g.report = None;
@@ -2706,14 +3042,80 @@ impl App {
             self.navigate(page);
             return;
         }
-        let h = &mut self.host;
-        if h.work.is_some() {
+        if self.host.work.is_some() {
+            if id == RESET {
+                if let Some(batch) = self.host.batch.as_mut().filter(|b| b.running) {
+                    batch.stop();
+                    self.status = batch.status(l);
+                    self.refresh();
+                }
+            }
             return;
         }
+        let h = &mut self.host;
         match id {
             PICK => {
                 if let Some(p) = platform::choose_file(hw, false, false, l) {
                     self.select_path(p);
+                }
+            }
+            BATCH_PICK => {
+                match platform::choose_files(hw, l) {
+                    Ok(None) => (),
+                    Err(_) => {
+                        msg(
+                            hw,
+                            "FRACTURE",
+                            t(
+                                "Выберите от одного до восьми обычных локальных файлов. Недопустимый выбор или ошибка диалога; прежний результат сохранён.",
+                                "Select one to eight ordinary local files. Invalid selection or picker error; previous result retained.",
+                            ),
+                            MB_OK | MB_ICONWARNING,
+                        );
+                    }
+                    Ok(Some(paths)) => {
+                        if let Some(batch) = BatchReport::new(&paths) {
+                            // Explicit selection is the only entry point. The worker
+                            // never invokes automatic or manual AV/VT handlers.
+                            let cancel = batch.cancel.clone();
+                            h.path = None;
+                            h.selection_size = None;
+                            h.report = None;
+                            h.reputation = None;
+                            h.vt_request = VtRequest::NotRequested;
+                            h.defender = Defender::NotRun;
+                            h.clam = Clam::NotRun;
+                            h.eset = Eset::NotRun;
+                            h.drweb = DrWeb::NotRun;
+                            h.av_origin = AvOrigin::None;
+                            h.av_request = AvRequest::NotRequested;
+                            h.av_live = None;
+                            h.batch = Some(batch);
+                            self.run_work(
+                                t(
+                                    "Пакетный статический анализ · без AV или сети",
+                                    "Static batch inspection · no AV scans or network",
+                                ),
+                                move |tx| {
+                                    for (index, path) in paths.into_iter().enumerate() {
+                                        if cancel.load(Ordering::Acquire) {
+                                            return Work::BatchFinished(true);
+                                        }
+                                        if tx.send(Work::BatchStarted(index)).is_err() {
+                                            return Work::BatchFinished(false);
+                                        }
+                                        let result = analysis::inspect(&path)
+                                            .map(BatchEvidence::from_report)
+                                            .map_err(|error| error.to_string());
+                                        if tx.send(Work::BatchItem(index, result)).is_err() {
+                                            return Work::BatchFinished(false);
+                                        }
+                                    }
+                                    Work::BatchFinished(false)
+                                },
+                            );
+                        }
+                    }
                 }
             }
             SCAN => {
@@ -2833,7 +3235,35 @@ impl App {
                 );
             }
             SAVE => {
-                if let Some(r) = h.report.as_ref() {
+                if let Some(batch) = h.batch.as_ref() {
+                    if batch.running {
+                        return;
+                    }
+                    if let Some(out) = platform::choose_file(hw, true, false, l) {
+                        let report = batch.render(l);
+                        let wrote = platform::create_report(&out).and_then(|mut f| {
+                            f.write_all(report.as_bytes())?;
+                            f.flush()?;
+                            f.sync_all()
+                        });
+                        if wrote.is_err() {
+                            msg(
+                                hw,
+                                "FRACTURE",
+                                t(
+                                    "Сводка не сохранена. Укажите новое имя TXT в локальной папке.",
+                                    "Batch summary was not saved. Choose a new TXT filename in a local folder.",
+                                ),
+                                MB_OK | MB_ICONWARNING,
+                            );
+                        } else {
+                            self.status =
+                                t("Сводка пакета экспортирована.", "Batch summary exported.")
+                                    .into();
+                            self.paint_now();
+                        }
+                    }
+                } else if let Some(r) = h.report.as_ref() {
                     if let Some(out) = platform::choose_file(hw, true, false, l) {
                         let report = locale::render(
                             l,
@@ -2950,6 +3380,7 @@ impl App {
                 self.refresh();
             }
             RESET => {
+                h.batch = None;
                 h.path = None;
                 h.selection_size = None;
                 h.report = None;
@@ -2997,6 +3428,27 @@ impl App {
                     self.receive_av_progress(event);
                     latest_progress = true;
                 }
+                Some(Ok(Work::BatchStarted(index))) => {
+                    if let Some(batch) = self.host.batch.as_mut() {
+                        batch.start(index);
+                        self.status = batch.status(self.l);
+                    }
+                    latest_progress = true;
+                }
+                Some(Ok(Work::BatchItem(index, result))) => {
+                    let h = &mut self.host;
+                    if let Some(batch) = h.batch.as_mut() {
+                        if let Some(evidence) = batch.completed(index, result) {
+                            h.recent.record_metadata(
+                                &evidence.name,
+                                &evidence.sha256,
+                                evidence.bytes,
+                            );
+                        }
+                        self.status = batch.status(self.l);
+                    }
+                    latest_progress = true;
+                }
                 Some(Ok(result)) => {
                     terminal = Some(Some(result));
                     break;
@@ -3011,7 +3463,11 @@ impl App {
         let Some(work) = terminal else {
             if latest_progress {
                 self.refresh_report(true);
-                self.invalidate_live();
+                if self.host.batch.as_ref().is_some_and(|b| b.running) {
+                    self.paint_now();
+                } else {
+                    self.invalidate_live();
+                }
             }
             return;
         };
@@ -3022,6 +3478,11 @@ impl App {
         let auto_allowed = auto_requested && self.revalidate_auto(true);
         let h = &mut self.host;
         h.work = None;
+        if let Some(batch) = h.batch.as_mut().filter(|b| b.running) {
+            if !matches!(&work, Some(Work::BatchFinished(_))) {
+                batch.finish(false);
+            }
+        }
         if h.av_request == AvRequest::Requested && !matches!(&work, Some(Work::Av(..))) {
             h.av_request = AvRequest::Interrupted;
         }
@@ -3104,6 +3565,27 @@ impl App {
                     "Report rejected. Use the VT file JSON for this SHA-256.",
                 )
             }
+            Some(Work::BatchFinished(cancelled)) => {
+                if let Some(batch) = h.batch.as_mut() {
+                    batch.finish(cancelled);
+                    if cancelled {
+                        t(
+                            "Пакет остановлен. Непроверенные файлы отмечены.",
+                            "Batch stopped. Uninspected files are marked.",
+                        )
+                    } else {
+                        t(
+                            "Пакет завершён. Сводка доступна для экспорта.",
+                            "Batch ended. The summary is available for export.",
+                        )
+                    }
+                } else {
+                    t(
+                        "Результат пакета отсутствует.",
+                        "No batch result available.",
+                    )
+                }
+            }
             Some(Work::VtLookup(Ok(rep))) => {
                 if h.report
                     .as_ref()
@@ -3152,7 +3634,10 @@ impl App {
                     "Host check finished. File execution is disabled.",
                 )
             }
-            None | Some(Work::AvProgress(_)) => t(
+            None
+            | Some(Work::AvProgress(_))
+            | Some(Work::BatchStarted(_))
+            | Some(Work::BatchItem(..)) => t(
                 "Задача прервана. Полученные результаты могут быть неполными.",
                 "Task interrupted. Received results may be incomplete.",
             ),
@@ -3543,7 +4028,9 @@ impl ButtonPaint {
         }
         r.top += self.s(2);
         r.bottom -= self.s(2);
-        let caption = if id == AUTO_AV {
+        let caption = if id == RESET && self.batch_running {
+            self.lang.t("Стоп", "Stop")
+        } else if id == AUTO_AV {
             auto_caption(self.lang, self.auto_av)
         } else if id == SCAN && self.auto_av {
             self.lang.t("Анализ + AV", "Inspect + AV")
@@ -3584,6 +4071,7 @@ fn auto_caption(l: Lang, enabled: bool) -> &'static str {
 fn caption_for(l: Lang, id: usize, details: bool) -> &'static str {
     match id {
         PICK => l.t("Выбрать файл…", "Choose file…"),
+        BATCH_PICK => l.t("Пакет файлов…", "Batch files…"),
         SCAN => l.t("Анализ файла", "Inspect file"),
         N_ANALYSIS => l.t("Главная", "Home"),
         N_BEHAVIOR => l.t("Открыть Lab", "Open Lab"),
@@ -3612,6 +4100,7 @@ fn caption_for(l: Lang, id: usize, details: bool) -> &'static str {
 fn compact_caption_for(l: Lang, id: usize, details: bool) -> &'static str {
     match id {
         PICK => l.t("Выбрать…", "Choose…"),
+        BATCH_PICK => l.t("Пакет…", "Batch…"),
         SCAN => l.t("Анализ", "Inspect"),
         LANGUAGE => l.t("RU → EN", "EN → RU"),
         SAVE => l.t("TXT…", "TXT…"),
@@ -3861,15 +4350,16 @@ impl Layout {
                 let width = (content / 3).clamp(104, 156);
                 (r - 14 - width, y + 10, width, 42)
             }
-            SCAN | AV | RESET if self.page == Page::Analysis => {
+            SCAN | AV | BATCH_PICK | RESET if self.page == Page::Analysis => {
                 let inner = content - 28;
                 let gap = 8;
-                let clear = (inner / 4).clamp(58, 92);
-                let width = ((inner - clear - 2 * gap) / 2).clamp(1, 188);
+                let clear = (inner / 4).clamp(46, 92);
+                let width = ((inner - clear - 3 * gap) / 3).clamp(1, 166);
                 let hh = if self.tiny { 31 } else { 38 };
                 match id {
                     SCAN => (l + 14, self.hero_row, width, hh),
                     AV => (l + 14 + width + gap, self.hero_row, width, hh),
+                    BATCH_PICK => (l + 14 + 2 * (width + gap), self.hero_row, width, hh),
                     _ => (r - 14 - clear, self.hero_row, clear, hh),
                 }
             }
@@ -4274,6 +4764,92 @@ mod live_progress_tests {
                 .context(Lang::En)
                 .contains("404")
         );
+    }
+
+    #[test]
+    fn batch_rows_track_real_results_and_stop_without_false_success() {
+        let paths: Vec<PathBuf> = (0..odium_fileguard::paths::MAX_BATCH_FILES)
+            .map(|i| PathBuf::from(format!("note-{i}.txt")))
+            .collect();
+        assert!(BatchReport::new(&[]).is_none());
+        let mut too_many = paths.clone();
+        too_many.push("extra.txt".into());
+        assert!(BatchReport::new(&too_many).is_none());
+        let mut batch = BatchReport::new(&paths).unwrap();
+        assert_eq!(batch.counts(), [0, 0, 0, 0, 0, 8, 0]);
+        // A result not preceded by a start event is ignored.
+        assert!(batch.completed(7, Err("unexpected".into())).is_none());
+        assert_eq!(batch.counts()[5], 8);
+        batch.start(0);
+        batch.completed(
+            0,
+            Ok(BatchEvidence {
+                name: "note-0.txt".into(),
+                sha256: "a".repeat(64),
+                bytes: 10,
+                kind: "Text".into(),
+                level: EvidenceLevel::Insufficient,
+                known: None,
+            }),
+        );
+        batch.start(1);
+        batch.completed(1, Err("regular file required".into()));
+        batch.start(2);
+        batch.stop();
+        assert!(batch.cancel.load(Ordering::Acquire));
+        assert!(batch.stop_requested);
+        batch.completed(
+            2,
+            Ok(BatchEvidence {
+                name: "note-2.txt".into(),
+                sha256: "b".repeat(64),
+                bytes: 12,
+                kind: "Text".into(),
+                level: EvidenceLevel::Insufficient,
+                known: None,
+            }),
+        );
+        batch.finish(true);
+        assert_eq!(batch.counts(), [2, 1, 5, 0, 0, 0, 0]);
+        let en = batch.render(Lang::En);
+        let ru = batch.render(Lang::Ru);
+        assert!(en.contains("Static inspection failed; no verdict"));
+        assert!(en.contains("Vendor antivirus scans, VirusTotal and file execution are disabled"));
+        assert_eq!(en.matches("Skipped after cancellation").count(), 5);
+        assert!(ru.contains("Пропущен после остановки"));
+        let mut lost = BatchReport::new(&paths).unwrap();
+        lost.start(0);
+        lost.finish(false);
+        assert_eq!(lost.counts(), [0, 0, 0, 8, 0, 0, 0]);
+        assert!(
+            lost.render(Lang::En)
+                .contains("Interrupted without a result")
+        );
+    }
+    #[test]
+    fn batch_home_controls_do_not_overlap() {
+        let ids = [SCAN, AV, BATCH_PICK, RESET];
+        for (w, h) in [
+            (420, 320),
+            (480, 340),
+            (584, 396),
+            (640, 460),
+            (820, 520),
+            (1200, 780),
+            (1920, 1080),
+        ] {
+            let g = Layout::new(w, h, Page::Analysis);
+            let rects: Vec<_> = ids.iter().map(|id| g.control(*id).unwrap()).collect();
+            for (i, a) in rects.iter().enumerate() {
+                assert!(a.0 >= g.left && a.0 + a.2 <= g.right);
+                assert!(a.1 >= g.body_top && a.1 + a.3 <= g.report_top);
+                for b in &rects[i + 1..] {
+                    assert!(
+                        !(a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3)
+                    );
+                }
+            }
+        }
     }
 
     #[test]

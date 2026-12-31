@@ -1,4 +1,4 @@
-# Security scope · FRACTURE 0.6.0 Preview
+# Security scope · FRACTURE 0.6.1 Preview
 
 **This is a local file triage application, not a verified malware execution environment.**
 
@@ -16,3 +16,8 @@
 - **Report explanations.** A known sample's exact SHA-256, a local engine's reported outcome, imported historical detections and static string hints are distinct evidence. An unfamiliar external label is not automatically a confirmed malware family. No automatic sample execution or remediation was added.
 
 - **Dependency advisory cross-check (2026-12-31):** the two exact lockfiles were checked against the downloaded official [RustSec advisory DB](https://rustsec.org/) metadata snapshot. Of 54 distinct package/version pairs, 9 matched advisory entries and all matched patched version ranges. See [recorded metadata](RUSTSEC-SNAPSHOT.json) and `scripts/audit-rustsec-snapshot.py`. This is a limited version-range comparison, not a comprehensive cargo-audit, penetration test, or guarantee that dependencies are free of unknown vulnerabilities.
+
+- **Local structured reports and hash-only integrity.** The JSON CLI serializes bounded static observations and explicitly states no execution, external scans, reputation or safety verdict. Output is a new local JSON file, never overwritten, capped to 2 MiB. Treat filenames and archive-entry names as potentially private. Hash-only CLI compares a user-supplied expected SHA-256 to actual file bytes without running format parsers. It verifies neither expected hash provenance nor publisher trust. See [schema and exit codes](JSON-REPORT.md).
+
+- **Batch GUI.** One native multiselect dialog accepts at most eight ordinary Windows paths, rejects malformed/oversized selections without truncation, does not add files to the dialog recent list, and does not open links or enumerate folders. Each explicitly selected file follows the existing per-file local-read guard. No AV or VT is launched by batch; the user may stop between files, not interrupt an already started read. Partial, error and skipped outcomes remain distinct; batch export contains only compact observations and identity.
+- **Text and Windows shortcut observations.** A bounded 128 KiB text prefix is examined for supported BOM encodings and contextual script vocabulary. A filename extension, declared interpreter or vocabulary co-occurrence is not proof of malicious behavior; ordinary prose is not treated as an executed script. Shell Link fixed/header-declared metadata and bounded string lengths may be shown, but the link target and arguments are not followed, resolved or executed. Unsupported/malformed or truncated structures remain explicitly incomplete. No embedded commands or argument payloads are exported.

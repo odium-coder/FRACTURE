@@ -1,22 +1,35 @@
+﻿#requires -Version 5.1
 # FRACTURE optional vendor-download helper. No installation, no execution.
 # The verified release is pinned intentionally; re-audit before any update.
 [CmdletBinding(DefaultParameterSetName='Guide')]
 param(
     [Parameter(Mandatory,ParameterSetName='Download')][switch]$Download,
-    [Parameter(Mandatory,ParameterSetName='Verify')][string]$VerifyFolder
+    [Parameter(Mandatory,ParameterSetName='Verify')][string]$VerifyFolder,
+    [Parameter(ParameterSetName='Guide')][switch]$GuideOnly,
+    [ValidateSet('ru','en')][string]$Language = 'en'
 )
 Set-StrictMode -Version 3
 $ErrorActionPreference = 'Stop'
+if (-not $PSBoundParameters.ContainsKey('Language') -and [Globalization.CultureInfo]::CurrentUICulture.TwoLetterISOLanguageName -eq 'ru') {
+    $Language = 'ru'
+}
+function LocalText([string]$Ru, [string]$En) {
+    if ($Language -eq 'ru') { $Ru } else { $En }
+}
 $version = '1.5.5'
 $asset = 'clamav-1.5.5.win.x64.msi'
 $base = 'https://github.com/Cisco-Talos/clamav/releases/download/clamav-1.5.5/'
 $msiHash = '58876d43d212bef67c104c8d1a1caf59834e03bc3571a7bb418a27d196726d79'
 $sigHash = '3ade6c5a86008b263e1dc28eb9cb1dca64f4f73fa6fafdb24811f65de2181413'
-Write-Host "Official ClamAV $version x64 | https://www.clamav.net/downloads"
+Write-Host (LocalText "Официальный ClamAV $version x64 | https://www.clamav.net/downloads" "Official ClamAV $version x64 | https://www.clamav.net/downloads")
 Write-Host "MSI SHA-256: $msiHash"
-Write-Host 'FRACTURE setup stays offline. This optional helper never runs the MSI or any engine.'
+Write-Host (LocalText 'Setup FRACTURE работает офлайн. Этот помощник не запускает MSI или движок.' 'FRACTURE setup stays offline. This optional helper never runs the MSI or any engine.')
 if ($PSCmdlet.ParameterSetName -eq 'Guide' -or ($PSCmdlet.ParameterSetName -eq 'Download' -and -not $Download)) {
-    Write-Host 'See CLAMAV-SETUP.md. Use -Download for an optional official download, or -VerifyFolder for an offline check of both pinned files.'
+    Write-Host (LocalText 'Справка: CLAMAV-SETUP.md. Для необязательной загрузки:' 'See CLAMAV-SETUP.md. Optional download:')
+    Write-Host '.\ClamAV-Download.ps1 -Download'
+    Write-Host (LocalText 'Для проверки двух уже скачанных файлов без сети:' 'For an offline check of both already downloaded files:')
+    Write-Host ".\ClamAV-Download.ps1 -VerifyFolder 'C:\Users\YourName\Downloads'"
+    Write-Host (LocalText 'Язык: -Language ru или -Language en. Ничего не запускается.' 'Language: -Language ru or -Language en. Nothing is executed.')
     return
 }
 if ($env:OS -ne 'Windows_NT') { throw 'This optional helper is intended for Windows.' }
@@ -56,8 +69,8 @@ if ($PSCmdlet.ParameterSetName -eq 'Verify') {
     Assert-PlainDirectory $verify
     Assert-PinnedFile ([IO.Path]::Combine($verify,$asset)) 224510215 $msiHash
     Assert-PinnedFile ([IO.Path]::Combine($verify,$asset + '.sig')) 801 $sigHash
-    Write-Host 'Both files match the pinned official size and SHA-256. Nothing executed, no network used.'
-    Write-Host 'This is a pinned integrity check, not an Authenticode or independent GPG verification.'
+    Write-Host (LocalText 'Оба файла совпали с официальными размером и SHA-256. Сеть не использовалась, файлы не запускались.' 'Both files match the pinned official size and SHA-256. Nothing executed, no network used.')
+    Write-Host (LocalText 'Это проверка целостности, а не Authenticode или независимая проверка GPG.' 'This is a pinned integrity check, not an Authenticode or independent GPG verification.')
     return
 }
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -68,8 +81,8 @@ try {
         throw 'Use ordinary non-elevated PowerShell; no administrator token is required for download.'
     }
 } finally { $identity.Dispose() }
-if ((Read-Host 'Download ~215 MiB from official GitHub? Type DOWNLOAD to confirm') -cne 'DOWNLOAD') {
-    Write-Host 'Cancelled. Nothing downloaded.'
+if ((Read-Host (LocalText 'Скачать около 215 МиБ из официального GitHub? Введи DOWNLOAD для подтверждения' 'Download ~215 MiB from official GitHub? Type DOWNLOAD to confirm')) -cne 'DOWNLOAD') {
+    Write-Host (LocalText 'Отменено. Ничего не скачано.' 'Cancelled. Nothing downloaded.')
     return
 }
 Add-Type -AssemblyName System.Net.Http
@@ -94,6 +107,9 @@ $writeBits = [Security.AccessControl.FileSystemRights]::WriteData -bor
     [Security.AccessControl.FileSystemRights]::ChangePermissions -bor
     [Security.AccessControl.FileSystemRights]::TakeOwnership
 $parentAcl = Get-Acl -LiteralPath $parent
+if ($trustedSids -notcontains $parentAcl.GetOwner([Security.Principal.SecurityIdentifier]).Value) {
+    throw 'User Temp has an untrusted owner. Use the official browser download instead.'
+}
 foreach($rule in $parentAcl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
     if ($rule.AccessControlType -eq [Security.AccessControl.AccessControlType]::Allow -and
         -not ($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -and
@@ -116,7 +132,7 @@ foreach ($sid in $trustedSids) {
 }
 Set-Acl -LiteralPath $folder -AclObject $acl
 $checkedAcl = Get-Acl -LiteralPath $folder
-if (-not $checkedAcl.AreAccessRulesProtected) { throw 'Private download ACL could not be established.' }
+if (-not $checkedAcl.AreAccessRulesProtected -or $trustedSids -notcontains $checkedAcl.GetOwner([Security.Principal.SecurityIdentifier]).Value) { throw 'Private download ACL could not be established.' }
 foreach($rule in $checkedAcl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
     if ($rule.AccessControlType -eq [Security.AccessControl.AccessControlType]::Allow -and
         $trustedSids -notcontains $rule.IdentityReference.Value) { throw 'Unexpected download ACL.' }
@@ -127,7 +143,7 @@ $handler.AllowAutoRedirect = $false
 $handler.UseDefaultCredentials = $false
 $handler.UseCookies = $false
 $client = [Net.Http.HttpClient]::new($handler)
-$client.DefaultRequestHeaders.UserAgent.ParseAdd('FRACTURE-ClamAV-download/0.6.0')
+$client.DefaultRequestHeaders.UserAgent.ParseAdd('FRACTURE-ClamAV-download/0.6.1')
 $client.Timeout = [TimeSpan]::FromMinutes(20)
 $cancel = [Threading.CancellationTokenSource]::new([TimeSpan]::FromMinutes(20))
 function Save-PinnedAsset([string]$Name, [long]$Length, [string]$Sha) {
@@ -167,7 +183,7 @@ function Save-PinnedAsset([string]$Name, [long]$Length, [string]$Sha) {
             $file.Write($buffer,0,$n)
             $percent = [int][Math]::Floor((100.0 * $total) / $Length)
             if ($percent -ne $lastPercent) {
-                Write-Progress -Activity "Official download: $Name" -Status "$total / $Length bytes" -PercentComplete $percent
+                Write-Progress -Activity (LocalText "Официальная загрузка: $Name" "Official download: $Name") -Status "$total / $Length bytes" -PercentComplete $percent
                 $lastPercent = $percent
             }
         }
@@ -178,15 +194,17 @@ function Save-PinnedAsset([string]$Name, [long]$Length, [string]$Sha) {
         Assert-PinnedFile $partial $Length $Sha
         return $partial
     } finally {
-        Write-Progress -Activity "Official download: $Name" -Completed
+        Write-Progress -Activity (LocalText "Официальная загрузка: $Name" "Official download: $Name") -Completed
         if ($null -ne $file) { $file.Dispose() }
         if ($null -ne $stream) { $stream.Dispose() }
         if ($null -ne $response) { $response.Dispose() }
     }
 }
 try {
-    $msiPartial = Save-PinnedAsset $asset 224510215 $msiHash
+    # Verify the tiny official signature asset first to avoid a large download
+    # if the pinned release metadata or upstream access is already unavailable.
     $sigPartial = Save-PinnedAsset ($asset + '.sig') 801 $sigHash
+    $msiPartial = Save-PinnedAsset $asset 224510215 $msiHash
     # Preserve the Windows Internet-zone warning. Fail closed if ADS is unavailable.
     Set-Content -LiteralPath $msiPartial -Stream Zone.Identifier -Encoding Ascii -Value "[ZoneTransfer]`r`nZoneId=3"
     $msi = [IO.Path]::Combine($folder,$asset)
@@ -195,8 +213,8 @@ try {
     [IO.File]::Move($msiPartial,$msi)
     Assert-PinnedFile $sig 801 $sigHash
     Assert-PinnedFile $msi 224510215 $msiHash
-    Write-Host "Downloaded and matched pinned SHA-256: $msi"
-    Write-Host 'Nothing executed. Compare the official detached signature using the guide; Windows publisher trust is separate.'
+    Write-Host (LocalText "Скачано, SHA-256 совпал: $msi" "Downloaded and matched pinned SHA-256: $msi")
+    Write-Host (LocalText 'Ничего не запускалось. Сверь подпись по инструкции; доверие Windows к издателю проверяется отдельно.' 'Nothing executed. Compare the official detached signature using the guide; Windows publisher trust is separate.')
 } catch {
     Write-Warning "Download did not complete. Any partial files remain only in: $folder"
     throw
