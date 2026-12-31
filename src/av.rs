@@ -73,6 +73,10 @@ pub enum Progress {
     EsetDone(Eset),
     DrWebDone(DrWeb),
 }
+/// Microsoft documents code 0 for either no malware or successful
+/// remediation. The caller explicitly requests a report-only custom scan;
+/// this mapping records the CLI's zero code, not proof of full coverage.
+/// Code 2 can be detection, user action needed, or a scan failure.
 pub fn defender(exit: Exit) -> Defender {
     match exit {
         Exit::Code(0) => Defender::NoAlert,
@@ -83,6 +87,9 @@ pub fn defender(exit: Exit) -> Defender {
         _ => Defender::Error,
     }
 }
+/// The installed ClamAV CLI is invoked with --alert-exceeds-max=yes.
+/// A code 1 may be an actual detection or a Heuristics.Limits.Exceeded
+/// alert. The legacy Detected variant must be presented as ambiguous.
 pub fn clam(exit: Exit) -> Clam {
     match exit {
         Exit::Code(0) => Clam::NoAlert,
@@ -99,6 +106,8 @@ pub fn eset(exit: Exit) -> Eset {
         Exit::Code(0) => Eset::NoAlert,
         Exit::Code(1 | 50) => Eset::Detected,
         Exit::Code(10) => Eset::Incomplete,
+        // ESET explicitly documents >100 as not scanned, not a detection.
+        Exit::Code(n) if n > 100 => Eset::Incomplete,
         Exit::Timeout => Eset::TimedOut,
         Exit::CleanupFailed => Eset::CleanupFailed,
         Exit::TrustUnconfirmed => Eset::TrustUnconfirmed,
@@ -384,12 +393,20 @@ mod tests {
         assert!(matches!(clam(Exit::Code(1)), Clam::Detected));
         assert!(matches!(eset(Exit::Code(1)), Eset::Detected));
         assert!(matches!(eset(Exit::Code(50)), Eset::Detected));
+        assert!(matches!(eset(Exit::Code(0)), Eset::NoAlert));
         assert!(matches!(eset(Exit::Code(10)), Eset::Incomplete));
-        for n in [-1, 3, 100, 255] {
+        for n in [101, 255, i32::MAX] {
+            assert!(matches!(eset(Exit::Code(n)), Eset::Incomplete));
+        }
+        for n in [-1, 3, 100, 255, i32::MIN, i32::MAX] {
             assert!(matches!(defender(Exit::Code(n)), Defender::Error));
             assert!(matches!(clam(Exit::Code(n)), Clam::Error));
+        }
+        for n in [-1, 2, 3, 100, i32::MIN] {
             assert!(matches!(eset(Exit::Code(n)), Eset::Error));
         }
+        assert!(matches!(clam(Exit::Code(0)), Clam::NoAlert));
+        assert!(matches!(clam(Exit::Code(2)), Clam::Error));
         assert!(matches!(defender(Exit::Timeout), Defender::TimedOut));
         assert!(matches!(clam(Exit::Timeout), Clam::TimedOut));
         assert!(matches!(eset(Exit::Timeout), Eset::TimedOut));

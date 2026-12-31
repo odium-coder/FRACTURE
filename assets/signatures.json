@@ -1,8 +1,26 @@
 {
-  "schema_version": 1,
-  "version": "2026.12.31.3",
-  "catalog_date": "2026-12-31",
+  "schema_version": 2,
+  "version": "2027.01.01.1",
+  "catalog_date": "2027-01-01",
   "entries": [
+    {
+      "sha256": "01b5f7094de0b2c6f8e28aa9a2ded678c166d615530e595621e692a9c0240732",
+      "label": "GraphicalProton backdoor",
+      "classification": "backdoor",
+      "family": "GraphicalProton",
+      "source_id": "AA23-347A",
+      "source_date": "2023-12-13",
+      "source_url": "https://www.ic3.gov/CSA/2023/231213.pdf",
+      "source_location": "p. 26, Appendix B GraphicalProton backdoor",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "system_discovery"
+        ],
+        "source_location": "p. 9, adversary toolset"
+      }
+    },
     {
       "sha256": "026868713d60e6790f41dc7046deb4e6795825faa903113d2f22b644f0d21141",
       "label": "Canopy malware document or embedded script",
@@ -12,7 +30,8 @@
       "source_date": "2022-02-24",
       "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10369127-1.v1%20MuddyWater.pdf",
       "source_location": "pp. 1-2, submitted and additional files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": null
     },
     {
       "sha256": "03aa12ac2884251aa24bf0ccd854047de403591a8537e6aba19e822807e06a45",
@@ -23,7 +42,43 @@
       "source_date": "2024-04-18",
       "source_url": "https://www.cisa.gov/sites/default/files/2024-04/aa24-109a-stopransomware-akira-ransomware_2.pdf",
       "source_location": "p. 7, table 3",
-      "evidence": "advisory_identified_sample"
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "file_encryption"
+        ],
+        "source_location": "pp. 2-4, technical details and ransomware encryption"
+      }
+    },
+    {
+      "sha256": "0affab34d950321e3031864ec2b6c00e4edafb54f4b327717cb5b042c38a33c9",
+      "label": "SolarWinds incident malware executable",
+      "classification": "incident_malware",
+      "family": null,
+      "source_id": "MAR-10327841.r1.v1",
+      "source_date": "2021-04-15",
+      "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10327841.r1.v1.WHITE.pdf",
+      "source_location": "pp. 1-2, submitted and additional files",
+      "evidence": "malware_analysis_report",
+      "behavior": null
+    },
+    {
+      "sha256": "0b3220b11698b1436d1d866ac07cc90018e59884e91a8cb71ef8924309f1e0e9",
+      "label": "LEMURLOOT MOVEit webshell",
+      "classification": "webshell",
+      "family": "LEMURLOOT",
+      "source_id": "AA23-158A",
+      "source_date": "2023-06-16",
+      "source_url": "https://www.ic3.gov/CSA/2023/230607.pdf",
+      "source_location": "pp. 8-9, MOVEit LEMURLOOT hash table",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "data_theft"
+        ],
+        "source_location": "p. 4, LEMURLOOT capabilities"
+      }
     },
     {
       "sha256": "0b5b31af5956158bfbd14f6cbf4f1bca23c5d16a40dbf3758f3289146c565f43",
@@ -34,7 +89,13 @@
       "source_date": "2024-04-18",
       "source_url": "https://www.cisa.gov/sites/default/files/2024-04/aa24-109a-stopransomware-akira-ransomware_2.pdf",
       "source_location": "p. 7, table 3",
-      "evidence": "advisory_identified_sample"
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "file_encryption"
+        ],
+        "source_location": "pp. 2-4, technical details and ransomware encryption"
+      }
     },
     {
       "sha256": "0b917d945a7491869fa5003f6b85c09f5f45795a7852a8b63ba1abdc9797d6a6",
@@ -45,7 +106,13 @@
       "source_date": "2023-07-27",
       "source_url": "https://www.cisa.gov/sites/default/files/2023-07/MAR-10454006.r3.v1.CLEAR_.pdf",
       "source_location": "p. 1, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": {
+        "effects": [
+          "remote_access"
+        ],
+        "source_location": "pp. 1, 8, reverse-shell sample summary and exact hashes"
+      }
     },
     {
       "sha256": "0d700ca5f6cc093de4abba9410480ee7a8870d5e8fe86c9ce103eec3872f225f",
@@ -56,7 +123,77 @@
       "source_date": "2024-04-18",
       "source_url": "https://www.cisa.gov/sites/default/files/2024-04/aa24-109a-stopransomware-akira-ransomware_2.pdf",
       "source_location": "p. 7, table 3",
-      "evidence": "advisory_identified_sample"
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "file_encryption"
+        ],
+        "source_location": "pp. 2-4, technical details and ransomware encryption"
+      }
+    },
+    {
+      "sha256": "0d74156089292eee308017c8e8a7550739ecb6149ff379810f7c54b1dbaabc91",
+      "label": "HEAVYGRAM incident RuntimeSSH implant",
+      "classification": "trojan",
+      "family": null,
+      "source_id": "FLASH-20260320-001-update",
+      "source_date": "2026-09-15",
+      "source_url": "https://www.ic3.gov/CSA/2026/260915.pdf",
+      "source_location": "pp. 30-31, RuntimeSSH.exe variants",
+      "evidence": "advisory_identified_sample",
+      "behavior": null
+    },
+    {
+      "sha256": "0d770e0d6ee77ed9d53500688831040b83b53b9de82afa586f20bb1894ee7116",
+      "label": "China Chopper webshell",
+      "classification": "webshell",
+      "family": "China Chopper",
+      "source_id": "MAR-10327841.r1.v1",
+      "source_date": "2021-04-15",
+      "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10327841.r1.v1.WHITE.pdf",
+      "source_location": "p. 1, submitted file",
+      "evidence": "malware_analysis_report",
+      "behavior": {
+        "effects": [
+          "remote_access"
+        ],
+        "source_location": "p. 1, summary description"
+      }
+    },
+    {
+      "sha256": "0e6fecb2d369b0eae63731616a3daada52036634885ab1b85b115af6bc5bcb86",
+      "label": "Incident webshell",
+      "classification": "webshell",
+      "family": null,
+      "source_id": "AA26-281A",
+      "source_date": "2026-10-08",
+      "source_url": "https://www.ic3.gov/CSA/2026/261008.pdf",
+      "source_location": "p. 54, table 13 leveraged webshells",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access"
+        ],
+        "source_location": "p. 53, unauthorized access using listed webshells"
+      }
+    },
+    {
+      "sha256": "0ea05169d111415903a1098110c34cdbbd390c23016cd4e179dd9ef507104495",
+      "label": "LEMURLOOT MOVEit webshell",
+      "classification": "webshell",
+      "family": "LEMURLOOT",
+      "source_id": "AA23-158A",
+      "source_date": "2023-06-16",
+      "source_url": "https://www.ic3.gov/CSA/2023/230607.pdf",
+      "source_location": "pp. 8-9, MOVEit LEMURLOOT hash table",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "data_theft"
+        ],
+        "source_location": "p. 4, LEMURLOOT capabilities"
+      }
     },
     {
       "sha256": "0ee1d284ed663073872012c7bde7fac5ca1121403f1a5d2d5411317df282796c",
@@ -67,7 +204,31 @@
       "source_date": "2024-04-18",
       "source_url": "https://www.cisa.gov/sites/default/files/2024-04/aa24-109a-stopransomware-akira-ransomware_2.pdf",
       "source_location": "p. 5, table 2",
-      "evidence": "advisory_identified_sample"
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "file_encryption"
+        ],
+        "source_location": "pp. 2-4, technical details and ransomware encryption"
+      }
+    },
+    {
+      "sha256": "110e301d3b5019177728010202c8096824829c0b11bb0dc0bff55547ead18286",
+      "label": "LEMURLOOT MOVEit webshell",
+      "classification": "webshell",
+      "family": "LEMURLOOT",
+      "source_id": "AA23-158A",
+      "source_date": "2023-06-16",
+      "source_url": "https://www.ic3.gov/CSA/2023/230607.pdf",
+      "source_location": "pp. 8-9, MOVEit LEMURLOOT hash table",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "data_theft"
+        ],
+        "source_location": "p. 4, LEMURLOOT capabilities"
+      }
     },
     {
       "sha256": "12db8bcee090521ecf852bf215ce3878737517a22ef1f2ff9bdec7cba8d0d3aa",
@@ -78,7 +239,8 @@
       "source_date": "2022-02-24",
       "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10369127-1.v1%20MuddyWater.pdf",
       "source_location": "pp. 1-4, submitted files and relationships",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": null
     },
     {
       "sha256": "1352dbb093a337eb8db9d0135adbe0542bb7e7163616e4f8962919becab171da",
@@ -89,7 +251,13 @@
       "source_date": "2022-09-20",
       "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10365227.r1.v1.WHITE.pdf",
       "source_location": "pp. 3-10, identified malware findings",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": {
+        "effects": [
+          "data_theft"
+        ],
+        "source_location": "p. 1, summary; pp. 3-10, malware findings"
+      }
     },
     {
       "sha256": "14bf0cbee88507fb016d01e3ced053858410c389be022d2aa4d075287c781c4a",
@@ -100,7 +268,217 @@
       "source_date": "2022-11-10",
       "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10410305.r1.v1.CLEAR_0.pdf",
       "source_location": "p. 1, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": {
+        "effects": [
+          "remote_access"
+        ],
+        "source_location": "p. 1, summary description"
+      }
+    },
+    {
+      "sha256": "156335b95ba216456f1ac0894b7b9d6ad95404ac7df447940f21646ca0090673",
+      "label": "DarkSide ransomware",
+      "classification": "ransomware",
+      "family": "DarkSide",
+      "source_id": "MAR-10337802.r1.v1",
+      "source_date": "2021-07-08",
+      "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10337802-1.v1.WHITE.pdf",
+      "source_location": "p. 1, submitted executable",
+      "evidence": "malware_analysis_report",
+      "behavior": {
+        "effects": [
+          "file_encryption"
+        ],
+        "source_location": "p. 1, summary description"
+      }
+    },
+    {
+      "sha256": "16162647ce3cc5b9043bf114f94e626e84188da10fbf4882960a7ede8ede0868",
+      "label": "HEAVYGRAM incident MDll component",
+      "classification": "trojan",
+      "family": null,
+      "source_id": "FLASH-20260320-001-update",
+      "source_date": "2026-09-15",
+      "source_url": "https://www.ic3.gov/CSA/2026/260915.pdf",
+      "source_location": "p. 46, malicious MDll.dll resource",
+      "evidence": "advisory_identified_sample",
+      "behavior": null
+    },
+    {
+      "sha256": "168a487f0e44ffee975ecd27d3f4000c750e711963a61d6ce244fa390dd17441",
+      "label": "HEAVYGRAM incident MicDriver surveillance malware",
+      "classification": "information_stealer",
+      "family": null,
+      "source_id": "FLASH-20260320-001-update",
+      "source_date": "2026-09-15",
+      "source_url": "https://www.ic3.gov/CSA/2026/260915.pdf",
+      "source_location": "p. 43, MicDriver.dll",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "data_theft"
+        ],
+        "source_location": "p. 44, captures and staged data description"
+      }
+    },
+    {
+      "sha256": "18101518eae3eec6ebe453de4c4c380160774d7c3ed5c79e1813013ac1bb0b93",
+      "label": "GraphicalProton HTTPS backdoor",
+      "classification": "backdoor",
+      "family": "GraphicalProton",
+      "source_id": "AA23-347A",
+      "source_date": "2023-12-13",
+      "source_url": "https://www.ic3.gov/CSA/2023/231213.pdf",
+      "source_location": "p. 26, Appendix B GraphicalProton HTTPS",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access"
+        ],
+        "source_location": "p. 9, adversary toolset; HTTPS variant"
+      }
+    },
+    {
+      "sha256": "1826268249e1ea58275328102a5a8d158d36b4fd312009e4a2526f0bfbc30de2",
+      "label": "LEMURLOOT MOVEit webshell",
+      "classification": "webshell",
+      "family": "LEMURLOOT",
+      "source_id": "AA23-158A",
+      "source_date": "2023-06-16",
+      "source_url": "https://www.ic3.gov/CSA/2023/230607.pdf",
+      "source_location": "pp. 8-9, MOVEit LEMURLOOT hash table",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "data_theft"
+        ],
+        "source_location": "p. 4, LEMURLOOT capabilities"
+      }
+    },
+    {
+      "sha256": "1845a910dcde8c6e45ad2e0c48439e5ab8bbbeb731f2af11a1b7bbab3bfe0127",
+      "label": "SystemBC malware",
+      "classification": "backdoor",
+      "family": "SystemBC",
+      "source_id": "AA25-203A",
+      "source_date": "2025-07-22",
+      "source_url": "https://www.ic3.gov/CSA/2025/250722.pdf",
+      "source_location": "p. 7, table 3 SystemBC rows",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "additional_payloads",
+          "proxy_traffic"
+        ],
+        "source_location": "p. 6, SystemBC tool description"
+      }
+    },
+    {
+      "sha256": "19cc41a0a056e503cc2137e19e952814fbdf14f8d83f799aea9b96abff11efbb",
+      "label": "LummaC2 information stealer",
+      "classification": "information_stealer",
+      "family": "LummaC2",
+      "source_id": "AA25-141B",
+      "source_date": "2025-05-21",
+      "source_url": "https://www.ic3.gov/CSA/2025/250521-2.pdf",
+      "source_location": "pp. 8-9, table 6 executable hashes",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "data_theft",
+          "credential_theft"
+        ],
+        "source_location": "p. 2, overview; malware capabilities"
+      }
+    },
+    {
+      "sha256": "19f1ef66e449cf2a2b0283dbb756850cca396114286e1485e35e6c672c9c3641",
+      "label": "GraphicalProton HTTPS backdoor",
+      "classification": "backdoor",
+      "family": "GraphicalProton",
+      "source_id": "AA23-347A",
+      "source_date": "2023-12-13",
+      "source_url": "https://www.ic3.gov/CSA/2023/231213.pdf",
+      "source_location": "p. 26, Appendix B GraphicalProton HTTPS",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access"
+        ],
+        "source_location": "p. 9, adversary toolset; HTTPS variant"
+      }
+    },
+    {
+      "sha256": "1e74cf0223d57fd846e171f4a58790280d4593df1f23132044076560a5455ff8",
+      "label": "GraphicalProton HTTPS backdoor",
+      "classification": "backdoor",
+      "family": "GraphicalProton",
+      "source_id": "AA23-347A",
+      "source_date": "2023-12-13",
+      "source_url": "https://www.ic3.gov/CSA/2023/231213.pdf",
+      "source_location": "p. 26, Appendix B GraphicalProton HTTPS",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access"
+        ],
+        "source_location": "p. 9, adversary toolset; HTTPS variant"
+      }
+    },
+    {
+      "sha256": "1fd07b8d1728e416f897bef4f1471126f9b18ef108eb952f4b75050da22e8e43",
+      "label": "BianLian ransomware encryptor",
+      "classification": "ransomware",
+      "family": "BianLian",
+      "source_id": "AA23-136A",
+      "source_date": "2024-11-20",
+      "source_url": "https://www.ic3.gov/CSA/2024/241120.pdf",
+      "source_location": "p. 8, table 1",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "file_encryption"
+        ],
+        "source_location": "p. 8, explicit encryptor row"
+      }
+    },
+    {
+      "sha256": "219fb90d2e88a2197a9e08b0e7811e2e0bd23d59233287587ccc4642c2cf3d67",
+      "label": "GraphicalProton HTTPS backdoor",
+      "classification": "backdoor",
+      "family": "GraphicalProton",
+      "source_id": "AA23-347A",
+      "source_date": "2023-12-13",
+      "source_url": "https://www.ic3.gov/CSA/2023/231213.pdf",
+      "source_location": "p. 26, Appendix B GraphicalProton HTTPS",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access"
+        ],
+        "source_location": "p. 9, adversary toolset; HTTPS variant"
+      }
+    },
+    {
+      "sha256": "2413b5d0750c23b07999ec33a5b4930be224b661aaf290a0118db803f31acbc5",
+      "label": "LEMURLOOT MOVEit webshell",
+      "classification": "webshell",
+      "family": "LEMURLOOT",
+      "source_id": "AA23-158A",
+      "source_date": "2023-06-16",
+      "source_url": "https://www.ic3.gov/CSA/2023/230607.pdf",
+      "source_location": "pp. 8-9, MOVEit LEMURLOOT hash table",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "data_theft"
+        ],
+        "source_location": "p. 4, LEMURLOOT capabilities"
+      }
     },
     {
       "sha256": "2471a039cb1ddeb826f3a11f89b193624d89052afcbee01205dc92610723eb82",
@@ -111,7 +489,8 @@
       "source_date": "2022-02-24",
       "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10369127-1.v1%20MuddyWater.pdf",
       "source_location": "pp. 1-4, submitted files and relationships",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": null
     },
     {
       "sha256": "255e53af8b079c8319ce52583293723551da9affe547da45e2c1d4257cff625a",
@@ -122,7 +501,25 @@
       "source_date": "2022-02-24",
       "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10369127-1.v1%20MuddyWater.pdf",
       "source_location": "pp. 1-2, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": null
+    },
+    {
+      "sha256": "28c3c50d115d2b8ffc7ba0a8de9572fbe307907aaae3a486aabd8c0266e9426f",
+      "label": "Interlock ransomware encryptor",
+      "classification": "ransomware",
+      "family": "Interlock",
+      "source_id": "AA25-203A",
+      "source_date": "2025-07-22",
+      "source_url": "https://www.ic3.gov/CSA/2025/250722.pdf",
+      "source_location": "p. 8, table 3 encryptor rows",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "file_encryption"
+        ],
+        "source_location": "p. 8, explicit encryptor rows"
+      }
     },
     {
       "sha256": "28e4e7104cbffa97a0aa2f53b5ebcbcdba360ec416b34bb617e2f8891d204816",
@@ -133,7 +530,8 @@
       "source_date": "2022-06-03",
       "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10382580.r1.v1.WHITE.pdf",
       "source_location": "p. 1, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": null
     },
     {
       "sha256": "2a5de691243f2b91f164c3021c157fbd783b4f3e7d5f5950182e52ec868cd40b",
@@ -144,7 +542,8 @@
       "source_date": "2023-07-27",
       "source_url": "https://www.cisa.gov/sites/default/files/2023-07/MAR-10454006.r3.v1.CLEAR_.pdf",
       "source_location": "p. 1, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": null
     },
     {
       "sha256": "2a860849a9e68df0053556b85f20010a1384b4c87594ba4f9bb3e1b1d287b095",
@@ -155,7 +554,13 @@
       "source_date": "2023-07-27",
       "source_url": "https://www.cisa.gov/sites/default/files/2023-07/MAR-10454006.r3.v1.CLEAR_.pdf",
       "source_location": "p. 1, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": {
+        "effects": [
+          "remote_access"
+        ],
+        "source_location": "pp. 1, 8, reverse-shell sample summary and exact hashes"
+      }
     },
     {
       "sha256": "2b2b7c5e825b7a18e13319b4a1275a0dd0086abd58b2d45939269d5a613a41e7",
@@ -166,7 +571,26 @@
       "source_date": "2023-07-27",
       "source_url": "https://www.cisa.gov/sites/default/files/2023-07/MAR-10454006.r3.v1.CLEAR_.pdf",
       "source_location": "p. 1, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": null
+    },
+    {
+      "sha256": "2ccf7e42afd3f6bf845865c74b2e01e2046e541bb633d037b05bd1cdb296fa59",
+      "label": "LEMURLOOT MOVEit webshell",
+      "classification": "webshell",
+      "family": "LEMURLOOT",
+      "source_id": "AA23-158A",
+      "source_date": "2023-06-16",
+      "source_url": "https://www.ic3.gov/CSA/2023/230607.pdf",
+      "source_location": "pp. 8-9, MOVEit LEMURLOOT hash table",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "data_theft"
+        ],
+        "source_location": "p. 4, LEMURLOOT capabilities"
+      }
     },
     {
       "sha256": "2e88e55cc8ee364bf90e7a51671366efb3dac3e9468005b044164ba0f1624422",
@@ -177,7 +601,48 @@
       "source_date": "2024-04-18",
       "source_url": "https://www.cisa.gov/sites/default/files/2024-04/aa24-109a-stopransomware-akira-ransomware_2.pdf",
       "source_location": "p. 7, table 3",
-      "evidence": "advisory_identified_sample"
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "file_encryption"
+        ],
+        "source_location": "pp. 2-4, technical details and ransomware encryption"
+      }
+    },
+    {
+      "sha256": "2f31d00feefe181f2d8b69033b382462ff19c35367753e6906ed80f815a7924f",
+      "label": "LummaC2 information stealer",
+      "classification": "information_stealer",
+      "family": "LummaC2",
+      "source_id": "AA25-141B",
+      "source_date": "2025-05-21",
+      "source_url": "https://www.ic3.gov/CSA/2025/250521-2.pdf",
+      "source_location": "pp. 8-9, table 6 executable hashes",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "data_theft",
+          "credential_theft"
+        ],
+        "source_location": "p. 2, overview; malware capabilities"
+      }
+    },
+    {
+      "sha256": "2f5c406eb64ad8902c8e30610d43fd3efc05a14cdb8fb158818953eaf3dc6a81",
+      "label": "Incident webshell",
+      "classification": "webshell",
+      "family": null,
+      "source_id": "AA26-281A",
+      "source_date": "2026-10-08",
+      "source_url": "https://www.ic3.gov/CSA/2026/261008.pdf",
+      "source_location": "p. 54, table 13 leveraged webshells",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access"
+        ],
+        "source_location": "p. 53, unauthorized access using listed webshells"
+      }
     },
     {
       "sha256": "3098dd53da40947a82e59265a47059e69b2925bc49c679e6555d102d1c6cbbc8",
@@ -188,7 +653,26 @@
       "source_date": "2022-02-24",
       "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10369127-1.v1%20MuddyWater.pdf",
       "source_location": "pp. 1-2, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": null
+    },
+    {
+      "sha256": "325daeb781f3416a383343820064c8e98f2e31753cd71d76a886fe0dbb4fe59a",
+      "label": "LummaC2 information stealer",
+      "classification": "information_stealer",
+      "family": "LummaC2",
+      "source_id": "AA25-141B",
+      "source_date": "2025-05-21",
+      "source_url": "https://www.ic3.gov/CSA/2025/250521-2.pdf",
+      "source_location": "pp. 8-9, table 6 executable hashes",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "data_theft",
+          "credential_theft"
+        ],
+        "source_location": "p. 2, overview; malware capabilities"
+      }
     },
     {
       "sha256": "3298d203c2acb68c474e5fdad8379181890b4403d6491c523c13730129be3f75",
@@ -199,7 +683,30 @@
       "source_date": "2024-04-18",
       "source_url": "https://www.cisa.gov/sites/default/files/2024-04/aa24-109a-stopransomware-akira-ransomware_2.pdf",
       "source_location": "p. 5, table 2",
-      "evidence": "advisory_identified_sample"
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "file_encryption"
+        ],
+        "source_location": "pp. 2-4, technical details and ransomware encryption"
+      }
+    },
+    {
+      "sha256": "338228a3e79f3993abc102cbac2ff253c84965213d59ac30892538cdd9b0a22b",
+      "label": "BlackSuit/Royal ransomware file",
+      "classification": "ransomware",
+      "family": "BlackSuit/Royal",
+      "source_id": "AA23-061A",
+      "source_date": "2024-08-07",
+      "source_url": "https://www.ic3.gov/CSA/2024/240807.pdf",
+      "source_location": "p. 16, table 10, ransomware file",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "file_encryption"
+        ],
+        "source_location": "p. 16, explicit ransomware file; p. 1-2, summary"
+      }
     },
     {
       "sha256": "33b89b8915aaa59a3c9db23343e8c249b2db260b9b10e88593b6ff2fb5f71d2b",
@@ -210,7 +717,8 @@
       "source_date": "2022-06-03",
       "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10382580.r1.v1.WHITE.pdf",
       "source_location": "p. 1, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": null
     },
     {
       "sha256": "3461da3a2ddcced4a00f87dcd7650af48f97998a3ac9ca649d7ef3b7332bd997",
@@ -221,7 +729,61 @@
       "source_date": "2025-08-06",
       "source_url": "https://www.cisa.gov/sites/default/files/2025-08/MAR-251132.c1.v1.CLEAR_.pdf",
       "source_location": "p. 1, submitted and additional files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": null
+    },
+    {
+      "sha256": "348e435196dd795e1ec31169bd111c7ec964e5a6ab525a562b17f10de0ab031d",
+      "label": "LEMURLOOT MOVEit webshell",
+      "classification": "webshell",
+      "family": "LEMURLOOT",
+      "source_id": "AA23-158A",
+      "source_date": "2023-06-16",
+      "source_url": "https://www.ic3.gov/CSA/2023/230607.pdf",
+      "source_location": "pp. 8-9, MOVEit LEMURLOOT hash table",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "data_theft"
+        ],
+        "source_location": "p. 4, LEMURLOOT capabilities"
+      }
+    },
+    {
+      "sha256": "34c8f155601a3948ddb0d60b582cfe87de970d443cc0e05df48b1a1ad2e42b5e",
+      "label": "GraphicalProton backdoor",
+      "classification": "backdoor",
+      "family": "GraphicalProton",
+      "source_id": "AA23-347A",
+      "source_date": "2023-12-13",
+      "source_url": "https://www.ic3.gov/CSA/2023/231213.pdf",
+      "source_location": "p. 26, Appendix B GraphicalProton backdoor",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "system_discovery"
+        ],
+        "source_location": "p. 9, adversary toolset"
+      }
+    },
+    {
+      "sha256": "34ca75a8c190f20b8a7596afeb255f2228cb2467bd210b2637965b61ac7ea907",
+      "label": "WhisperKill destructive malware",
+      "classification": "destructive",
+      "family": "WhisperKill",
+      "source_id": "AA24-249A",
+      "source_date": "2024-09-05",
+      "source_url": "https://www.ic3.gov/CSA/2024/240905.pdf",
+      "source_location": "p. 28, table 24",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "data_destruction"
+        ],
+        "source_location": "p. 28, file destruction analysis"
+      }
     },
     {
       "sha256": "3526af9189533470bc0e90d54bafb0db7bda784be82a372ce112e361f7c7b104",
@@ -232,7 +794,120 @@
       "source_date": "2025-03-28",
       "source_url": "https://www.cisa.gov/sites/default/files/2025-03/MAR-25993211.r1.v1.CLEAR_.pdf",
       "source_location": "p. 1, additional files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": {
+        "effects": [
+          "log_tampering"
+        ],
+        "source_location": "p. 1, sample-specific summary description"
+      }
+    },
+    {
+      "sha256": "36f3b7645609ef40444dbc68f01d26c543d67689eda4937272ea5cfa4df1b522",
+      "label": "Incident webshell",
+      "classification": "webshell",
+      "family": null,
+      "source_id": "AA26-281A",
+      "source_date": "2026-10-08",
+      "source_url": "https://www.ic3.gov/CSA/2026/261008.pdf",
+      "source_location": "p. 54, table 13 leveraged webshells",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access"
+        ],
+        "source_location": "p. 53, unauthorized access using listed webshells"
+      }
+    },
+    {
+      "sha256": "387cee566aedbafa8c114ed1c6b98d8b9b65e9f178cf2f6ae2f5ac441082747a",
+      "label": "LEMURLOOT MOVEit webshell",
+      "classification": "webshell",
+      "family": "LEMURLOOT",
+      "source_id": "AA23-158A",
+      "source_date": "2023-06-16",
+      "source_url": "https://www.ic3.gov/CSA/2023/230607.pdf",
+      "source_location": "pp. 8-9, MOVEit LEMURLOOT hash table",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "data_theft"
+        ],
+        "source_location": "p. 4, LEMURLOOT capabilities"
+      }
+    },
+    {
+      "sha256": "38e69f4a6d2e81f28ed2dc6df0daf31e73ea365bd2cfc90ebc31441404cca264",
+      "label": "LEMURLOOT MOVEit webshell",
+      "classification": "webshell",
+      "family": "LEMURLOOT",
+      "source_id": "AA23-158A",
+      "source_date": "2023-06-16",
+      "source_url": "https://www.ic3.gov/CSA/2023/230607.pdf",
+      "source_location": "pp. 8-9, MOVEit LEMURLOOT hash table",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "data_theft"
+        ],
+        "source_location": "p. 4, LEMURLOOT capabilities"
+      }
+    },
+    {
+      "sha256": "3a977446ed70b02864ef8cfa3135d8b134c93ef868a4cc0aa5d3c2a74545725b",
+      "label": "LEMURLOOT MOVEit webshell",
+      "classification": "webshell",
+      "family": "LEMURLOOT",
+      "source_id": "AA23-158A",
+      "source_date": "2023-06-16",
+      "source_url": "https://www.ic3.gov/CSA/2023/230607.pdf",
+      "source_location": "pp. 8-9, MOVEit LEMURLOOT hash table",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "data_theft"
+        ],
+        "source_location": "p. 4, LEMURLOOT capabilities"
+      }
+    },
+    {
+      "sha256": "3ab73ea9aebf271e5f3ed701286701d0be688bf7ad4fb276cb4fbe35c8af8409",
+      "label": "LEMURLOOT MOVEit webshell",
+      "classification": "webshell",
+      "family": "LEMURLOOT",
+      "source_id": "AA23-158A",
+      "source_date": "2023-06-16",
+      "source_url": "https://www.ic3.gov/CSA/2023/230607.pdf",
+      "source_location": "pp. 8-9, MOVEit LEMURLOOT hash table",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "data_theft"
+        ],
+        "source_location": "p. 4, LEMURLOOT capabilities"
+      }
+    },
+    {
+      "sha256": "3c0dbda8a5500367c22ca224919bfc87d725d890756222c8066933286f26494c",
+      "label": "LEMURLOOT MOVEit webshell",
+      "classification": "webshell",
+      "family": "LEMURLOOT",
+      "source_id": "AA23-158A",
+      "source_date": "2023-06-16",
+      "source_url": "https://www.ic3.gov/CSA/2023/230607.pdf",
+      "source_location": "pp. 8-9, MOVEit LEMURLOOT hash table",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "data_theft"
+        ],
+        "source_location": "p. 4, LEMURLOOT capabilities"
+      }
     },
     {
       "sha256": "3c2c835042a05f8d974d9b35b994bcf8d5a0ce19128ebb362804c2d0f3eb42c0",
@@ -243,7 +918,8 @@
       "source_date": "2022-06-03",
       "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10382580.r1.v1.WHITE.pdf",
       "source_location": "p. 1, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": null
     },
     {
       "sha256": "3d2b58ef6df743ce58669d7387ff94740ceb0122c4fc1c4ffd81af00e72e60a4",
@@ -254,7 +930,13 @@
       "source_date": "2024-04-18",
       "source_url": "https://www.cisa.gov/sites/default/files/2024-04/aa24-109a-stopransomware-akira-ransomware_2.pdf",
       "source_location": "p. 7, table 4",
-      "evidence": "advisory_identified_sample"
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "file_encryption"
+        ],
+        "source_location": "pp. 2-4, technical details and ransomware encryption"
+      }
     },
     {
       "sha256": "3e21e547cf94cb07c010fe82d6965e5bd52dbdd9255b4dd164f64addfaa87abb",
@@ -265,7 +947,14 @@
       "source_date": "2023-07-27",
       "source_url": "https://www.cisa.gov/sites/default/files/2023-07/MAR-10454006.r2.v1.CLEAR_.pdf",
       "source_location": "p. 1, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "persistence"
+        ],
+        "source_location": "pp. 1-2, SEASPY summary and findings"
+      }
     },
     {
       "sha256": "3f26a13f023ad0dcd7f2aa4e7771bba74910ee227b4b36ff72edc5f07336f115",
@@ -276,7 +965,14 @@
       "source_date": "2023-08-08",
       "source_url": "https://www.cisa.gov/sites/default/files/2023-08/MAR-10454006.r4.v2.CLEAR_.pdf",
       "source_location": "pp. 1-7, identified malware findings",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "persistence"
+        ],
+        "source_location": "p. 1, SEASPY and WHIRLPOOL summary"
+      }
     },
     {
       "sha256": "3f2ca19ad3635f379968b0302c7e42cf954f85ab61166c6f70acfebc72f38ab7",
@@ -287,7 +983,13 @@
       "source_date": "2023-07-27",
       "source_url": "https://www.cisa.gov/sites/default/files/2023-07/MAR-10454006.r3.v1.CLEAR_.pdf",
       "source_location": "p. 1, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": {
+        "effects": [
+          "remote_access"
+        ],
+        "source_location": "pp. 1, 8, reverse-shell sample summary and exact hashes"
+      }
     },
     {
       "sha256": "40221e1c2e0c09bc6104548ee847b6ec790413d6ece06ad675fff87e5b8dc1d5",
@@ -298,7 +1000,13 @@
       "source_date": "2024-04-18",
       "source_url": "https://www.cisa.gov/sites/default/files/2024-04/aa24-109a-stopransomware-akira-ransomware_2.pdf",
       "source_location": "p. 7, table 3",
-      "evidence": "advisory_identified_sample"
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "file_encryption"
+        ],
+        "source_location": "pp. 2-4, technical details and ransomware encryption"
+      }
     },
     {
       "sha256": "4183edae732506a18b5c802cbf0a471a77c3f1e4336a32ccb4958671e404493c",
@@ -309,7 +1017,8 @@
       "source_date": "2023-09-05",
       "source_url": "https://www.cisa.gov/sites/default/files/2023-09/MAR-10454006.r5.v1.CLEAR_.pdf",
       "source_location": "p. 1, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": null
     },
     {
       "sha256": "42ca7d3fcd6d220cd380f34f9aa728b3bb68908b49f04d04f685631ee1f78986",
@@ -320,7 +1029,26 @@
       "source_date": "2022-02-24",
       "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10369127-1.v1%20MuddyWater.pdf",
       "source_location": "pp. 1-2, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": null
+    },
+    {
+      "sha256": "4359aead416b1b2df8ad9e53c497806403a2253b7e13c03317fc08ad3b0b95bf",
+      "label": "LEMURLOOT MOVEit webshell",
+      "classification": "webshell",
+      "family": "LEMURLOOT",
+      "source_id": "AA23-158A",
+      "source_date": "2023-06-16",
+      "source_url": "https://www.ic3.gov/CSA/2023/230607.pdf",
+      "source_location": "pp. 8-9, MOVEit LEMURLOOT hash table",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "data_theft"
+        ],
+        "source_location": "p. 4, LEMURLOOT capabilities"
+      }
     },
     {
       "sha256": "44e1fbe71c9fcf9881230cb924987e0e615a7504c3c04d44ae157f07405e3598",
@@ -331,7 +1059,25 @@
       "source_date": "2023-09-05",
       "source_url": "https://www.cisa.gov/sites/default/files/2023-09/MAR-10454006.r5.v1.CLEAR_.pdf",
       "source_location": "p. 1, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": null
+    },
+    {
+      "sha256": "456586ababa08f70216c4459f4d6375676166ebfddd98a33b447ceb5099e8dc5",
+      "label": "Incident webshell",
+      "classification": "webshell",
+      "family": null,
+      "source_id": "AA26-281A",
+      "source_date": "2026-10-08",
+      "source_url": "https://www.ic3.gov/CSA/2026/261008.pdf",
+      "source_location": "p. 54, table 13 leveraged webshells",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access"
+        ],
+        "source_location": "p. 53, unauthorized access using listed webshells"
+      }
     },
     {
       "sha256": "47dacb8f0b157355a4fd59ccbac1c59b8268fe84f3b8a462378b064333920622",
@@ -342,7 +1088,78 @@
       "source_date": "2023-08-15",
       "source_url": "https://www.cisa.gov/sites/default/files/2023-08/MAR-10430311.c1.v1.pdf",
       "source_location": "p. 1, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": {
+        "effects": [
+          "remote_access"
+        ],
+        "source_location": "p. 1, summary description of ASPX webshells"
+      }
+    },
+    {
+      "sha256": "482754d66d01aa3579f007c2b3c3d0591865eb60ba60b9c28c66fe6f4ac53c52",
+      "label": "Phobos incident malicious trojan",
+      "classification": "trojan",
+      "family": null,
+      "source_id": "AA24-060A",
+      "source_date": "2024-02-29",
+      "source_url": "https://www.ic3.gov/CSA/2024/240229.pdf",
+      "source_location": "p. 8, table 8 malicious executable",
+      "evidence": "advisory_identified_sample",
+      "behavior": null
+    },
+    {
+      "sha256": "48367d94ccb4411f15d7ef9c455c92125f3ad812f2363c4d2e949ce1b615429a",
+      "label": "LEMURLOOT MOVEit webshell",
+      "classification": "webshell",
+      "family": "LEMURLOOT",
+      "source_id": "AA23-158A",
+      "source_date": "2023-06-16",
+      "source_url": "https://www.ic3.gov/CSA/2023/230607.pdf",
+      "source_location": "pp. 8-9, MOVEit LEMURLOOT hash table",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "data_theft"
+        ],
+        "source_location": "p. 4, LEMURLOOT capabilities"
+      }
+    },
+    {
+      "sha256": "4908c0bc11a933d83c83935d9468ba8d08bc23529e5ff4d4344d4f0787b84bb6",
+      "label": "HEAVYGRAM incident MsCache credential stealer",
+      "classification": "information_stealer",
+      "family": null,
+      "source_id": "FLASH-20260320-001-update",
+      "source_date": "2026-09-15",
+      "source_url": "https://www.ic3.gov/CSA/2026/260915.pdf",
+      "source_location": "p. 26, MsCache.exe",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "credential_theft",
+          "data_theft"
+        ],
+        "source_location": "pp. 27-30, credential and session exfiltration analysis"
+      }
+    },
+    {
+      "sha256": "4a3b003994112b4dd24ac8b9cc4757f4a12576b57b3cc8f5028d85fbceb7c405",
+      "label": "HEAVYGRAM incident smqdservice implant",
+      "classification": "backdoor",
+      "family": null,
+      "source_id": "FLASH-20260320-001-update",
+      "source_date": "2026-09-15",
+      "source_url": "https://www.ic3.gov/CSA/2026/260915.pdf",
+      "source_location": "p. 38, smqdservice.exe",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "persistence"
+        ],
+        "source_location": "p. 40, registry persistence findings"
+      }
     },
     {
       "sha256": "4b2862a1665a62706f88304406b071a5c9a6b3093daadc073e174ac6d493f26c",
@@ -353,7 +1170,80 @@
       "source_date": "2022-02-24",
       "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10369127-1.v1%20MuddyWater.pdf",
       "source_location": "pp. 1-2, submitted and additional files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": null
+    },
+    {
+      "sha256": "4bf1915785d7c6e0987eb9c15857f7ac67dc365177a1707b14822131d43a6166",
+      "label": "GraphicalProton backdoor",
+      "classification": "backdoor",
+      "family": "GraphicalProton",
+      "source_id": "AA23-347A",
+      "source_date": "2023-12-13",
+      "source_url": "https://www.ic3.gov/CSA/2023/231213.pdf",
+      "source_location": "p. 26, Appendix B GraphicalProton backdoor",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "system_discovery"
+        ],
+        "source_location": "p. 9, adversary toolset"
+      }
+    },
+    {
+      "sha256": "4d74f8e12ff69318be5eb383b4e56178817e84e83d3607213160276a7328ab5d",
+      "label": "LummaC2 information stealer",
+      "classification": "information_stealer",
+      "family": "LummaC2",
+      "source_id": "AA25-141B",
+      "source_date": "2025-05-21",
+      "source_url": "https://www.ic3.gov/CSA/2025/250521-2.pdf",
+      "source_location": "pp. 8-9, table 6 executable hashes",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "data_theft",
+          "credential_theft"
+        ],
+        "source_location": "p. 2, overview; malware capabilities"
+      }
+    },
+    {
+      "sha256": "4e8f24fb50a08c12636f3d50c94772f355d5229e58110cccb3b4835cb2371aec",
+      "label": "SolarWinds incident malware executable",
+      "classification": "incident_malware",
+      "family": null,
+      "source_id": "MAR-10327841.r1.v1",
+      "source_date": "2021-04-15",
+      "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10327841.r1.v1.WHITE.pdf",
+      "source_location": "pp. 1-2, submitted and additional files",
+      "evidence": "malware_analysis_report",
+      "behavior": null
+    },
+    {
+      "sha256": "4ee70128c70d646c5c2a9a17ad05949cb1fbf1043e9d671998812b2dce75cf0f",
+      "label": "TeamCity incident backdoored software",
+      "classification": "trojan",
+      "family": null,
+      "source_id": "AA23-347A",
+      "source_date": "2023-12-13",
+      "source_url": "https://www.ic3.gov/CSA/2023/231213.pdf",
+      "source_location": "p. 26, Appendix B backdoored software",
+      "evidence": "advisory_identified_sample",
+      "behavior": null
+    },
+    {
+      "sha256": "518544e56e8ccee401ffa1b0a01a10ce23e49ec21ec441c6c7c3951b01c1b19c",
+      "label": "Phobos incident malicious trojan",
+      "classification": "trojan",
+      "family": null,
+      "source_id": "AA24-060A",
+      "source_date": "2024-02-29",
+      "source_url": "https://www.ic3.gov/CSA/2024/240229.pdf",
+      "source_location": "p. 8, table 8 malicious executable",
+      "evidence": "advisory_identified_sample",
+      "behavior": null
     },
     {
       "sha256": "52072a8f99dacd5c293fccd051eab95516d8b880cd2bc5a7e0f4a30d008e22a7",
@@ -364,7 +1254,13 @@
       "source_date": "2022-09-21",
       "source_url": "https://www.cisa.gov/sites/default/files/2023-06/mar-10365227.r2.v1.clear_.pdf",
       "source_location": "pp. 1-4, malicious DLL findings",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": {
+        "effects": [
+          "remote_access"
+        ],
+        "source_location": "p. 1, summary; malicious component"
+      }
     },
     {
       "sha256": "52bbc44eb451cb5e16bf98bc5b1823d2f47a18d71f14543b460395a1c1b1aeda",
@@ -375,7 +1271,101 @@
       "source_date": "2025-03-28",
       "source_url": "https://www.cisa.gov/sites/default/files/2025-03/MAR-25993211.r1.v1.CLEAR_.pdf",
       "source_location": "p. 1, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "persistence"
+        ],
+        "source_location": "p. 1, sample-specific summary description"
+      }
+    },
+    {
+      "sha256": "5782ff2c835c88cc1ee521d2e8c523cfad73db3f9a29c93b40c4223f0338ade9",
+      "label": "Incident webshell",
+      "classification": "webshell",
+      "family": null,
+      "source_id": "AA26-281A",
+      "source_date": "2026-10-08",
+      "source_url": "https://www.ic3.gov/CSA/2026/261008.pdf",
+      "source_location": "p. 54, table 13 leveraged webshells",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access"
+        ],
+        "source_location": "p. 53, unauthorized access using listed webshells"
+      }
+    },
+    {
+      "sha256": "58ccfb603cdc4d305fddd52b84ad3f58ff554f1af4d7ef164007cb8438976166",
+      "label": "LEMURLOOT MOVEit webshell",
+      "classification": "webshell",
+      "family": "LEMURLOOT",
+      "source_id": "AA23-158A",
+      "source_date": "2023-06-16",
+      "source_url": "https://www.ic3.gov/CSA/2023/230607.pdf",
+      "source_location": "pp. 8-9, MOVEit LEMURLOOT hash table",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "data_theft"
+        ],
+        "source_location": "p. 4, LEMURLOOT capabilities"
+      }
+    },
+    {
+      "sha256": "5b40b73934c1583144f41d8463e227529fa7157e26e6012babd062e3fd7e0b03",
+      "label": "TraderTraitor malware dropper",
+      "classification": "trojan",
+      "family": "TraderTraitor",
+      "source_id": "AA22-108A",
+      "source_date": "2022-04-18",
+      "source_url": "https://www.ic3.gov/CSA/2022/220418.pdf",
+      "source_location": "pp. 5-10, TraderTraitor dropper findings",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "additional_payloads"
+        ],
+        "source_location": "pp. 2-3, TraderTraitor malware overview"
+      }
+    },
+    {
+      "sha256": "5b566de1aa4b2f79f579cdac6283b33e98fdc8c1cfa6211a787f8156848d67ff",
+      "label": "LEMURLOOT MOVEit webshell",
+      "classification": "webshell",
+      "family": "LEMURLOOT",
+      "source_id": "AA23-158A",
+      "source_date": "2023-06-16",
+      "source_url": "https://www.ic3.gov/CSA/2023/230607.pdf",
+      "source_location": "pp. 8-9, MOVEit LEMURLOOT hash table",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "data_theft"
+        ],
+        "source_location": "p. 4, LEMURLOOT capabilities"
+      }
+    },
+    {
+      "sha256": "5b7ecf7e9d0715f1122baf4ce745c5fcd769dee48150616753fec4d6da16e99e",
+      "label": "Maui ransomware",
+      "classification": "ransomware",
+      "family": "Maui",
+      "source_id": "AA22-187A",
+      "source_date": "2022-07-06",
+      "source_url": "https://www.ic3.gov/CSA/2022/220706.pdf",
+      "source_location": "p. 2, analyzed Maui executable",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "file_encryption"
+        ],
+        "source_location": "p. 2, Maui ransomware overview"
+      }
     },
     {
       "sha256": "5bcdd422089ed96d6711fa251544e2e863b113973db328590cfe0457bfeb564f",
@@ -386,7 +1376,20 @@
       "source_date": "2022-02-24",
       "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10369127-1.v1%20MuddyWater.pdf",
       "source_location": "pp. 1-2, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": null
+    },
+    {
+      "sha256": "5d6ad895c126191fa202c412b08fe0dd8b75a72928b1e5e34986a040938384c6",
+      "label": "HEAVYGRAM incident MicDriver monitoring component",
+      "classification": "trojan",
+      "family": null,
+      "source_id": "FLASH-20260320-001-update",
+      "source_date": "2026-09-15",
+      "source_url": "https://www.ic3.gov/CSA/2026/260915.pdf",
+      "source_location": "p. 43, MicDriver.exe",
+      "evidence": "advisory_identified_sample",
+      "behavior": null
     },
     {
       "sha256": "5ea65e2bb9d245913ad69ce90e3bd9647eb16d992301145372565486c77568a2",
@@ -397,7 +1400,31 @@
       "source_date": "2024-04-18",
       "source_url": "https://www.cisa.gov/sites/default/files/2024-04/aa24-109a-stopransomware-akira-ransomware_2.pdf",
       "source_location": "p. 7, table 3",
-      "evidence": "advisory_identified_sample"
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "file_encryption"
+        ],
+        "source_location": "pp. 2-4, technical details and ransomware encryption"
+      }
+    },
+    {
+      "sha256": "6015fed13c5510bbb89b0a5302c8b95a5b811982ff6de9930725c4630ec4011d",
+      "label": "LEMURLOOT MOVEit webshell",
+      "classification": "webshell",
+      "family": "LEMURLOOT",
+      "source_id": "AA23-158A",
+      "source_date": "2023-06-16",
+      "source_url": "https://www.ic3.gov/CSA/2023/230607.pdf",
+      "source_location": "pp. 8-9, MOVEit LEMURLOOT hash table",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "data_theft"
+        ],
+        "source_location": "p. 4, LEMURLOOT capabilities"
+      }
     },
     {
       "sha256": "60a37499f9b02c203af24c2dfd7fdb3834cea707c4c56b410a7e68376938c4b7",
@@ -408,7 +1435,43 @@
       "source_date": "2025-08-06",
       "source_url": "https://www.cisa.gov/sites/default/files/2025-08/MAR-251132.c1.v1.CLEAR_.pdf",
       "source_location": "p. 1, submitted and additional files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": null
+    },
+    {
+      "sha256": "60b3cfe2ec3100caf4afde734cfd5147f78acf58ab17d4480196831db4aa5f18",
+      "label": "TraderTraitor malware dropper",
+      "classification": "trojan",
+      "family": "TraderTraitor",
+      "source_id": "AA22-108A",
+      "source_date": "2022-04-18",
+      "source_url": "https://www.ic3.gov/CSA/2022/220418.pdf",
+      "source_location": "pp. 5-10, TraderTraitor dropper findings",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "additional_payloads"
+        ],
+        "source_location": "pp. 2-3, TraderTraitor malware overview"
+      }
+    },
+    {
+      "sha256": "620d2bf14fe345eef618fdd1dac242b3a0bb65ccb75699fe00f7c671f2c1d869",
+      "label": "GraphicalProton backdoor",
+      "classification": "backdoor",
+      "family": "GraphicalProton",
+      "source_id": "AA23-347A",
+      "source_date": "2023-12-13",
+      "source_url": "https://www.ic3.gov/CSA/2023/231213.pdf",
+      "source_location": "p. 26, Appendix B GraphicalProton backdoor",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "system_discovery"
+        ],
+        "source_location": "p. 9, adversary toolset"
+      }
     },
     {
       "sha256": "63788797919985d0e567cf9133ad2ab7a1c415e81598dc07c0bfa3a1566aeb90",
@@ -419,7 +1482,8 @@
       "source_date": "2023-09-05",
       "source_url": "https://www.cisa.gov/sites/default/files/2023-09/MAR-10454006.r5.v1.CLEAR_.pdf",
       "source_location": "p. 1, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": null
     },
     {
       "sha256": "643061ac0b51f8c77f2ed202dc91afb9879f796ddd974489209d45f84f644562",
@@ -430,7 +1494,13 @@
       "source_date": "2024-04-18",
       "source_url": "https://www.cisa.gov/sites/default/files/2024-04/aa24-109a-stopransomware-akira-ransomware_2.pdf",
       "source_location": "p. 7, table 3",
-      "evidence": "advisory_identified_sample"
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "file_encryption"
+        ],
+        "source_location": "pp. 2-4, technical details and ransomware encryption"
+      }
     },
     {
       "sha256": "6633fa85bb234a75927b23417313e51a4c155e12f71da3959e168851a600b010",
@@ -441,7 +1511,8 @@
       "source_date": "2025-04-30",
       "source_url": "https://www.cisa.gov/sites/default/files/2025-04/aa23-319a-stopransomware-rhysida-ransomware_2.pdf",
       "source_location": "p. 7, table 2",
-      "evidence": "advisory_identified_sample"
+      "evidence": "advisory_identified_sample",
+      "behavior": null
     },
     {
       "sha256": "66966ceae7e3a8aace6c27183067d861f9d7267aed30473a95168c3fe19f2c16",
@@ -452,7 +1523,8 @@
       "source_date": "2022-06-03",
       "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10382580.r1.v1.WHITE.pdf",
       "source_location": "p. 1, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": null
     },
     {
       "sha256": "675a10e87c248d0f629da864ba8b7fd92b62323c406a69dec35a0e6e1552ecbc",
@@ -463,7 +1535,8 @@
       "source_date": "2025-08-06",
       "source_url": "https://www.cisa.gov/sites/default/files/2025-08/MAR-251132.c1.v1.CLEAR_.pdf",
       "source_location": "p. 1, submitted and additional files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": null
     },
     {
       "sha256": "69935a1ce0240edf42dbe24535577140601bcf3226fa01e4481682f6de22d192",
@@ -474,7 +1547,26 @@
       "source_date": "2023-07-27",
       "source_url": "https://www.cisa.gov/sites/default/files/2023-07/MAR-10454006.r2.v1.CLEAR_.pdf",
       "source_location": "p. 1, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "persistence"
+        ],
+        "source_location": "pp. 1-2, SEASPY summary and findings"
+      }
+    },
+    {
+      "sha256": "6b01eeef147d9e0cd6445f90e55e467b930df2de5d74e3d2f7610e80f2c5a2cd",
+      "label": "SolarWinds incident malware executable",
+      "classification": "incident_malware",
+      "family": null,
+      "source_id": "MAR-10327841.r1.v1",
+      "source_date": "2021-04-15",
+      "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10327841.r1.v1.WHITE.pdf",
+      "source_location": "pp. 1-2, submitted and additional files",
+      "evidence": "malware_analysis_report",
+      "behavior": null
     },
     {
       "sha256": "6ce087b904af8a01aae73ac77d81822ad41799f89a5d301dce45191c897012aa",
@@ -485,7 +1577,13 @@
       "source_date": "2023-06-15",
       "source_url": "https://www.cisa.gov/sites/default/files/2023-06/MAR-10443863.r1.v1.CLEAR_.pdf",
       "source_location": "p. 1, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": {
+        "effects": [
+          "remote_access"
+        ],
+        "source_location": "p. 1, interactive webshell summary"
+      }
     },
     {
       "sha256": "6dcc7b5e913154abac69687fcfb6a58ac66ec9b8cc7de7afd8832a9066b7bdde",
@@ -496,7 +1594,13 @@
       "source_date": "2023-08-15",
       "source_url": "https://www.cisa.gov/sites/default/files/2023-08/MAR-10430311.c1.v1.pdf",
       "source_location": "p. 1, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": {
+        "effects": [
+          "remote_access"
+        ],
+        "source_location": "p. 1, summary description of ASPX webshells"
+      }
     },
     {
       "sha256": "6f9d50bab16b2532f4683eeb76bd25449d83bdd6c85bf0b05f716a4b49584f84",
@@ -507,7 +1611,48 @@
       "source_date": "2024-04-18",
       "source_url": "https://www.cisa.gov/sites/default/files/2024-04/aa24-109a-stopransomware-akira-ransomware_2.pdf",
       "source_location": "p. 7, table 3",
-      "evidence": "advisory_identified_sample"
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "file_encryption"
+        ],
+        "source_location": "pp. 2-4, technical details and ransomware encryption"
+      }
+    },
+    {
+      "sha256": "702421bcee1785d93271d311f0203da34cc936317e299575b06503945a6ea1e0",
+      "label": "LEMURLOOT MOVEit webshell",
+      "classification": "webshell",
+      "family": "LEMURLOOT",
+      "source_id": "AA23-158A",
+      "source_date": "2023-06-16",
+      "source_url": "https://www.ic3.gov/CSA/2023/230607.pdf",
+      "source_location": "pp. 8-9, MOVEit LEMURLOOT hash table",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "data_theft"
+        ],
+        "source_location": "p. 4, LEMURLOOT capabilities"
+      }
+    },
+    {
+      "sha256": "72c6af6a4be99e31c4a7a0aa4f01750792788e7f6f9749243a9f2c47c14a708f",
+      "label": "Incident webshell",
+      "classification": "webshell",
+      "family": null,
+      "source_id": "AA26-281A",
+      "source_date": "2026-10-08",
+      "source_url": "https://www.ic3.gov/CSA/2026/261008.pdf",
+      "source_location": "p. 54, table 13 leveraged webshells",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access"
+        ],
+        "source_location": "p. 53, unauthorized access using listed webshells"
+      }
     },
     {
       "sha256": "74f497088b49b745e6377b32ed5d9dfaef3c84c7c0bb50fabf30363ad2e0bfb1",
@@ -518,7 +1663,180 @@
       "source_date": "2024-04-18",
       "source_url": "https://www.cisa.gov/sites/default/files/2024-04/aa24-109a-stopransomware-akira-ransomware_2.pdf",
       "source_location": "p. 7, table 4",
-      "evidence": "advisory_identified_sample"
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "file_encryption"
+        ],
+        "source_location": "pp. 2-4, technical details and ransomware encryption"
+      }
+    },
+    {
+      "sha256": "765a79d22330098884e0f7ce692d61c40dfcf288826342f33d976d8314cfd819",
+      "label": "TraderTraitor malware dropper",
+      "classification": "trojan",
+      "family": "TraderTraitor",
+      "source_id": "AA22-108A",
+      "source_date": "2022-04-18",
+      "source_url": "https://www.ic3.gov/CSA/2022/220418.pdf",
+      "source_location": "pp. 5-10, TraderTraitor dropper findings",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "additional_payloads"
+        ],
+        "source_location": "pp. 2-3, TraderTraitor malware overview"
+      }
+    },
+    {
+      "sha256": "769f77aace5eed4717c7d3142989b53bd5bac9297a6e11b2c588c3989b397e6b",
+      "label": "LEMURLOOT MOVEit webshell",
+      "classification": "webshell",
+      "family": "LEMURLOOT",
+      "source_id": "AA23-158A",
+      "source_date": "2023-06-16",
+      "source_url": "https://www.ic3.gov/CSA/2023/230607.pdf",
+      "source_location": "pp. 8-9, MOVEit LEMURLOOT hash table",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "data_theft"
+        ],
+        "source_location": "p. 4, LEMURLOOT capabilities"
+      }
+    },
+    {
+      "sha256": "76e4962b8ccd2e6fd6972d9c3264ccb6738ddb16066588dfcb223222aaa88f3c",
+      "label": "LummaC2 information stealer",
+      "classification": "information_stealer",
+      "family": "LummaC2",
+      "source_id": "AA25-141B",
+      "source_date": "2025-05-21",
+      "source_url": "https://www.ic3.gov/CSA/2025/250521-2.pdf",
+      "source_location": "pp. 8-9, table 6 executable hashes",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "data_theft",
+          "credential_theft"
+        ],
+        "source_location": "p. 2, overview; malware capabilities"
+      }
+    },
+    {
+      "sha256": "773f0102720af2957859d6930cd09693824d87db705b3303cef9ee794375ce13",
+      "label": "GraphicalProton backdoor",
+      "classification": "backdoor",
+      "family": "GraphicalProton",
+      "source_id": "AA23-347A",
+      "source_date": "2023-12-13",
+      "source_url": "https://www.ic3.gov/CSA/2023/231213.pdf",
+      "source_location": "p. 26, Appendix B GraphicalProton backdoor",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "system_discovery"
+        ],
+        "source_location": "p. 9, adversary toolset"
+      }
+    },
+    {
+      "sha256": "7a35008a1a1ae3d093703c3a34a21993409af42eb61161aad1b6ae4afa8bbb70",
+      "label": "LummaC2 information stealer",
+      "classification": "information_stealer",
+      "family": "LummaC2",
+      "source_id": "AA25-141B",
+      "source_date": "2025-05-21",
+      "source_url": "https://www.ic3.gov/CSA/2025/250521-2.pdf",
+      "source_location": "pp. 8-9, table 6 executable hashes",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "data_theft",
+          "credential_theft"
+        ],
+        "source_location": "p. 2, overview; malware capabilities"
+      }
+    },
+    {
+      "sha256": "7b15f570a23a5c5ce8ff942da60834a9d0549ea3ea9f34f900a09331325df893",
+      "label": "BianLian incident malware def.exe",
+      "classification": "incident_malware",
+      "family": null,
+      "source_id": "AA23-136A",
+      "source_date": "2024-11-20",
+      "source_url": "https://www.ic3.gov/CSA/2024/241120.pdf",
+      "source_location": "p. 8, table 1",
+      "evidence": "advisory_identified_sample",
+      "behavior": null
+    },
+    {
+      "sha256": "7b666b978dbbe7c032cef19a90993e8e4922b743ee839632bfa6d99314ea6c53",
+      "label": "GraphicalProton backdoor",
+      "classification": "backdoor",
+      "family": "GraphicalProton",
+      "source_id": "AA23-347A",
+      "source_date": "2023-12-13",
+      "source_url": "https://www.ic3.gov/CSA/2023/231213.pdf",
+      "source_location": "p. 26, Appendix B GraphicalProton backdoor",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "system_discovery"
+        ],
+        "source_location": "p. 9, adversary toolset"
+      }
+    },
+    {
+      "sha256": "7c39499dd3b0b283b242f7b7996205a9b3cf8bd5c943ef6766992204d46ec5f1",
+      "label": "LEMURLOOT MOVEit webshell",
+      "classification": "webshell",
+      "family": "LEMURLOOT",
+      "source_id": "AA23-158A",
+      "source_date": "2023-06-16",
+      "source_url": "https://www.ic3.gov/CSA/2023/230607.pdf",
+      "source_location": "pp. 8-9, MOVEit LEMURLOOT hash table",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "data_theft"
+        ],
+        "source_location": "p. 4, LEMURLOOT capabilities"
+      }
+    },
+    {
+      "sha256": "7d75244449fb5c25d8f196a43a6eb9e453652b2185392376e7d44c21bd8431e7",
+      "label": "TrueBot downloader",
+      "classification": "trojan",
+      "family": "TrueBot",
+      "source_id": "MAR-10445155.r1.v1",
+      "source_date": "2023-06-08",
+      "source_url": "https://www.cisa.gov/sites/default/files/2023-07/MAR-10445155.r1.v1.CLEAR_.pdf",
+      "source_location": "p. 1, submitted file",
+      "evidence": "malware_analysis_report",
+      "behavior": {
+        "effects": [
+          "system_discovery",
+          "additional_payloads"
+        ],
+        "source_location": "p. 1, summary; pp. 2-3, findings"
+      }
+    },
+    {
+      "sha256": "7e05ff08e32a64da75ec48b5e738181afb3e24a9f1da7f5514c5a11bb067cbfb",
+      "label": "MISPRINT/SIBOT malware script",
+      "classification": "trojan",
+      "family": "MISPRINT/SIBOT",
+      "source_id": "MAR-10327841.r1.v1",
+      "source_date": "2021-04-15",
+      "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10327841.r1.v1.WHITE.pdf",
+      "source_location": "pp. 1-2, submitted and additional files",
+      "evidence": "malware_analysis_report",
+      "behavior": null
     },
     {
       "sha256": "7e7545d14df7b618b3b1bc24321780c164a0a14d3600dbac0f91afbce1a2f9f4",
@@ -529,7 +1847,8 @@
       "source_date": "2022-02-24",
       "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10369127-1.v1%20MuddyWater.pdf",
       "source_location": "pp. 1-2, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": null
     },
     {
       "sha256": "7ea294d30903c0ab690bc02b64b20af0cfe66a168d4622e55dee4d6233783751",
@@ -540,7 +1859,8 @@
       "source_date": "2022-06-03",
       "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10382580.r1.v1.WHITE.pdf",
       "source_location": "p. 1, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": null
     },
     {
       "sha256": "80342108e9f0f1fd6b5c44e88006cebe37e4eccb3a0f567636b22ad210c0a043",
@@ -551,7 +1871,13 @@
       "source_date": "2023-07-27",
       "source_url": "https://www.cisa.gov/sites/default/files/2023-07/MAR-10454006.r3.v1.CLEAR_.pdf",
       "source_location": "p. 1, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": {
+        "effects": [
+          "remote_access"
+        ],
+        "source_location": "pp. 1, 8, reverse-shell sample summary and exact hashes"
+      }
     },
     {
       "sha256": "814a169ba97b168f95af3340b60a6fec1f29c87be89226b1966d9b0abfb19a15",
@@ -562,7 +1888,13 @@
       "source_date": "2022-11-10",
       "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10410305.r1.v1.CLEAR_0.pdf",
       "source_location": "p. 1, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": {
+        "effects": [
+          "remote_access"
+        ],
+        "source_location": "p. 1, summary description"
+      }
     },
     {
       "sha256": "83ca636253fd1eb898b244855838e2281f257bbe8ead428b69528fc50b60ae9c",
@@ -573,7 +1905,13 @@
       "source_date": "2023-08-08",
       "source_url": "https://www.cisa.gov/sites/default/files/2023-08/MAR-10454006.r4.v2.CLEAR_.pdf",
       "source_location": "pp. 1-7, identified malware findings",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": {
+        "effects": [
+          "remote_access"
+        ],
+        "source_location": "p. 1, SEASPY and WHIRLPOOL summary"
+      }
     },
     {
       "sha256": "84164e1e8074c2565d3cd178babd93694ce54811641a77ffdc8d1084dd468afb",
@@ -584,7 +1922,25 @@
       "source_date": "2022-09-20",
       "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10365227.r1.v1.WHITE.pdf",
       "source_location": "pp. 3-10, identified malware findings",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": {
+        "effects": [
+          "data_theft"
+        ],
+        "source_location": "p. 1, summary; pp. 3-10, malware findings"
+      }
+    },
+    {
+      "sha256": "867c8b49d29ae1f6e4a7cd31b6fe7e278753a1ba03d4be338ed11fd1efc7dd36",
+      "label": "TraderTraitor incident trojan payload",
+      "classification": "trojan",
+      "family": null,
+      "source_id": "AA22-108A",
+      "source_date": "2022-04-18",
+      "source_url": "https://www.ic3.gov/CSA/2022/220418.pdf",
+      "source_location": "p. 12, explicit trojan payload findings",
+      "evidence": "advisory_identified_sample",
+      "behavior": null
     },
     {
       "sha256": "88a5e4b24747648a4e3f0a2d5282b51683260f9208b06788fc858c44559da1e8",
@@ -595,7 +1951,126 @@
       "source_date": "2022-06-03",
       "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10382580.r1.v1.WHITE.pdf",
       "source_location": "p. 1, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": null
+    },
+    {
+      "sha256": "88cd1bc85e6a57fa254ede18f96566b33cee999c538902aefc5b819d71163d07",
+      "label": "MISPRINT/SIBOT malware script",
+      "classification": "trojan",
+      "family": "MISPRINT/SIBOT",
+      "source_id": "MAR-10327841.r1.v1",
+      "source_date": "2021-04-15",
+      "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10327841.r1.v1.WHITE.pdf",
+      "source_location": "pp. 1-2, submitted and additional files",
+      "evidence": "malware_analysis_report",
+      "behavior": {
+        "effects": [
+          "system_discovery",
+          "additional_payloads"
+        ],
+        "source_location": "p. 32, script-specific findings"
+      }
+    },
+    {
+      "sha256": "89b5e248c222ebf2cb3b525d3650259e01cf7d8fff5e4aa15ccd7512b1e63957",
+      "label": "TraderTraitor incident trojan payload",
+      "classification": "trojan",
+      "family": null,
+      "source_id": "AA22-108A",
+      "source_date": "2022-04-18",
+      "source_url": "https://www.ic3.gov/CSA/2022/220418.pdf",
+      "source_location": "p. 12, explicit trojan payload findings",
+      "evidence": "advisory_identified_sample",
+      "behavior": null
+    },
+    {
+      "sha256": "8acd7c2708eb1119ba64699fd702ebd96c0d59a66cba5059f4e089f4b0914925",
+      "label": "TraderTraitor malware dropper",
+      "classification": "trojan",
+      "family": "TraderTraitor",
+      "source_id": "AA22-108A",
+      "source_date": "2022-04-18",
+      "source_url": "https://www.ic3.gov/CSA/2022/220418.pdf",
+      "source_location": "pp. 5-10, TraderTraitor dropper findings",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "additional_payloads"
+        ],
+        "source_location": "pp. 2-3, TraderTraitor malware overview"
+      }
+    },
+    {
+      "sha256": "8afb71b7ce511b0bce642f46d6fc5dd79fad86a58223061b684313966efef9c7",
+      "label": "GraphicalProton backdoor",
+      "classification": "backdoor",
+      "family": "GraphicalProton",
+      "source_id": "AA23-347A",
+      "source_date": "2023-12-13",
+      "source_url": "https://www.ic3.gov/CSA/2023/231213.pdf",
+      "source_location": "p. 26, Appendix B GraphicalProton backdoor",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "system_discovery"
+        ],
+        "source_location": "p. 9, adversary toolset"
+      }
+    },
+    {
+      "sha256": "8b595258cff63c4f0ef9648adb54c6ab050bb1d27933ecb3d687d31b51b7ba0c",
+      "label": "HEAVYGRAM incident winappx implant",
+      "classification": "backdoor",
+      "family": null,
+      "source_id": "FLASH-20260320-001-update",
+      "source_date": "2026-09-15",
+      "source_url": "https://www.ic3.gov/CSA/2026/260915.pdf",
+      "source_location": "p. 11, winappx.exe persistent implant",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "persistence"
+        ],
+        "source_location": "p. 11, persistent implants; p. 40, registry persistence"
+      }
+    },
+    {
+      "sha256": "9014fe4f16f01c0439b261ade4cf980f460e0dae46b1ec5f58fd9bc0af26e531",
+      "label": "HEAVYGRAM incident fake Telegram authenticator",
+      "classification": "trojan",
+      "family": null,
+      "source_id": "FLASH-20260320-001-update",
+      "source_date": "2026-09-15",
+      "source_url": "https://www.ic3.gov/CSA/2026/260915.pdf",
+      "source_location": "p. 9, Telegram authenticator malware",
+      "evidence": "advisory_identified_sample",
+      "behavior": null
+    },
+    {
+      "sha256": "9215550ce3b164972413a329ab697012e909d543e8ac05d9901095016dd3fc6c",
+      "label": "Phobos incident malicious trojan",
+      "classification": "trojan",
+      "family": null,
+      "source_id": "AA24-060A",
+      "source_date": "2024-02-29",
+      "source_url": "https://www.ic3.gov/CSA/2024/240229.pdf",
+      "source_location": "p. 8, table 8 malicious executable",
+      "evidence": "advisory_identified_sample",
+      "behavior": null
+    },
+    {
+      "sha256": "923eb77b3c9e11d6c56052318c119c1a22d11ab71675e6b95d05eeb73d1accd6",
+      "label": "WhisperGate malicious payload artifact",
+      "classification": "incident_malware",
+      "family": "WhisperGate",
+      "source_id": "AA24-249A",
+      "source_date": "2024-09-05",
+      "source_url": "https://www.ic3.gov/CSA/2024/240905.pdf",
+      "source_location": "p. 25, Tbopbh.jpg sample and table 20",
+      "evidence": "advisory_identified_sample",
+      "behavior": null
     },
     {
       "sha256": "92bb4ddb98eeaf11fc15bb32e71d0a63256a0ed826a03ba293ce3a8bf057a514",
@@ -606,7 +2081,43 @@
       "source_date": "2025-08-06",
       "source_url": "https://www.cisa.gov/sites/default/files/2025-08/MAR-251132.c1.v1.CLEAR_.pdf",
       "source_location": "p. 1, submitted and additional files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": null
+    },
+    {
+      "sha256": "92c7693e82a90d08249edeafbca6533fed81b62e9e056dec34c24756e0a130a6",
+      "label": "GraphicalProton HTTPS backdoor",
+      "classification": "backdoor",
+      "family": "GraphicalProton",
+      "source_id": "AA23-347A",
+      "source_date": "2023-12-13",
+      "source_url": "https://www.ic3.gov/CSA/2023/231213.pdf",
+      "source_location": "p. 26, Appendix B GraphicalProton HTTPS",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access"
+        ],
+        "source_location": "p. 9, adversary toolset; HTTPS variant"
+      }
+    },
+    {
+      "sha256": "93137272f3654d56b9ce63bec2e40dd816c82fb6bad9985bed477f17999a47db",
+      "label": "LEMURLOOT MOVEit webshell",
+      "classification": "webshell",
+      "family": "LEMURLOOT",
+      "source_id": "AA23-158A",
+      "source_date": "2023-06-16",
+      "source_url": "https://www.ic3.gov/CSA/2023/230607.pdf",
+      "source_location": "pp. 8-9, MOVEit LEMURLOOT hash table",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "data_theft"
+        ],
+        "source_location": "p. 4, LEMURLOOT capabilities"
+      }
     },
     {
       "sha256": "9340bf7378234db5bca0dc5378bf764b6a24bb87a42b05fa21a996340608fbd7",
@@ -617,7 +2128,8 @@
       "source_date": "2025-08-06",
       "source_url": "https://www.cisa.gov/sites/default/files/2025-08/MAR-251132.c1.v1.CLEAR_.pdf",
       "source_location": "p. 1, submitted and additional files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": null
     },
     {
       "sha256": "949d4b01f31256e5e9c2b04e557dcca0a25fc2f6aa3618936befc7525e1df788",
@@ -628,7 +2140,97 @@
       "source_date": "2023-07-27",
       "source_url": "https://www.cisa.gov/sites/default/files/2023-07/MAR-10454006.r3.v1.CLEAR_.pdf",
       "source_location": "p. 1, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": null
+    },
+    {
+      "sha256": "94c58c7fb43153658eaa9409fc78d8741d3c388d3b8d4296361867fe45d5fa45",
+      "label": "SolarWinds incident malware executable",
+      "classification": "incident_malware",
+      "family": null,
+      "source_id": "MAR-10327841.r1.v1",
+      "source_date": "2021-04-15",
+      "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10327841.r1.v1.WHITE.pdf",
+      "source_location": "pp. 1-2, submitted and additional files",
+      "evidence": "malware_analysis_report",
+      "behavior": null
+    },
+    {
+      "sha256": "950adbaf66ab214de837e6f1c00921c501746616a882ea8c42f1bad5f9b6eff4",
+      "label": "TeamCity incident backdoored software",
+      "classification": "trojan",
+      "family": null,
+      "source_id": "AA23-347A",
+      "source_date": "2023-12-13",
+      "source_url": "https://www.ic3.gov/CSA/2023/231213.pdf",
+      "source_location": "p. 26, Appendix B backdoored software",
+      "evidence": "advisory_identified_sample",
+      "behavior": null
+    },
+    {
+      "sha256": "971f0ced6c42dd2b6e3ea3e6c54d0081cf9b06e79a38c2ede3a2c5228c27a6dc",
+      "label": "GraphicalProton backdoor",
+      "classification": "backdoor",
+      "family": "GraphicalProton",
+      "source_id": "AA23-347A",
+      "source_date": "2023-12-13",
+      "source_url": "https://www.ic3.gov/CSA/2023/231213.pdf",
+      "source_location": "p. 26, Appendix B GraphicalProton backdoor",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "system_discovery"
+        ],
+        "source_location": "p. 9, adversary toolset"
+      }
+    },
+    {
+      "sha256": "97c9e2cbe728153a350a280caca6ed38f650014f6d1821b7764aff4704fe12d9",
+      "label": "HEAVYGRAM incident RuntimeSSH implant",
+      "classification": "trojan",
+      "family": null,
+      "source_id": "FLASH-20260320-001-update",
+      "source_date": "2026-09-15",
+      "source_url": "https://www.ic3.gov/CSA/2026/260915.pdf",
+      "source_location": "pp. 30-31, RuntimeSSH.exe variants",
+      "evidence": "advisory_identified_sample",
+      "behavior": null
+    },
+    {
+      "sha256": "98a30c7251cf622bd4abce92ab527c3f233b817a57519c2dd2bf8e3d3ccb7db8",
+      "label": "LEMURLOOT MOVEit webshell",
+      "classification": "webshell",
+      "family": "LEMURLOOT",
+      "source_id": "AA23-158A",
+      "source_date": "2023-06-16",
+      "source_url": "https://www.ic3.gov/CSA/2023/230607.pdf",
+      "source_location": "pp. 8-9, MOVEit LEMURLOOT hash table",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "data_theft"
+        ],
+        "source_location": "p. 4, LEMURLOOT capabilities"
+      }
+    },
+    {
+      "sha256": "9ba02f8a985ec1a99ab7b78fa678f26c0273d91ae7cbe45b814e6775ec477598",
+      "label": "TraderTraitor malware dropper",
+      "classification": "trojan",
+      "family": "TraderTraitor",
+      "source_id": "AA22-108A",
+      "source_date": "2022-04-18",
+      "source_url": "https://www.ic3.gov/CSA/2022/220418.pdf",
+      "source_location": "pp. 5-10, TraderTraitor dropper findings",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "additional_payloads"
+        ],
+        "source_location": "pp. 2-3, TraderTraitor malware overview"
+      }
     },
     {
       "sha256": "9bb7addd96f99a29658aca9800b66046823c5ef0755e29012983db6f06a999cf",
@@ -639,7 +2241,14 @@
       "source_date": "2023-08-08",
       "source_url": "https://www.cisa.gov/sites/default/files/2023-08/MAR-10454006.r4.v2.CLEAR_.pdf",
       "source_location": "pp. 1-7, identified malware findings",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "persistence"
+        ],
+        "source_location": "p. 1, SEASPY and WHIRLPOOL summary"
+      }
     },
     {
       "sha256": "9cb79736302999a7ec4151a43e93cd51c97ede879194cece5e46b4ff471a7af7",
@@ -650,7 +2259,8 @@
       "source_date": "2022-02-24",
       "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10369127-1.v1%20MuddyWater.pdf",
       "source_location": "pp. 1-2, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": null
     },
     {
       "sha256": "9d0c7a45dd00d31a9724fa9e96cb8ac99dd5a6502fe4515cedaabb2e58b1c5f5",
@@ -661,7 +2271,31 @@
       "source_date": "2023-07-27",
       "source_url": "https://www.cisa.gov/sites/default/files/2023-07/MAR-10454006.r3.v1.CLEAR_.pdf",
       "source_location": "p. 1, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": {
+        "effects": [
+          "remote_access"
+        ],
+        "source_location": "pp. 1, 8, reverse-shell sample summary and exact hashes"
+      }
+    },
+    {
+      "sha256": "9d1723777de67bc7e11678db800d2a32de3bcd6c40a629cd165e3f7bbace8ead",
+      "label": "LEMURLOOT MOVEit webshell",
+      "classification": "webshell",
+      "family": "LEMURLOOT",
+      "source_id": "AA23-158A",
+      "source_date": "2023-06-16",
+      "source_url": "https://www.ic3.gov/CSA/2023/230607.pdf",
+      "source_location": "pp. 8-9, MOVEit LEMURLOOT hash table",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "data_theft"
+        ],
+        "source_location": "p. 4, LEMURLOOT capabilities"
+      }
     },
     {
       "sha256": "9d50fcb2c4df4c502db0cac84bef96c2a36d33ef98c454165808ecace4dd2051",
@@ -672,7 +2306,38 @@
       "source_date": "2022-02-24",
       "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10369127-1.v1%20MuddyWater.pdf",
       "source_location": "pp. 1-2, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": null
+    },
+    {
+      "sha256": "9d9dda39af17a37d92b429b68f4a8fc0a76e93ff1bd03f06258c51b73eb40efa",
+      "label": "Manuscrypt malware",
+      "classification": "trojan",
+      "family": "Manuscrypt",
+      "source_id": "AA22-108A",
+      "source_date": "2022-04-18",
+      "source_url": "https://www.ic3.gov/CSA/2022/220418.pdf",
+      "source_location": "p. 11, Esilet-delivered Manuscrypt findings",
+      "evidence": "advisory_identified_sample",
+      "behavior": null
+    },
+    {
+      "sha256": "9e89d9f045664996067a05610ea2b0ad4f7f502f73d84321fb07861348fdc24a",
+      "label": "LEMURLOOT MOVEit webshell",
+      "classification": "webshell",
+      "family": "LEMURLOOT",
+      "source_id": "AA23-158A",
+      "source_date": "2023-06-16",
+      "source_url": "https://www.ic3.gov/CSA/2023/230607.pdf",
+      "source_location": "pp. 8-9, MOVEit LEMURLOOT hash table",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "data_theft"
+        ],
+        "source_location": "p. 4, LEMURLOOT capabilities"
+      }
     },
     {
       "sha256": "9ec8319e278d1b3fa1ccf87b5ce7dd6802dac76881e4e4e16e240c5a98f107e2",
@@ -683,7 +2348,20 @@
       "source_date": "2022-02-24",
       "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10369127-1.v1%20MuddyWater.pdf",
       "source_location": "pp. 1-2, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": null
+    },
+    {
+      "sha256": "9ef7dbd3da51332a78eff19146d21c82957821e464e8133e9594a07d716d892d",
+      "label": "WhisperGate malicious payload artifact",
+      "classification": "incident_malware",
+      "family": "WhisperGate",
+      "source_id": "AA24-249A",
+      "source_date": "2024-09-05",
+      "source_url": "https://www.ic3.gov/CSA/2024/240905.pdf",
+      "source_location": "p. 25, Tbopbh.jpg sample and table 20",
+      "evidence": "advisory_identified_sample",
+      "behavior": null
     },
     {
       "sha256": "9f04525835f998d454ed68cfc7fcb6b0907f2130ae6c6ab7495d41aa36ad8ccf",
@@ -694,7 +2372,26 @@
       "source_date": "2023-09-05",
       "source_url": "https://www.cisa.gov/sites/default/files/2023-09/MAR-10454006.r5.v1.CLEAR_.pdf",
       "source_location": "p. 1, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": null
+    },
+    {
+      "sha256": "a1269294254e958e0e58fc0fe887ebbc4201d5c266557f09c3f37542bd6d53d7",
+      "label": "LEMURLOOT MOVEit webshell",
+      "classification": "webshell",
+      "family": "LEMURLOOT",
+      "source_id": "AA23-158A",
+      "source_date": "2023-06-16",
+      "source_url": "https://www.ic3.gov/CSA/2023/230607.pdf",
+      "source_location": "pp. 8-9, MOVEit LEMURLOOT hash table",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "data_theft"
+        ],
+        "source_location": "p. 4, LEMURLOOT capabilities"
+      }
     },
     {
       "sha256": "a196c6b8ffcb97ffb276d04f354696e2391311db3841ae16c8c9f56f36a38e92",
@@ -705,7 +2402,14 @@
       "source_date": "2022-04-28",
       "source_url": "https://www.cisa.gov/sites/default/files/publications/AA22-057A_Destructive_Malware_Targeting_Organizations_in_Ukraine.pdf",
       "source_location": "p. 2, table 1, revised 2022-04-28",
-      "evidence": "advisory_identified_sample"
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "data_destruction",
+          "service_disruption"
+        ],
+        "source_location": "p. 2, technical details and table 1"
+      }
     },
     {
       "sha256": "a2df5477cf924bd41241a3326060cc2f913aff2379858b148ddec455e4da67bc",
@@ -716,7 +2420,95 @@
       "source_date": "2024-04-18",
       "source_url": "https://www.cisa.gov/sites/default/files/2024-04/aa24-109a-stopransomware-akira-ransomware_2.pdf",
       "source_location": "p. 7, table 3",
-      "evidence": "advisory_identified_sample"
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "file_encryption"
+        ],
+        "source_location": "pp. 2-4, technical details and ransomware encryption"
+      }
+    },
+    {
+      "sha256": "a8f6c1ccba662a908ef7b0cb3cc59c2d1c9e2cbbe1866937da81c4c616e68986",
+      "label": "LEMURLOOT MOVEit webshell",
+      "classification": "webshell",
+      "family": "LEMURLOOT",
+      "source_id": "AA23-158A",
+      "source_date": "2023-06-16",
+      "source_url": "https://www.ic3.gov/CSA/2023/230607.pdf",
+      "source_location": "pp. 8-9, MOVEit LEMURLOOT hash table",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "data_theft"
+        ],
+        "source_location": "p. 4, LEMURLOOT capabilities"
+      }
+    },
+    {
+      "sha256": "a9037af30ff270901e9d5c2ee5ba41d547bc19c880f5cb27f50428f9715d318f",
+      "label": "MISPRINT/SIBOT malware script",
+      "classification": "trojan",
+      "family": "MISPRINT/SIBOT",
+      "source_id": "MAR-10327841.r1.v1",
+      "source_date": "2021-04-15",
+      "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10327841.r1.v1.WHITE.pdf",
+      "source_location": "pp. 1-2, submitted and additional files",
+      "evidence": "malware_analysis_report",
+      "behavior": null
+    },
+    {
+      "sha256": "a9e9d7770ff948bb65c0db24431f75dd934a803181afa22b6b014fac9a162dab",
+      "label": "LummaC2 information stealer",
+      "classification": "information_stealer",
+      "family": "LummaC2",
+      "source_id": "AA25-141B",
+      "source_date": "2025-05-21",
+      "source_url": "https://www.ic3.gov/CSA/2025/250521-2.pdf",
+      "source_location": "pp. 8-9, table 6 executable hashes",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "data_theft",
+          "credential_theft"
+        ],
+        "source_location": "p. 2, overview; malware capabilities"
+      }
+    },
+    {
+      "sha256": "aa79afbf82b06cda268664b7c83900d8f7a33e0f0071facba0b3d8f7a68ce56a",
+      "label": "WhisperGate stage2 downloader variant",
+      "classification": "trojan",
+      "family": "WhisperGate",
+      "source_id": "AA24-249A",
+      "source_date": "2024-09-05",
+      "source_url": "https://www.ic3.gov/CSA/2024/240905.pdf",
+      "source_location": "p. 22, table 17",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "additional_payloads"
+        ],
+        "source_location": "pp. 23-25, stage2 variant download behavior"
+      }
+    },
+    {
+      "sha256": "acc74c920d19ea0a5e6007f929ef30b079eb2836b5b28e5ffcc20e68fa707e66",
+      "label": "MISPRINT/SIBOT malware script",
+      "classification": "trojan",
+      "family": "MISPRINT/SIBOT",
+      "source_id": "MAR-10327841.r1.v1",
+      "source_date": "2021-04-15",
+      "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10327841.r1.v1.WHITE.pdf",
+      "source_location": "pp. 1-2, submitted and additional files",
+      "evidence": "malware_analysis_report",
+      "behavior": {
+        "effects": [
+          "persistence"
+        ],
+        "source_location": "pp. 30-31, script-specific findings"
+      }
     },
     {
       "sha256": "b03ac5eaf2131060ee381e5e46ebc705d8d617a90cc61fa4918174545b4fbaa6",
@@ -727,7 +2519,31 @@
       "source_date": "2022-09-20",
       "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10365227.r1.v1.WHITE.pdf",
       "source_location": "pp. 3-10, identified malware findings",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": {
+        "effects": [
+          "data_theft"
+        ],
+        "source_location": "p. 1, summary; pp. 3-10, malware findings"
+      }
+    },
+    {
+      "sha256": "b1c299a9fe6076f370178de7b808f36135df16c4e438ef6453a39565ff2ec272",
+      "label": "LEMURLOOT MOVEit webshell",
+      "classification": "webshell",
+      "family": "LEMURLOOT",
+      "source_id": "AA23-158A",
+      "source_date": "2023-06-16",
+      "source_url": "https://www.ic3.gov/CSA/2023/230607.pdf",
+      "source_location": "pp. 8-9, MOVEit LEMURLOOT hash table",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "data_theft"
+        ],
+        "source_location": "p. 4, LEMURLOOT capabilities"
+      }
     },
     {
       "sha256": "b1e30cce6df16d83b82b751edca57aa17795d8d0cdd960ecee7d90832b0ee76c",
@@ -738,7 +2554,26 @@
       "source_date": "2022-02-24",
       "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10369127-1.v1%20MuddyWater.pdf",
       "source_location": "pp. 1-2, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": null
+    },
+    {
+      "sha256": "b287c0bc239b434b90eef01bcbd00ff48192b7cbeb540e568b8cdcdc26f90959",
+      "label": "LummaC2 information stealer",
+      "classification": "information_stealer",
+      "family": "LummaC2",
+      "source_id": "AA25-141B",
+      "source_date": "2025-05-21",
+      "source_url": "https://www.ic3.gov/CSA/2025/250521-2.pdf",
+      "source_location": "pp. 8-9, table 6 executable hashes",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "data_theft",
+          "credential_theft"
+        ],
+        "source_location": "p. 2, overview; malware capabilities"
+      }
     },
     {
       "sha256": "b5113e29ec23f6e1be289b99dc7ac2af1c252b4b6ff6e977f7827ab7fd686321",
@@ -749,7 +2584,13 @@
       "source_date": "2023-07-27",
       "source_url": "https://www.cisa.gov/sites/default/files/2023-07/MAR-10454006.r3.v1.CLEAR_.pdf",
       "source_location": "p. 1, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": {
+        "effects": [
+          "remote_access"
+        ],
+        "source_location": "pp. 1, 8, reverse-shell sample summary and exact hashes"
+      }
     },
     {
       "sha256": "b52a9844d8368abe70b6ba0d8df84f88c8c0029dcbcf599665acd703b255d5d2",
@@ -760,7 +2601,30 @@
       "source_date": "2023-07-27",
       "source_url": "https://www.cisa.gov/sites/default/files/2023-07/MAR-10454006.r3.v1.CLEAR_.pdf",
       "source_location": "p. 1, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": {
+        "effects": [
+          "remote_access"
+        ],
+        "source_location": "pp. 1, 8, reverse-shell sample summary and exact hashes"
+      }
+    },
+    {
+      "sha256": "b53e27c79eed8531b1e05827ace2362603fb9f77f53cee2e34940d570217cbf7",
+      "label": "GraphicalProton HTTPS backdoor",
+      "classification": "backdoor",
+      "family": "GraphicalProton",
+      "source_id": "AA23-347A",
+      "source_date": "2023-12-13",
+      "source_url": "https://www.ic3.gov/CSA/2023/231213.pdf",
+      "source_location": "p. 26, Appendix B GraphicalProton HTTPS",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access"
+        ],
+        "source_location": "p. 9, adversary toolset; HTTPS variant"
+      }
     },
     {
       "sha256": "b5b1e26312e0574464ddef92c51d5f597e07dba90617c0528ec9f494af7e8504",
@@ -771,7 +2635,26 @@
       "source_date": "2022-02-24",
       "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10369127-1.v1%20MuddyWater.pdf",
       "source_location": "pp. 1-2, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": null
+    },
+    {
+      "sha256": "b5ef11d04604c9145e4fe1bedaeb52f2c2345703d52115a5bf11ea56d7fb6b03",
+      "label": "LEMURLOOT MOVEit webshell",
+      "classification": "webshell",
+      "family": "LEMURLOOT",
+      "source_id": "AA23-158A",
+      "source_date": "2023-06-16",
+      "source_url": "https://www.ic3.gov/CSA/2023/230607.pdf",
+      "source_location": "pp. 8-9, MOVEit LEMURLOOT hash table",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "data_theft"
+        ],
+        "source_location": "p. 4, LEMURLOOT capabilities"
+      }
     },
     {
       "sha256": "b6133e04a0a1deb8faf944dd79c46c62f725a72ea9f26dd911d6f6e1e4433f1a",
@@ -782,7 +2665,8 @@
       "source_date": "2022-02-24",
       "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10369127-1.v1%20MuddyWater.pdf",
       "source_location": "pp. 1-2, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": null
     },
     {
       "sha256": "b63c95300c8e36b5e6d3393da12931683796f88fd4601ba8364658b4d12ac05b",
@@ -793,7 +2677,78 @@
       "source_date": "2023-06-15",
       "source_url": "https://www.cisa.gov/sites/default/files/2023-06/MAR-10443863.r1.v1.CLEAR_.pdf",
       "source_location": "p. 1, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": {
+        "effects": [
+          "remote_access"
+        ],
+        "source_location": "p. 1, interactive webshell summary"
+      }
+    },
+    {
+      "sha256": "b9a0baf82feb08e42fa6ca53e9ec379e79fbe8362a7dac6150eb39c2d33d94ad",
+      "label": "LEMURLOOT MOVEit webshell",
+      "classification": "webshell",
+      "family": "LEMURLOOT",
+      "source_id": "AA23-158A",
+      "source_date": "2023-06-16",
+      "source_url": "https://www.ic3.gov/CSA/2023/230607.pdf",
+      "source_location": "pp. 8-9, MOVEit LEMURLOOT hash table",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "data_theft"
+        ],
+        "source_location": "p. 4, LEMURLOOT capabilities"
+      }
+    },
+    {
+      "sha256": "b9a2c986b6ad1eb4cfb0303baede906936fe96396f3cf490b0984a4798d741d8",
+      "label": "SolarWinds incident malware executable",
+      "classification": "incident_malware",
+      "family": null,
+      "source_id": "MAR-10327841.r1.v1",
+      "source_date": "2021-04-15",
+      "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10327841.r1.v1.WHITE.pdf",
+      "source_location": "pp. 1-2, submitted and additional files",
+      "evidence": "malware_analysis_report",
+      "behavior": null
+    },
+    {
+      "sha256": "b9e64b58d7746cb1d3bed20405ef34d097af08c809d8dad10b9296b0bebb2b0b",
+      "label": "WhisperGate stage1 development variant",
+      "classification": "destructive",
+      "family": "WhisperGate",
+      "source_id": "AA24-249A",
+      "source_date": "2024-09-05",
+      "source_url": "https://www.ic3.gov/CSA/2024/240905.pdf",
+      "source_location": "p. 22, table 16",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "data_destruction",
+          "service_disruption"
+        ],
+        "source_location": "p. 22, asd.exe boot-record corruption"
+      }
+    },
+    {
+      "sha256": "bbfe7289de6ab1f374d0bcbeecf31cad2333b0928ea883ca13b9e733b58e27b1",
+      "label": "ALPHV/BlackCat ransomware encryptor",
+      "classification": "ransomware",
+      "family": "ALPHV/BlackCat",
+      "source_id": "AA23-353A",
+      "source_date": "2024-02-27",
+      "source_url": "https://www.cisa.gov/sites/default/files/2024-03/aa23-353a-stopransomware-alphv-blackcat-update_2.pdf",
+      "source_location": "pp. 4-5, table 2",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "file_encryption"
+        ],
+        "source_location": "pp. 4-5, explicitly labeled encryptors"
+      }
     },
     {
       "sha256": "bc5b1f588cd506a69c03a7980a363846fa474b78e6946fa90e58d735c65f2bb6",
@@ -804,7 +2759,43 @@
       "source_date": "2022-11-10",
       "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10410305.r1.v1.CLEAR_0.pdf",
       "source_location": "p. 1, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": {
+        "effects": [
+          "remote_access"
+        ],
+        "source_location": "p. 1, summary description"
+      }
+    },
+    {
+      "sha256": "bdd4fa8e97e5e6eaaac8d6178f1cf4c324b9c59fc276fd6b368e811b327ccf8b",
+      "label": "LEMURLOOT MOVEit webshell",
+      "classification": "webshell",
+      "family": "LEMURLOOT",
+      "source_id": "AA23-158A",
+      "source_date": "2023-06-16",
+      "source_url": "https://www.ic3.gov/CSA/2023/230607.pdf",
+      "source_location": "pp. 8-9, MOVEit LEMURLOOT hash table",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "data_theft"
+        ],
+        "source_location": "p. 4, LEMURLOOT capabilities"
+      }
+    },
+    {
+      "sha256": "be030e685536eb38ba1fec1c90e90a4165f6641c8dc39291db1d23f4ee9fa0b1",
+      "label": "Ursnif/Gozi malware",
+      "classification": "trojan",
+      "family": "Ursnif/Gozi",
+      "source_id": "AA23-061A",
+      "source_date": "2024-08-07",
+      "source_url": "https://www.ic3.gov/CSA/2024/240807.pdf",
+      "source_location": "p. 8, table 4",
+      "evidence": "advisory_identified_sample",
+      "behavior": null
     },
     {
       "sha256": "bee94b93c1796981a55d7bd27a32345a61304a88ed6cd70a5f7a402f1332df72",
@@ -815,7 +2806,20 @@
       "source_date": "2025-08-06",
       "source_url": "https://www.cisa.gov/sites/default/files/2025-08/MAR-251132.c1.v1.CLEAR_.pdf",
       "source_location": "p. 1, submitted and additional files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": null
+    },
+    {
+      "sha256": "c0539fd02ca0184925a932a9e926c681dc9c81b5de4624250f2dd885ca5c4763",
+      "label": "Phobos incident malicious trojan",
+      "classification": "trojan",
+      "family": null,
+      "source_id": "AA24-060A",
+      "source_date": "2024-02-29",
+      "source_url": "https://www.ic3.gov/CSA/2024/240229.pdf",
+      "source_location": "p. 8, table 8 malicious executable",
+      "evidence": "advisory_identified_sample",
+      "behavior": null
     },
     {
       "sha256": "c0f8aeeb2d11c6e751ee87c40ee609aceb1c1036706a5af0d3d78738b6cc4125",
@@ -826,7 +2830,8 @@
       "source_date": "2023-05-11",
       "source_url": "https://www.cisa.gov/sites/default/files/2023-05/aa23-131a_joint_csa_malicious_actors_exploit_cve-2023-27350_in_papercut_mf_and_ng.pdf",
       "source_location": "p. 11, table 6",
-      "evidence": "advisory_identified_sample"
+      "evidence": "advisory_identified_sample",
+      "behavior": null
     },
     {
       "sha256": "c2badcdfa9b7ece00f245990bb85fb6645c05b155b77deaf2bb7a2a0aacbe49e",
@@ -837,7 +2842,189 @@
       "source_date": "2022-02-24",
       "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10369127-1.v1%20MuddyWater.pdf",
       "source_location": "pp. 1-2, submitted and additional files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": null
+    },
+    {
+      "sha256": "c2dd678511373dc07e73ef1a580fc3332e640f15ff0d4c1044d4b9f305b6f503",
+      "label": "HEAVYGRAM incident fake KeePass malware",
+      "classification": "trojan",
+      "family": null,
+      "source_id": "FLASH-20260320-001-update",
+      "source_date": "2026-09-15",
+      "source_url": "https://www.ic3.gov/CSA/2026/260915.pdf",
+      "source_location": "p. 40, masquerading KeePass.exe",
+      "evidence": "advisory_identified_sample",
+      "behavior": null
+    },
+    {
+      "sha256": "c37c109171f32456bbe57b8676cc533091e387e6ba733fbaa01175c43cfb6ebd",
+      "label": "GraphicalProton HTTPS backdoor",
+      "classification": "backdoor",
+      "family": "GraphicalProton",
+      "source_id": "AA23-347A",
+      "source_date": "2023-12-13",
+      "source_url": "https://www.ic3.gov/CSA/2023/231213.pdf",
+      "source_location": "p. 26, Appendix B GraphicalProton HTTPS",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access"
+        ],
+        "source_location": "p. 9, adversary toolset; HTTPS variant"
+      }
+    },
+    {
+      "sha256": "c40a8006a7b1f10b1b42fdd8d6d0f434be503fb3400fb948ac9ab8ddfa5b78a0",
+      "label": "GraphicalProton HTTPS backdoor",
+      "classification": "backdoor",
+      "family": "GraphicalProton",
+      "source_id": "AA23-347A",
+      "source_date": "2023-12-13",
+      "source_url": "https://www.ic3.gov/CSA/2023/231213.pdf",
+      "source_location": "p. 26, Appendix B GraphicalProton HTTPS",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access"
+        ],
+        "source_location": "p. 9, adversary toolset; HTTPS variant"
+      }
+    },
+    {
+      "sha256": "c56bcb513248885673645ff1df44d3661a75cfacdce485535da898aa9ba320d4",
+      "label": "LEMURLOOT MOVEit webshell",
+      "classification": "webshell",
+      "family": "LEMURLOOT",
+      "source_id": "AA23-158A",
+      "source_date": "2023-06-16",
+      "source_url": "https://www.ic3.gov/CSA/2023/230607.pdf",
+      "source_location": "pp. 8-9, MOVEit LEMURLOOT hash table",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "data_theft"
+        ],
+        "source_location": "p. 4, LEMURLOOT capabilities"
+      }
+    },
+    {
+      "sha256": "c64300cf8bacc4e42e74715edf3f8c3287a780c9c0a38b0d9675d01e7e231f16",
+      "label": "ALPHV/BlackCat ransomware encryptor",
+      "classification": "ransomware",
+      "family": "ALPHV/BlackCat",
+      "source_id": "AA23-353A",
+      "source_date": "2024-02-27",
+      "source_url": "https://www.cisa.gov/sites/default/files/2024-03/aa23-353a-stopransomware-alphv-blackcat-update_2.pdf",
+      "source_location": "pp. 4-5, table 2",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "file_encryption"
+        ],
+        "source_location": "pp. 4-5, explicitly labeled encryptors"
+      }
+    },
+    {
+      "sha256": "c733d85f445004c9d6918f7c09a1e0d38a8f3b37ad825cd544b865dba36a1ba6",
+      "label": "Interlock ransomware encryptor",
+      "classification": "ransomware",
+      "family": "Interlock",
+      "source_id": "AA25-203A",
+      "source_date": "2025-07-22",
+      "source_url": "https://www.ic3.gov/CSA/2025/250722.pdf",
+      "source_location": "p. 8, table 3 encryptor rows",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "file_encryption"
+        ],
+        "source_location": "p. 8, explicit encryptor rows"
+      }
+    },
+    {
+      "sha256": "c77438e8657518221613fbce451c664a75f05beea2184a3ae67f30ea71d34f37",
+      "label": "LEMURLOOT MOVEit webshell",
+      "classification": "webshell",
+      "family": "LEMURLOOT",
+      "source_id": "AA23-158A",
+      "source_date": "2023-06-16",
+      "source_url": "https://www.ic3.gov/CSA/2023/230607.pdf",
+      "source_location": "pp. 8-9, MOVEit LEMURLOOT hash table",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "data_theft"
+        ],
+        "source_location": "p. 4, LEMURLOOT capabilities"
+      }
+    },
+    {
+      "sha256": "c798b2690c5f16eb2917a679af3117cfe9c7060fa8bc84ffc3159338ef33508e",
+      "label": "BlackSuit incident malware socss.exe",
+      "classification": "incident_malware",
+      "family": null,
+      "source_id": "AA23-061A",
+      "source_date": "2024-08-07",
+      "source_url": "https://www.ic3.gov/CSA/2024/240807.pdf",
+      "source_location": "p. 16, table 10, explicit malware row",
+      "evidence": "advisory_identified_sample",
+      "behavior": null
+    },
+    {
+      "sha256": "c7b01242d2e15c3da0f45b8adec4e6913e534849cde16a2a6c480045e03fbee4",
+      "label": "GraphicalProton backdoor",
+      "classification": "backdoor",
+      "family": "GraphicalProton",
+      "source_id": "AA23-347A",
+      "source_date": "2023-12-13",
+      "source_url": "https://www.ic3.gov/CSA/2023/231213.pdf",
+      "source_location": "p. 26, Appendix B GraphicalProton backdoor",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "system_discovery"
+        ],
+        "source_location": "p. 9, adversary toolset"
+      }
+    },
+    {
+      "sha256": "c832462c15c8041191f190f7a88d25089d57f78e97161c3003d68d0cc2c4baa3",
+      "label": "GraphicalProton HTTPS backdoor",
+      "classification": "backdoor",
+      "family": "GraphicalProton",
+      "source_id": "AA23-347A",
+      "source_date": "2023-12-13",
+      "source_url": "https://www.ic3.gov/CSA/2023/231213.pdf",
+      "source_location": "p. 26, Appendix B GraphicalProton HTTPS",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access"
+        ],
+        "source_location": "p. 9, adversary toolset; HTTPS variant"
+      }
+    },
+    {
+      "sha256": "ca47c8710c4ffb4908a42bd986b14cddcca39e30bb0b11ed5ca16fe8922a468b",
+      "label": "LummaC2 information stealer",
+      "classification": "information_stealer",
+      "family": "LummaC2",
+      "source_id": "AA25-141B",
+      "source_date": "2025-05-21",
+      "source_url": "https://www.ic3.gov/CSA/2025/250521-2.pdf",
+      "source_location": "pp. 8-9, table 6 executable hashes",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "data_theft",
+          "credential_theft"
+        ],
+        "source_location": "p. 2, overview; malware capabilities"
+      }
     },
     {
       "sha256": "caa795c4c934219d287379b20c2912af0f815de95bb73e0f02f5fe6eb9aa50bd",
@@ -848,7 +3035,13 @@
       "source_date": "2023-07-27",
       "source_url": "https://www.cisa.gov/sites/default/files/2023-07/MAR-10454006.r3.v1.CLEAR_.pdf",
       "source_location": "p. 1, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": {
+        "effects": [
+          "remote_access"
+        ],
+        "source_location": "pp. 1, 8, reverse-shell sample summary and exact hashes"
+      }
     },
     {
       "sha256": "caab341a35badbc65046bd02efa9ad2fe2671eb80ece0f2fa9cf70f5d7f4bedc",
@@ -859,7 +3052,50 @@
       "source_date": "2023-09-05",
       "source_url": "https://www.cisa.gov/sites/default/files/2023-09/MAR-10454006.r5.v1.CLEAR_.pdf",
       "source_location": "p. 1, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": null
+    },
+    {
+      "sha256": "cb80a074e5fde8d297c2c74a0377e612b4030cc756baf4fff3cc2452ebc04a9c",
+      "label": "MISPRINT/SIBOT malware script",
+      "classification": "trojan",
+      "family": "MISPRINT/SIBOT",
+      "source_id": "MAR-10327841.r1.v1",
+      "source_date": "2021-04-15",
+      "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10327841.r1.v1.WHITE.pdf",
+      "source_location": "pp. 1-2, submitted and additional files",
+      "evidence": "malware_analysis_report",
+      "behavior": null
+    },
+    {
+      "sha256": "cb83e5cb264161c28de76a44d0edb450745e773d24bec5869d85f69633e44dcf",
+      "label": "TeamCity incident malware (overlapping labels)",
+      "classification": "incident_malware",
+      "family": null,
+      "source_id": "AA23-347A",
+      "source_date": "2023-12-13",
+      "source_url": "https://www.ic3.gov/CSA/2023/231213.pdf",
+      "source_location": "p. 26, Appendix B; digest under two labels",
+      "evidence": "advisory_identified_sample",
+      "behavior": null
+    },
+    {
+      "sha256": "cd3584d61c2724f927553770924149bb51811742a461146b15b34a26c92cad43",
+      "label": "GraphicalProton backdoor",
+      "classification": "backdoor",
+      "family": "GraphicalProton",
+      "source_id": "AA23-347A",
+      "source_date": "2023-12-13",
+      "source_url": "https://www.ic3.gov/CSA/2023/231213.pdf",
+      "source_location": "p. 26, Appendix B GraphicalProton backdoor",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "system_discovery"
+        ],
+        "source_location": "p. 9, adversary toolset"
+      }
     },
     {
       "sha256": "ce9bd1acf37119ff73b4dff989f2791eb24efc891a413df58856d848f0bcaee9",
@@ -870,7 +3106,26 @@
       "source_date": "2022-02-24",
       "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10369127-1.v1%20MuddyWater.pdf",
       "source_location": "pp. 1-4, submitted files and relationships",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": null
+    },
+    {
+      "sha256": "cec425b3383890b63f5022054c396f6d510fae436041add935cd6ce42033f621",
+      "label": "LEMURLOOT MOVEit webshell",
+      "classification": "webshell",
+      "family": "LEMURLOOT",
+      "source_id": "AA23-158A",
+      "source_date": "2023-06-16",
+      "source_url": "https://www.ic3.gov/CSA/2023/230607.pdf",
+      "source_location": "pp. 8-9, MOVEit LEMURLOOT hash table",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "data_theft"
+        ],
+        "source_location": "p. 4, LEMURLOOT capabilities"
+      }
     },
     {
       "sha256": "cf0996a3aee148bc060f4726435dd0d7f1af79082277f407dfa07d81181322ba",
@@ -881,7 +3136,31 @@
       "source_date": "2023-07-27",
       "source_url": "https://www.cisa.gov/sites/default/files/2023-07/MAR-10454006.r3.v1.CLEAR_.pdf",
       "source_location": "p. 1, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": {
+        "effects": [
+          "remote_access"
+        ],
+        "source_location": "pp. 1, 8, reverse-shell sample summary and exact hashes"
+      }
+    },
+    {
+      "sha256": "cf23ea0d63b4c4c348865cefd70c35727ea8c82ba86d56635e488d816e60ea45",
+      "label": "LEMURLOOT MOVEit webshell",
+      "classification": "webshell",
+      "family": "LEMURLOOT",
+      "source_id": "AA23-158A",
+      "source_date": "2023-06-16",
+      "source_url": "https://www.ic3.gov/CSA/2023/230607.pdf",
+      "source_location": "pp. 8-9, MOVEit LEMURLOOT hash table",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "data_theft"
+        ],
+        "source_location": "p. 4, LEMURLOOT capabilities"
+      }
     },
     {
       "sha256": "d071c4959d00a1ef9cce535056c6b01574d8a8104a7c3b00a237031ef930b10f",
@@ -892,7 +3171,8 @@
       "source_date": "2022-06-03",
       "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10382580.r1.v1.WHITE.pdf",
       "source_location": "p. 1, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": null
     },
     {
       "sha256": "d0c4d6a4be0a65f8ca89e828a3bc810572fff3b3978ff0552a8868c69f83d170",
@@ -903,7 +3183,8 @@
       "source_date": "2025-08-06",
       "source_url": "https://www.cisa.gov/sites/default/files/2025-08/MAR-251132.c1.v1.CLEAR_.pdf",
       "source_location": "p. 1, submitted and additional files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": null
     },
     {
       "sha256": "d2fd0654710c27dcf37b6c1437880020824e161dd0bf28e3a133ed777242a0ca",
@@ -914,7 +3195,78 @@
       "source_date": "2024-04-18",
       "source_url": "https://www.cisa.gov/sites/default/files/2024-04/aa24-109a-stopransomware-akira-ransomware_2.pdf",
       "source_location": "p. 5, table 2",
-      "evidence": "advisory_identified_sample"
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "file_encryption"
+        ],
+        "source_location": "pp. 2-4, technical details and ransomware encryption"
+      }
+    },
+    {
+      "sha256": "d477ec94e522b8d741f46b2c00291da05c72d21c359244ccb1c211c12b635899",
+      "label": "LEMURLOOT MOVEit webshell",
+      "classification": "webshell",
+      "family": "LEMURLOOT",
+      "source_id": "AA23-158A",
+      "source_date": "2023-06-16",
+      "source_url": "https://www.ic3.gov/CSA/2023/230607.pdf",
+      "source_location": "pp. 8-9, MOVEit LEMURLOOT hash table",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "data_theft"
+        ],
+        "source_location": "p. 4, LEMURLOOT capabilities"
+      }
+    },
+    {
+      "sha256": "d47d4b52e75e8cf3b11ea171163a66c06d1792227c1cf7ca49d7df60804a1681",
+      "label": "BlackSuit/Royal ransomware executable",
+      "classification": "ransomware",
+      "family": "BlackSuit/Royal",
+      "source_id": "AA23-061A",
+      "source_date": "2024-08-07",
+      "source_url": "https://www.ic3.gov/CSA/2024/240807.pdf",
+      "source_location": "p. 9, table 4",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "file_encryption"
+        ],
+        "source_location": "p. 9, explicit ransomware executable row"
+      }
+    },
+    {
+      "sha256": "d49cf23d83b2743c573ba383bf6f3c28da41ac5f745cde41ef8cd1344528c195",
+      "label": "LEMURLOOT MOVEit webshell",
+      "classification": "webshell",
+      "family": "LEMURLOOT",
+      "source_id": "AA23-158A",
+      "source_date": "2023-06-16",
+      "source_url": "https://www.ic3.gov/CSA/2023/230607.pdf",
+      "source_location": "pp. 8-9, MOVEit LEMURLOOT hash table",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "data_theft"
+        ],
+        "source_location": "p. 4, LEMURLOOT capabilities"
+      }
+    },
+    {
+      "sha256": "d724728344fcf3812a0664a80270f7b4980b82342449a8c5a2fa510e10600443",
+      "label": "TeamCity incident backdoored software",
+      "classification": "trojan",
+      "family": null,
+      "source_id": "AA23-347A",
+      "source_date": "2023-12-13",
+      "source_url": "https://www.ic3.gov/CSA/2023/231213.pdf",
+      "source_location": "p. 26, Appendix B backdoored software",
+      "evidence": "advisory_identified_sample",
+      "behavior": null
     },
     {
       "sha256": "d77e268b746cf1547e7ed662598f8515948562e1d188a7f9ddb8e00f4fd94ef0",
@@ -925,7 +3277,20 @@
       "source_date": "2022-02-24",
       "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10369127-1.v1%20MuddyWater.pdf",
       "source_location": "pp. 1-2, submitted and additional files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": null
+    },
+    {
+      "sha256": "d8009ad96082a31d074e85dae3761b51a78f99e2cc8179ba305955c2a645b94d",
+      "label": "SolarWinds incident malware executable",
+      "classification": "incident_malware",
+      "family": null,
+      "source_id": "MAR-10327841.r1.v1",
+      "source_date": "2021-04-15",
+      "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10327841.r1.v1.WHITE.pdf",
+      "source_location": "pp. 1-2, submitted and additional files",
+      "evidence": "malware_analysis_report",
+      "behavior": null
     },
     {
       "sha256": "d9c4dd5a8317d1d83b5cc3482e95602f721d58e3ba624d131a9472f927d33b00",
@@ -936,7 +3301,26 @@
       "source_date": "2025-08-06",
       "source_url": "https://www.cisa.gov/sites/default/files/2025-08/MAR-251132.c1.v1.CLEAR_.pdf",
       "source_location": "p. 1, submitted and additional files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": null
+    },
+    {
+      "sha256": "daaa102d82550f97642887514093c98ccd51735e025995c2cc14718330a856f4",
+      "label": "LEMURLOOT MOVEit webshell",
+      "classification": "webshell",
+      "family": "LEMURLOOT",
+      "source_id": "AA23-158A",
+      "source_date": "2023-06-16",
+      "source_url": "https://www.ic3.gov/CSA/2023/230607.pdf",
+      "source_location": "pp. 8-9, MOVEit LEMURLOOT hash table",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "data_theft"
+        ],
+        "source_location": "p. 4, LEMURLOOT capabilities"
+      }
     },
     {
       "sha256": "dcbbae5a1c61dbbbb7dcd6dc5dd1eb1169f5329958d38b58c3fd9384081c9b78",
@@ -947,7 +3331,20 @@
       "source_date": "2022-04-28",
       "source_url": "https://www.cisa.gov/sites/default/files/publications/AA22-057A_Destructive_Malware_Targeting_Organizations_in_Ukraine.pdf",
       "source_location": "p. 2, table 1, revised 2022-04-28",
-      "evidence": "advisory_identified_sample"
+      "evidence": "advisory_identified_sample",
+      "behavior": null
+    },
+    {
+      "sha256": "dced1acbbe11db2b9e7ae44a617f3c12d6613a8188f6a1ece0451e4cd4205156",
+      "label": "Manuscrypt malware",
+      "classification": "trojan",
+      "family": "Manuscrypt",
+      "source_id": "AA22-108A",
+      "source_date": "2022-04-18",
+      "source_url": "https://www.ic3.gov/CSA/2022/220418.pdf",
+      "source_location": "p. 11, Esilet-delivered Manuscrypt findings",
+      "evidence": "advisory_identified_sample",
+      "behavior": null
     },
     {
       "sha256": "dcfa2800754e5722acf94987bb03e814edcb9acebda37df6da1987bf48e5b05e",
@@ -958,7 +3355,13 @@
       "source_date": "2024-04-18",
       "source_url": "https://www.cisa.gov/sites/default/files/2024-04/aa24-109a-stopransomware-akira-ransomware_2.pdf",
       "source_location": "p. 5, table 2",
-      "evidence": "advisory_identified_sample"
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "file_encryption"
+        ],
+        "source_location": "pp. 2-4, technical details and ransomware encryption"
+      }
     },
     {
       "sha256": "dd7ee54b12a55bcc67da4ceaed6e636b7bd30d4db6f6c594e9510e1e605ade92",
@@ -969,7 +3372,26 @@
       "source_date": "2022-02-24",
       "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10369127-1.v1%20MuddyWater.pdf",
       "source_location": "pp. 1-2, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": null
+    },
+    {
+      "sha256": "e1204ebbd8f15dbf5f2e41dddc5337e3182fc4daf75b05acc948b8b965480ca0",
+      "label": "Albania incident disk wiper",
+      "classification": "destructive",
+      "family": null,
+      "source_id": "AA22-264A",
+      "source_date": "2022-09-21",
+      "source_url": "https://www.ic3.gov/CSA/2022/220921.pdf",
+      "source_location": "p. 12, cl.exe file details",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "data_destruction",
+          "service_disruption"
+        ],
+        "source_location": "pp. 3, 10-12, disk-wiper analysis"
+      }
     },
     {
       "sha256": "e1321a4b2b104f31aceaf4b19c5559e40ba35b73a754d3ae13d8e90c53146c0f",
@@ -980,7 +3402,13 @@
       "source_date": "2024-04-18",
       "source_url": "https://www.cisa.gov/sites/default/files/2024-04/aa24-109a-stopransomware-akira-ransomware_2.pdf",
       "source_location": "p. 7, table 4",
-      "evidence": "advisory_identified_sample"
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "file_encryption"
+        ],
+        "source_location": "pp. 2-4, technical details and ransomware encryption"
+      }
     },
     {
       "sha256": "e2ef455e92b3cb5a4c0f3093191d0bfb4fe3ff961e2a403feaa26060a298c70f",
@@ -991,7 +3419,47 @@
       "source_date": "2023-04-18",
       "source_url": "https://www.cisa.gov/sites/default/files/2023-04/MAR-10435108.r1.v1.WHITE_.pdf",
       "source_location": "p. 1, identified malware sample",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": {
+        "effects": [
+          "data_theft"
+        ],
+        "source_location": "p. 1, summary description"
+      }
+    },
+    {
+      "sha256": "e3d98cc4539068ce335f1240deb1d72a0b57b9ca5803254616ea4999b66703ad",
+      "label": "TraderTraitor malware dropper",
+      "classification": "trojan",
+      "family": "TraderTraitor",
+      "source_id": "AA22-108A",
+      "source_date": "2022-04-18",
+      "source_url": "https://www.ic3.gov/CSA/2022/220418.pdf",
+      "source_location": "pp. 5-10, TraderTraitor dropper findings",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "additional_payloads"
+        ],
+        "source_location": "pp. 2-3, TraderTraitor malware overview"
+      }
+    },
+    {
+      "sha256": "e652051fe47d784f6f85dc00adca1c15a8c7a40f1e5772e6a95281d8bf3d5c74",
+      "label": "Play ransomware binary",
+      "classification": "ransomware",
+      "family": "Play",
+      "source_id": "AA23-352A",
+      "source_date": "2023-12-18",
+      "source_url": "https://www.ic3.gov/CSA/2023/231218.pdf",
+      "source_location": "p. 5, table 2",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "file_encryption"
+        ],
+        "source_location": "p. 5, explicit ransomware binary rows"
+      }
     },
     {
       "sha256": "e7baf353aa12ff2571fc5c45184631dc2692e2f0a61b799e29a1525969bf2d13",
@@ -1002,7 +3470,8 @@
       "source_date": "2022-02-24",
       "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10369127-1.v1%20MuddyWater.pdf",
       "source_location": "pp. 1-2, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": null
     },
     {
       "sha256": "e7f6c7b91c482c12fc905b84dbaa9001ef78dc6a771773e1de4b8eade5431eca",
@@ -1013,7 +3482,107 @@
       "source_date": "2022-02-24",
       "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10369127-1.v1%20MuddyWater.pdf",
       "source_location": "pp. 1-2, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": null
+    },
+    {
+      "sha256": "e8012a15b6f6b404a33f293205b602ece486d01337b8b3ec331cd99ccadb562e",
+      "label": "LEMURLOOT MOVEit webshell",
+      "classification": "webshell",
+      "family": "LEMURLOOT",
+      "source_id": "AA23-158A",
+      "source_date": "2023-06-16",
+      "source_url": "https://www.ic3.gov/CSA/2023/230607.pdf",
+      "source_location": "pp. 8-9, MOVEit LEMURLOOT hash table",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "data_theft"
+        ],
+        "source_location": "p. 4, LEMURLOOT capabilities"
+      }
+    },
+    {
+      "sha256": "e86bb8361c436be94b0901e5b39db9b6666134f23cce1e5581421c2981405cb1",
+      "label": "Interlock ransomware encryptor",
+      "classification": "ransomware",
+      "family": "Interlock",
+      "source_id": "AA25-203A",
+      "source_date": "2025-07-22",
+      "source_url": "https://www.ic3.gov/CSA/2025/250722.pdf",
+      "source_location": "p. 8, table 3 encryptor rows",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "file_encryption"
+        ],
+        "source_location": "p. 8, explicit encryptor rows"
+      }
+    },
+    {
+      "sha256": "e8b633dcad173eb41ef02686b46779a4a0e53df7f6c63039a798f2db5eb83afc",
+      "label": "HEAVYGRAM incident fake Pictory installer",
+      "classification": "trojan",
+      "family": null,
+      "source_id": "FLASH-20260320-001-update",
+      "source_date": "2026-09-15",
+      "source_url": "https://www.ic3.gov/CSA/2026/260915.pdf",
+      "source_location": "p. 3, Pictory masquerading malware",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "additional_payloads"
+        ],
+        "source_location": "pp. 3-9, installer analysis"
+      }
+    },
+    {
+      "sha256": "e8d5ad0bf292c42a9185bb1251c7e763d16614c180071b01da742972999b95da",
+      "label": "Play ransomware binary",
+      "classification": "ransomware",
+      "family": "Play",
+      "source_id": "AA23-352A",
+      "source_date": "2023-12-18",
+      "source_url": "https://www.ic3.gov/CSA/2023/231218.pdf",
+      "source_location": "p. 5, table 2",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "file_encryption"
+        ],
+        "source_location": "p. 5, explicit ransomware binary rows"
+      }
+    },
+    {
+      "sha256": "e9ddf486e5aeac02fc279659b72a1bec97103f413e089d8fabc30175f4cdbf15",
+      "label": "MISPRINT/SIBOT malware script",
+      "classification": "trojan",
+      "family": "MISPRINT/SIBOT",
+      "source_id": "MAR-10327841.r1.v1",
+      "source_date": "2021-04-15",
+      "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10327841.r1.v1.WHITE.pdf",
+      "source_location": "pp. 1-2, submitted and additional files",
+      "evidence": "malware_analysis_report",
+      "behavior": null
+    },
+    {
+      "sha256": "ea433739fb708f5d25c937925e499c8d2228bf245653ee89a6f3d26a5fd00b7a",
+      "label": "LEMURLOOT MOVEit webshell",
+      "classification": "webshell",
+      "family": "LEMURLOOT",
+      "source_id": "AA23-158A",
+      "source_date": "2023-06-16",
+      "source_url": "https://www.ic3.gov/CSA/2023/230607.pdf",
+      "source_location": "pp. 8-9, MOVEit LEMURLOOT hash table",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "data_theft"
+        ],
+        "source_location": "p. 4, LEMURLOOT capabilities"
+      }
     },
     {
       "sha256": "ea98368f6ecb5281654a6a9e4c649ef9b53860f1ee32340145b61e0e42e1072a",
@@ -1024,7 +3593,61 @@
       "source_date": "2023-06-15",
       "source_url": "https://www.cisa.gov/sites/default/files/2023-06/MAR-10443863.r1.v1.CLEAR_.pdf",
       "source_location": "p. 1, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": {
+        "effects": [
+          "remote_access"
+        ],
+        "source_location": "p. 1, interactive webshell summary"
+      }
+    },
+    {
+      "sha256": "ebe231c90fad02590fc56d5840acc63b90312b0e2fee7da3c7606027ed92600e",
+      "label": "GraphicalProton backdoor",
+      "classification": "backdoor",
+      "family": "GraphicalProton",
+      "source_id": "AA23-347A",
+      "source_date": "2023-12-13",
+      "source_url": "https://www.ic3.gov/CSA/2023/231213.pdf",
+      "source_location": "p. 26, Appendix B GraphicalProton backdoor",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "system_discovery"
+        ],
+        "source_location": "p. 9, adversary toolset"
+      }
+    },
+    {
+      "sha256": "ec5f07c169267dec875fdd135c1d97186b494a6f1214fb6b40036fd4ce725def",
+      "label": "SolarWinds incident malware executable",
+      "classification": "incident_malware",
+      "family": null,
+      "source_id": "MAR-10327841.r1.v1",
+      "source_date": "2021-04-15",
+      "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10327841.r1.v1.WHITE.pdf",
+      "source_location": "pp. 1-2, submitted and additional files",
+      "evidence": "malware_analysis_report",
+      "behavior": null
+    },
+    {
+      "sha256": "ed0c3e75b7ac2587a5892ca951707b4e0dd9c8b18aaf8590c24720d73aa6b90c",
+      "label": "LEMURLOOT MOVEit webshell",
+      "classification": "webshell",
+      "family": "LEMURLOOT",
+      "source_id": "AA23-158A",
+      "source_date": "2023-06-16",
+      "source_url": "https://www.ic3.gov/CSA/2023/230607.pdf",
+      "source_location": "pp. 8-9, MOVEit LEMURLOOT hash table",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "data_theft"
+        ],
+        "source_location": "p. 4, LEMURLOOT capabilities"
+      }
     },
     {
       "sha256": "ed988768f50f1bb4cc7fb69f9633d6185714a99ecfd18b7b1b88a42a162b0418",
@@ -1035,7 +3658,43 @@
       "source_date": "2022-02-24",
       "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10369127-1.v1%20MuddyWater.pdf",
       "source_location": "pp. 1-2, submitted and additional files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": null
+    },
+    {
+      "sha256": "f0d85b65b9f6942c75271209138ab24a73da29a06bc6cc4faeddcb825058c09d",
+      "label": "LEMURLOOT MOVEit webshell",
+      "classification": "webshell",
+      "family": "LEMURLOOT",
+      "source_id": "AA23-158A",
+      "source_date": "2023-06-16",
+      "source_url": "https://www.ic3.gov/CSA/2023/230607.pdf",
+      "source_location": "pp. 8-9, MOVEit LEMURLOOT hash table",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "data_theft"
+        ],
+        "source_location": "p. 4, LEMURLOOT capabilities"
+      }
+    },
+    {
+      "sha256": "f0e8c29e3349d030a97f4a8673387c2e21858cccd1fb9ebbf9009b27743b2e5b",
+      "label": "TraderTraitor malware dropper",
+      "classification": "trojan",
+      "family": "TraderTraitor",
+      "source_id": "AA22-108A",
+      "source_date": "2022-04-18",
+      "source_url": "https://www.ic3.gov/CSA/2022/220418.pdf",
+      "source_location": "pp. 5-10, TraderTraitor dropper findings",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "additional_payloads"
+        ],
+        "source_location": "pp. 2-3, TraderTraitor malware overview"
+      }
     },
     {
       "sha256": "f10471e15c6b971092377c524a0622edf4525acee42f4b61e732f342ea7c0df0",
@@ -1046,7 +3705,55 @@
       "source_date": "2022-02-24",
       "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10369127-1.v1%20MuddyWater.pdf",
       "source_location": "pp. 1-2, submitted and additional files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": null
+    },
+    {
+      "sha256": "f116acc6508843f59e59fb5a8d643370dce82f492a217764521f46a856cc4cb5",
+      "label": "GoXML file encryptor",
+      "classification": "ransomware",
+      "family": "GoXML",
+      "source_id": "AA22-264A",
+      "source_date": "2022-09-21",
+      "source_url": "https://www.ic3.gov/CSA/2022/220921.pdf",
+      "source_location": "p. 8, GoXml.exe properties",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "file_encryption"
+        ],
+        "source_location": "pp. 7-8, analysis of GoXML file encryptor"
+      }
+    },
+    {
+      "sha256": "f1b40e6e5a7cbc22f7a0bd34607b13e7e3493b8aad7431c47f1366f0256e23eb",
+      "label": "GraphicalProton backdoor",
+      "classification": "backdoor",
+      "family": "GraphicalProton",
+      "source_id": "AA23-347A",
+      "source_date": "2023-12-13",
+      "source_url": "https://www.ic3.gov/CSA/2023/231213.pdf",
+      "source_location": "p. 26, Appendix B GraphicalProton backdoor",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "system_discovery"
+        ],
+        "source_location": "p. 9, adversary toolset"
+      }
+    },
+    {
+      "sha256": "f28491b367375f01fb9337ffc137225f4f232df4e074775dd2cc7e667394651c",
+      "label": "SolarWinds incident malware executable",
+      "classification": "incident_malware",
+      "family": null,
+      "source_id": "MAR-10327841.r1.v1",
+      "source_date": "2021-04-15",
+      "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10327841.r1.v1.WHITE.pdf",
+      "source_location": "pp. 1-2, submitted and additional files",
+      "evidence": "malware_analysis_report",
+      "behavior": null
     },
     {
       "sha256": "f289b565839794fe4f450ed0c9343b8fb699f97544d9af2a60851abc8b4656e0",
@@ -1057,7 +3764,20 @@
       "source_date": "2023-07-27",
       "source_url": "https://www.cisa.gov/sites/default/files/2023-07/MAR-10454006.r3.v1.CLEAR_.pdf",
       "source_location": "p. 1, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": null
+    },
+    {
+      "sha256": "f2a8bdf135caca0d7359a7163a4343701a5bdfbc8007e71424649e45901ab7e2",
+      "label": "SolarWinds incident malware executable",
+      "classification": "incident_malware",
+      "family": null,
+      "source_id": "MAR-10327841.r1.v1",
+      "source_date": "2021-04-15",
+      "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10327841.r1.v1.WHITE.pdf",
+      "source_location": "pp. 1-2, submitted and additional files",
+      "evidence": "malware_analysis_report",
+      "behavior": null
     },
     {
       "sha256": "f536a7b75b7205762b75a037ebf6503029aab1a02afab14b2709797c32e7e0fa",
@@ -1068,7 +3788,30 @@
       "source_date": "2023-07-27",
       "source_url": "https://www.cisa.gov/sites/default/files/2023-07/MAR-10454006.r3.v1.CLEAR_.pdf",
       "source_location": "p. 1, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": {
+        "effects": [
+          "remote_access"
+        ],
+        "source_location": "pp. 1, 8, reverse-shell sample summary and exact hashes"
+      }
+    },
+    {
+      "sha256": "f6194121e1540c3553273709127dfa1daab96b0acfab6e92548bfb4059913c69",
+      "label": "GraphicalProton HTTPS backdoor",
+      "classification": "backdoor",
+      "family": "GraphicalProton",
+      "source_id": "AA23-347A",
+      "source_date": "2023-12-13",
+      "source_url": "https://www.ic3.gov/CSA/2023/231213.pdf",
+      "source_location": "p. 26, Appendix B GraphicalProton HTTPS",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access"
+        ],
+        "source_location": "p. 9, adversary toolset; HTTPS variant"
+      }
     },
     {
       "sha256": "f7f7b059b6a7dbd75b30b685b148025a0d4ceceab405e553ca28cacdeae43fab",
@@ -1079,7 +3822,38 @@
       "source_date": "2022-06-03",
       "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10382580.r1.v1.WHITE.pdf",
       "source_location": "p. 1, submitted files",
-      "evidence": "malware_analysis_report"
+      "evidence": "malware_analysis_report",
+      "behavior": null
+    },
+    {
+      "sha256": "fa1959dd382ce868c975599c6c3cc536aa0073be44fc8a6571a20fb0c8bea836",
+      "label": "SolarWinds incident malware executable",
+      "classification": "incident_malware",
+      "family": null,
+      "source_id": "MAR-10327841.r1.v1",
+      "source_date": "2021-04-15",
+      "source_url": "https://www.cisa.gov/sites/default/files/publications/MAR-10327841.r1.v1.WHITE.pdf",
+      "source_location": "pp. 1-2, submitted and additional files",
+      "evidence": "malware_analysis_report",
+      "behavior": null
+    },
+    {
+      "sha256": "fe5f8388ccea7c548d587d1e2843921c038a9f4ddad3cb03f3aa8a45c29c6a2f",
+      "label": "LEMURLOOT MOVEit webshell",
+      "classification": "webshell",
+      "family": "LEMURLOOT",
+      "source_id": "AA23-158A",
+      "source_date": "2023-06-16",
+      "source_url": "https://www.ic3.gov/CSA/2023/230607.pdf",
+      "source_location": "pp. 8-9, MOVEit LEMURLOOT hash table",
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "remote_access",
+          "data_theft"
+        ],
+        "source_location": "p. 4, LEMURLOOT capabilities"
+      }
     },
     {
       "sha256": "fef09b0aa37cbdb6a8f60a6bd8b473a7e5bffdc7fd2e952444f781574abccf64",
@@ -1090,7 +3864,13 @@
       "source_date": "2024-04-18",
       "source_url": "https://www.cisa.gov/sites/default/files/2024-04/aa24-109a-stopransomware-akira-ransomware_2.pdf",
       "source_location": "p. 7, table 3",
-      "evidence": "advisory_identified_sample"
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "file_encryption"
+        ],
+        "source_location": "pp. 2-4, technical details and ransomware encryption"
+      }
     },
     {
       "sha256": "ffd9f58e5fe8502249c67cad0123ceeeaa6e9f69b4ec9f9e21511809849eb8fc",
@@ -1101,7 +3881,25 @@
       "source_date": "2024-04-18",
       "source_url": "https://www.cisa.gov/sites/default/files/2024-04/aa24-109a-stopransomware-akira-ransomware_2.pdf",
       "source_location": "p. 5, table 2",
-      "evidence": "advisory_identified_sample"
+      "evidence": "advisory_identified_sample",
+      "behavior": {
+        "effects": [
+          "file_encryption"
+        ],
+        "source_location": "pp. 2-4, technical details and ransomware encryption"
+      }
+    },
+    {
+      "sha256": "ffeae7c9ed3edabf3646376f50b738b4fbca442154cbfb6252b3aa5845f3d793",
+      "label": "HEAVYGRAM incident packaged malware",
+      "classification": "incident_malware",
+      "family": null,
+      "source_id": "FLASH-20260320-001-update",
+      "source_date": "2026-09-15",
+      "source_url": "https://www.ic3.gov/CSA/2026/260915.pdf",
+      "source_location": "pp. 43-44, MicDriver.zip",
+      "evidence": "advisory_identified_sample",
+      "behavior": null
     }
   ]
 }

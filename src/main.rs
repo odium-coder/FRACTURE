@@ -79,6 +79,8 @@ fn static_json(path: &Path, out: &Path) -> io::Result<()> {
         "safety_verdict": "not_established",
         "catalog_version": db.version(),
         "catalog_public_record_count": db.count(),
+        "catalog_source_reported_behavior_records": db.behavior_count(),
+        "catalog_distinct_family_labels": db.family_label_count(),
         "exact_known_sha256_match": exact_match,
         "public_advisory": local_advisory,
         "limitations": [
@@ -207,12 +209,19 @@ fn vendor_report(path: &Path, out: &Path, l: Lang) -> io::Result<()> {
             Err(e) => return Err(e),
         }
         let r = analysis::inspect(path)?;
-        let (d, c, e, w) = if r.known_sample.is_some() {
-            (Defender::NotRun, Clam::NotRun, Eset::NotRun, DrWeb::NotRun)
+        let (d, c, e, w, raw) = if r.known_sample.is_some() {
+            (
+                Defender::NotRun,
+                Clam::NotRun,
+                Eset::NotRun,
+                DrWeb::NotRun,
+                [None; 4],
+            )
         } else {
             platform::scan_av(path, &r, |_| {})
         };
         let mut report = locale::render(l, &r, None, d, c, e, w);
+        report.push_str(&locale::describe_raw_scanner_exits(l, raw));
         report.push_str(l.t("\n\nЯвное согласие на проверку внешними установленными CLI передано в командной строке. Каждый поставщик может применять собственную облачную политику. FRACTURE не запускает образец.",
             "\n\nExplicit consent for installed external CLI scanning was supplied on the command line. Each vendor may apply its own cloud policy. FRACTURE does not execute the sample."));
         if r.known_sample.is_some() {
@@ -483,6 +492,63 @@ fn lab_report(out: &Path, l: Lang) -> io::Result<()> {
     write_report(out, &text)
 }
 
+/// Search trusted local metadata directly, without scanning a file or
+/// inferring a detection from a name. Entire output is user-local.
+fn catalog_search(query: &str, out: &Path, l: Lang) -> io::Result<()> {
+    use std::fmt::Write;
+    validate_output_name(out)?;
+    let db =
+        odium_fileguard::signatures::catalog().map_err(|_| io::Error::other("Invalid catalog"))?;
+    let (count, rows) = db.search(query).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Specify 2–80 printable ASCII characters or exact SHA-256",
+        )
+    })?;
+    let mut s=format!("{} · FRACTURE {}\n{}: {}\n{}: {}\n{}: {} / {}\n\n{}\n",
+        l.t("СПРАВОЧНИК ИЗВЕСТНЫХ УГРОЗ","LOCAL THREAT CATALOG"),env!("CARGO_PKG_VERSION"),
+        l.t("Версия базы","Catalog version"),db.version(),l.t("Запрос","Query"),query,
+        l.t("Показано публичных записей","Public records displayed"),rows.len(),count,
+        l.t("Поиск по локальному каталогу. Файл не анализировался. Наименование семейства и совпадение по строке не являются детектом.",
+            "Local metadata search. No file analyzed. Family/name search matches are not detections."));
+    for (i, r) in rows.iter().enumerate() {
+        let _ = writeln!(s, "\n--- {}. {} ---\nSHA-256: {}", i + 1, r.label, r.sha256);
+        s.push_str(&locale::public_signature_details(l, r));
+    }
+    if count == 0 {
+        if odium_fileguard::signatures::LEGACY_HASHES
+            .iter()
+            .any(|h| h.eq_ignore_ascii_case(query))
+        {
+            let _ = writeln!(
+                s,
+                "\n{}: {}",
+                l.t(
+                    "Прежняя локальная точная запись (внешняя история, не новая проверка)",
+                    "Prior local exact record (historical external evidence, not a new scan)"
+                ),
+                analysis::known_sample(query).unwrap_or("SHA-256")
+            );
+            let lower = query.to_ascii_lowercase();
+            if let Some(id) = analysis::known_sample_id(&lower) {
+                s.push_str(&locale::legacy_signature_details(l, id, &lower, true));
+            }
+        } else {
+            s.push_str(l.t(
+                "\nСовпадающих публичных записей нет. Это не свидетельствует о безопасности.",
+                "\nNo matching public records. This does not establish safety.",
+            ));
+        }
+    }
+    if count > rows.len() {
+        s.push_str(l.t(
+            "\nПоказаны первые 24 записи. Уточните семейство или поставьте точный SHA-256.",
+            "\nFirst 24 entries displayed. Refine the family label or use an exact SHA-256.",
+        ));
+    }
+    write_report(out, &s)
+}
+
 fn signature_report(out: &Path, l: Lang) -> io::Result<()> {
     validate_output_name(out)?;
     let report = locale::describe_database(l);
@@ -616,6 +682,25 @@ fn main() {
         }
         return;
     }
+    if args.len() == 4 && args[0] == "--catalog-search" {
+        let result = args[3]
+            .to_str()
+            .and_then(Lang::parse)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Use en or ru"))
+            .and_then(|l| {
+                args[1]
+                    .to_str()
+                    .ok_or_else(|| {
+                        io::Error::new(io::ErrorKind::InvalidInput, "Invalid catalog query")
+                    })
+                    .and_then(|query| catalog_search(query, Path::new(&args[2]), l))
+            });
+        if let Err(e) = result {
+            eprintln!("{e}");
+            std::process::exit(2);
+        }
+        return;
+    }
     if args.len() == 3 && args[0] == "--signatures" {
         let result = args[2]
             .to_str()
@@ -630,7 +715,7 @@ fn main() {
     }
     if args.len() == 1 && args[0] == OsStr::new("--help") {
         println!(
-            "FRACTURE: --inspect <input> <new-output.txt> <en|ru>\nFRACTURE: --inspect-json <input> <new-output.json>\nFRACTURE: --verify-hash <input> <expected-sha256> <new-output.txt> <en|ru>\nFRACTURE: --inspect-av <input> <new-output.txt> <en|ru> --consent-vendor-policy\nFRACTURE: --engines <new-output.txt> <en|ru>\nFRACTURE: --engine-trust <new-output.txt> <en|ru>\nFRACTURE: --lab-status <new-output.txt> <en|ru>\nFRACTURE: --signatures <new-output.txt> <en|ru>\nFRACTURE: --self-test <new-output.txt> <en|ru>\nFRACTURE: --inspect-many <new-output.txt> <en|ru> <file1> [file2 ... file8]"
+            "FRACTURE: --inspect <input> <new-output.txt> <en|ru>\nFRACTURE: --inspect-json <input> <new-output.json>\nFRACTURE: --verify-hash <input> <expected-sha256> <new-output.txt> <en|ru>\nFRACTURE: --inspect-av <input> <new-output.txt> <en|ru> --consent-vendor-policy\nFRACTURE: --engines <new-output.txt> <en|ru>\nFRACTURE: --engine-trust <new-output.txt> <en|ru>\nFRACTURE: --lab-status <new-output.txt> <en|ru>\nFRACTURE: --signatures <new-output.txt> <en|ru>\nFRACTURE: --catalog-search <family-or-sha256> <new-output.txt> <en|ru>\nFRACTURE: --self-test <new-output.txt> <en|ru>\nFRACTURE: --inspect-many <new-output.txt> <en|ru> <file1> [file2 ... file8]"
         );
         return;
     }

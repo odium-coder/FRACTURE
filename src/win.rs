@@ -288,7 +288,7 @@ struct Ui {
 }
 enum Work {
     Inspect(PathBuf, Result<Report, String>, bool),
-    Av(Defender, Clam, Eset, DrWeb),
+    Av(Defender, Clam, Eset, DrWeb, [Option<i32>; 4]),
     AvProgress(Progress),
     Import(Result<Reputation, String>),
     VtLookup(Result<Reputation, LookupError>),
@@ -689,6 +689,7 @@ struct Host {
     clam: Clam,
     eset: Eset,
     drweb: DrWeb,
+    av_exits: [Option<i32>; 4],
     av_origin: AvOrigin,
     av_live: Option<AvLive>,
     av_request: AvRequest,
@@ -710,6 +711,7 @@ impl Default for Host {
             clam: Clam::NotRun,
             eset: Eset::NotRun,
             drweb: DrWeb::NotRun,
+            av_exits: [None; 4],
             av_origin: AvOrigin::None,
             av_live: None,
             av_request: AvRequest::NotRequested,
@@ -753,8 +755,8 @@ impl AvRequest {
                 "Antivirus scan in progress. Engine results are received separately.",
             ),
             Self::Finished => l.t(
-                "Результаты антивирусов получены. Безопасность файла не подтверждена.",
-                "Antivirus results received. This does not establish file safety.",
+                "Попытки проверок завершены; смотрите статусы и фактически полученные коды. Безопасность файла не подтверждена.",
+                "Scan attempts concluded; see statuses and actual exit codes. File safety is not established.",
             ),
             Self::Interrupted => l.t(
                 "Антивирусная проверка прервана. Результаты могут быть неполными.",
@@ -1760,7 +1762,7 @@ impl App {
             Defender::NotRun => self.t("не запрошен", "not requested"),
             Defender::Unavailable => self.t("недоступен", "unavailable"),
             Defender::TrustUnconfirmed => self.t("доверие не подтверждено", "trust not confirmed"),
-            Defender::NoAlert => self.t("нет сраб.", "no alert"),
+            Defender::NoAlert => self.t("код 0", "code 0"),
             Defender::AlertOrFailure => self.t("сраб. или сбой", "alert or error"),
             Defender::Error => self.t("ошибка", "error"),
             Defender::TimedOut => self.t("тайм-аут", "timeout"),
@@ -2461,6 +2463,15 @@ impl App {
             )
         )
     }
+    /// Only a requested scan may expose raw engine exit evidence.
+    /// Static-only and canceled consent paths have no vendor result.
+    fn raw_exit_context(l: Lang, g: &Host) -> String {
+        if matches!(g.av_request, AvRequest::Finished | AvRequest::Interrupted) {
+            locale::describe_raw_scanner_exits(l, g.av_exits)
+        } else {
+            String::new()
+        }
+    }
     fn report_contents(&self, g: &Host) -> String {
         if let Some(batch) = &g.batch {
             return batch.render(self.l);
@@ -2528,7 +2539,12 @@ impl App {
                 g.drweb,
             )
         };
-        let context = format!("{}\n{}", self.av_context(g), g.vt_request.context(self.l));
+        let context = format!(
+            "{}\n{}\n{}",
+            self.av_context(g),
+            g.vt_request.context(self.l),
+            Self::raw_exit_context(self.l, g)
+        );
         if g.av_live.is_some()
             || g.av_request == AvRequest::Interrupted
             || matches!(
@@ -2563,6 +2579,7 @@ impl App {
             self.t("РЕКОМЕНДАЦИИ", "RECOMMENDATIONS"),
             self.t("СТАТИЧЕСКИЕ НАБЛЮДЕНИЯ", "STATIC OBSERVATIONS"),
             self.t("РЕЗУЛЬТАТЫ АНТИВИРУСНОЙ ПРОВЕРКИ", "ANTIVIRUS RESULTS"),
+            self.t("КОДЫ ЗАВЕРШЕНИЯ CLI", "RAW SCANNER EXIT CODES"),
             self.t("СВЕДЕНИЯ О ФАЙЛЕ", "FILE DETAILS"),
             self.t("ОГРАНИЧЕНИЯ АНАЛИЗА", "ANALYSIS LIMITATIONS"),
             self.t("ТАБЛИЦА СЕКЦИЙ PE", "PE SECTION TABLE"),
@@ -2873,6 +2890,7 @@ impl App {
         g.clam = Clam::NotRun;
         g.eset = Eset::NotRun;
         g.drweb = DrWeb::NotRun;
+        g.av_exits = [None; 4];
         g.av_origin = AvOrigin::None;
         g.av_request = AvRequest::NotRequested;
         self.status = l
@@ -2993,6 +3011,7 @@ impl App {
         h.clam = Clam::NotRun;
         h.eset = Eset::NotRun;
         h.drweb = DrWeb::NotRun;
+        h.av_exits = [None; 4];
         h.av_origin = origin;
         h.av_live = Some(AvLive::new());
         h.av_request = AvRequest::Requested;
@@ -3021,10 +3040,10 @@ impl App {
             {
                 return Work::AutoConsentChanged;
             }
-            let (d, c, e, w) = platform::scan_av(&p, &r, |event| {
+            let (d, c, e, w, exits) = platform::scan_av(&p, &r, |event| {
                 let _ = tx.send(Work::AvProgress(event));
             });
-            Work::Av(d, c, e, w)
+            Work::Av(d, c, e, w, exits)
         });
     }
     fn host_command(&mut self, id: usize) {
@@ -3087,6 +3106,7 @@ impl App {
                             h.clam = Clam::NotRun;
                             h.eset = Eset::NotRun;
                             h.drweb = DrWeb::NotRun;
+                            h.av_exits = [None; 4];
                             h.av_origin = AvOrigin::None;
                             h.av_request = AvRequest::NotRequested;
                             h.av_live = None;
@@ -3128,6 +3148,7 @@ impl App {
                     h.clam = Clam::NotRun;
                     h.eset = Eset::NotRun;
                     h.drweb = DrWeb::NotRun;
+                    h.av_exits = [None; 4];
                     h.av_origin = AvOrigin::None;
                     h.av_request = AvRequest::NotRequested;
                     let automatic = self.auto_av;
@@ -3281,7 +3302,11 @@ impl App {
                             h.av_request
                                 .label(l, analysis::known_sample_id(&r.sha256).is_some())
                         );
-                        let report = format!("{report}\n{context}\n{}\n", h.vt_request.context(l));
+                        let report = format!(
+                            "{report}\n{context}\n{}\n{}\n",
+                            h.vt_request.context(l),
+                            Self::raw_exit_context(l, h)
+                        );
                         let wrote = platform::create_report(&out).and_then(|mut f| {
                             f.write_all(report.as_bytes())?;
                             f.flush()?;
@@ -3390,6 +3415,7 @@ impl App {
                 h.clam = Clam::NotRun;
                 h.eset = Eset::NotRun;
                 h.drweb = DrWeb::NotRun;
+                h.av_exits = [None; 4];
                 h.av_origin = AvOrigin::None;
                 h.av_request = AvRequest::NotRequested;
                 self.status.clear();
@@ -3513,6 +3539,7 @@ impl App {
                 h.clam = Clam::NotRun;
                 h.eset = Eset::NotRun;
                 h.drweb = DrWeb::NotRun;
+                h.av_exits = [None; 4];
                 h.av_origin = AvOrigin::None;
                 h.av_request = AvRequest::NotRequested;
                 if requested_auto && !auto_allowed {
@@ -3540,15 +3567,16 @@ impl App {
                 detail = Some(e);
                 t("Не удалось прочитать файл.", "Could not read the file.")
             }
-            Some(Work::Av(d, c, e, w)) => {
+            Some(Work::Av(d, c, e, w, exits)) => {
                 h.defender = d;
                 h.clam = c;
                 h.eset = e;
                 h.drweb = w;
+                h.av_exits = exits;
                 h.av_request = AvRequest::Finished;
                 t(
-                    "Антивирусная проверка завершена. Результаты движков представлены отдельно.",
-                    "Antivirus checks completed. Individual engine results are available.",
+                    "Попытки антивирусных проверок завершены. Статусы и полученные коды показаны отдельно.",
+                    "Antivirus scan attempts concluded. Individual statuses and observed exit codes are shown.",
                 )
             }
             Some(Work::Import(Ok(r))) => {

@@ -143,7 +143,7 @@ $handler.AllowAutoRedirect = $false
 $handler.UseDefaultCredentials = $false
 $handler.UseCookies = $false
 $client = [Net.Http.HttpClient]::new($handler)
-$client.DefaultRequestHeaders.UserAgent.ParseAdd('FRACTURE-ClamAV-download/0.6.1')
+$client.DefaultRequestHeaders.UserAgent.ParseAdd('FRACTURE-ClamAV-download/0.6.2')
 $client.Timeout = [TimeSpan]::FromMinutes(20)
 $cancel = [Threading.CancellationTokenSource]::new([TimeSpan]::FromMinutes(20))
 function Save-PinnedAsset([string]$Name, [long]$Length, [string]$Sha) {

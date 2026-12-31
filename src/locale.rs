@@ -178,8 +178,8 @@ impl EvidenceLevel {
                 "Incomplete scan: result unconfirmed",
             ),
             Self::NoAlerts => l.t(
-                "В доступных результатах обнаружения не зарегистрированы",
-                "No detections reported in available results",
+                "В доступных кодах и отчётах обнаружения явно не указаны",
+                "No explicit detections reported in available return codes and reports",
             ),
             Self::Insufficient => l.t(
                 "Недостаточно данных для вывода о безопасности",
@@ -451,7 +451,10 @@ fn engine_coverage(l: Lang, d: Defender, c: Clam, e: Eset, w: DrWeb) -> String {
         v.detected,
         t("неоднозначные коды", "ambiguous results"),
         v.ambiguous,
-        t("без срабатывания", "no alerts"),
+        t(
+            "коды без явного обнаружения",
+            "codes without explicit detection"
+        ),
         v.no_alert,
         t("незавершённые / ошибки", "incomplete / errors"),
         v.failed,
@@ -482,6 +485,14 @@ fn engine_coverage(l: Lang, d: Defender, c: Clam, e: Eset, w: DrWeb) -> String {
             v.cleanup_failed
         );
     }
+    let _ = writeln!(
+        s,
+        "{}",
+        t(
+            "FRACTURE учитывает коды завершения CLI; текстовый вывод сканеров не сохраняется. Запрошен режим без устранения угроз, но полнота проверки и действия движка только по коду не подтверждаются.",
+            "FRACTURE uses CLI exit codes; scanner text output is not retained. A report-only scan is requested, but completeness and engine actions cannot be confirmed from the code alone."
+        )
+    );
     let _ = writeln!(
         s,
         "{}",
@@ -564,12 +575,12 @@ fn recommendations(
             "Restrict execution. No additional temporary copy is required. Use installed-antivirus quarantine if appropriate; do not add exclusions.",
         ),
         EvidenceLevel::LocalDetection => t(
-            "Запуск не рекомендуется. Уточнить журнал движка, сообщившего об обнаружении, и использовать его карантин при необходимости. Повторное сканирование не требуется для первичных мер предосторожности.",
-            "Execution is not recommended. Consult the detecting engine's log and use its quarantine if appropriate. A repeat scan is not required for initial precautions.",
+            "Запуск не рекомендуется. Для уточнения названия угрозы обратиться к доверенному антивирусу и его диагностике, если она доступна; вывод CLI FRACTURE не сохраняет. Повторное сканирование не требуется для первичных мер предосторожности.",
+            "Execution is not recommended. Consult the trusted antivirus and its diagnostics if available for the threat name; FRACTURE does not retain CLI output. A repeat scan is not required for initial precautions.",
         ),
         EvidenceLevel::LocalAlert => t(
-            "Запуск отложить до уточнения кода в журнале Defender или ClamAV: предупреждение может означать сбой или лимит. Сохранять защиту активной без исключений.",
-            "Defer execution until the Defender or ClamAV log clarifies the code: an alert may represent a fault or limit. Keep protection active without exclusions.",
+            "Запуск отложить: код Defender или ClamAV может означать обнаружение, сбой либо лимит. Текстовый вывод не сохранён; при необходимости уточнить результат через отдельную диагностику доверенного антивируса. Сохранять защиту активной без исключений.",
+            "Defer execution: the Defender or ClamAV code can indicate a detection, failure or limit. Text output was not retained; use separate trusted-antivirus diagnostics if clarification is needed. Keep protection active without exclusions.",
         ),
         EvidenceLevel::HistoricalMalicious | EvidenceLevel::HistoricalSuspicious => t(
             "Запуск отложить. Проверить происхождение и дату внешней записи; при необходимости обратиться к доверенному антивирусу. Исторические метки не подтверждают текущую активность файла.",
@@ -720,10 +731,13 @@ fn recommendations(
             s,
             "{}",
             t(
-                "Если файл уже запускался и есть основания подозревать компрометацию, рекомендуется изоляция устройства от сети, полная проверка доверенным антивирусом, смена важных паролей и отзыв сессий с чистого устройства. Наличие ущерба этим отчётом не установлено.",
-                "If the file already ran and compromise is suspected, isolate the device from the network, perform a full trusted-antivirus scan, change important passwords and revoke sessions from a clean device. This report does not establish actual compromise."
+                "Если файл уже запускался и есть основания подозревать компрометацию, рекомендуется изоляция устройства от сети, полная проверка доверенным антивирусом и обращение к специалисту. Если есть признаки компрометации учётных данных, сменить пароли и завершить сессии с чистого устройства. Наличие ущерба этим отчётом не установлено.",
+                "If the file already ran and compromise is suspected, isolate the device from the network, perform a full trusted-antivirus scan and consult a specialist. If there are signs of credential compromise, change passwords and revoke sessions from a clean device. This report does not establish actual compromise."
             )
         );
+    }
+    if let Some(id) = known_sample_id(&r.sha256) {
+        s.push_str(&known_sample_precautions(l, id));
     }
     let _ = writeln!(
         s,
@@ -731,6 +745,40 @@ fn recommendations(
         t(
             "FRACTURE не удаляет выбранный файл автоматически. Подлинность цифровой подписи исследуемого файла этим отчётом не удостоверяется.",
             "FRACTURE does not automatically delete the selected file. This report does not authenticate the analyzed file's digital signature."
+        )
+    );
+    s
+}
+
+/// Actual raw return codes, independently of the normalized evidence status.
+/// A missing code may mean the scanner never ran, timed out, or was interrupted.
+/// Callers append this section only when a vendor scan was requested.
+pub fn describe_raw_scanner_exits(l: Lang, codes: [Option<i32>; 4]) -> String {
+    let t = |ru, en| l.t(ru, en);
+    let mut s = format!("\n{}\n", t("КОДЫ ЗАВЕРШЕНИЯ CLI", "RAW SCANNER EXIT CODES"));
+    for (name, code) in ["Microsoft Defender", "ClamAV", "ESET", "Dr.Web"]
+        .iter()
+        .zip(codes)
+    {
+        match code {
+            Some(value) => {
+                let _ = writeln!(s, "{name}: {value}");
+            }
+            None => {
+                let _ = writeln!(
+                    s,
+                    "{name}: {}",
+                    t("код не получен", "no exit code observed")
+                );
+            }
+        }
+    }
+    let _ = writeln!(
+        s,
+        "{}",
+        t(
+            "Это фактические коды завершения процессов, если они получены. Отсутствие кода может означать недоступность, прерывание или отсутствие запуска; это не отрицательный результат. Текстовый вывод stdout/stderr сканеров не сохраняется. Один код не подтверждает полноту проверки, фактические действия движка или безопасность файла.",
+            "These are actual process exit codes, when observed. A missing code may indicate an unavailable, interrupted or unlaunched scanner; it is not a clean verdict. Scanner stdout/stderr is not retained. An exit code does not establish full coverage, engine actions or file safety."
         )
     );
     s
@@ -758,17 +806,38 @@ pub fn describe_database(l: Lang) -> String {
                 "{}: {} ({}: {}; {}: {}).",
                 t("Точных SHA-256 записей", "Exact SHA-256 records"),
                 db.count() + crate::signatures::LEGACY_HASHES.len(),
-                t("Публичные записи CISA", "Public CISA records"),
+                t(
+                    "Публичные записи CISA / FBI IC3",
+                    "Public CISA / FBI IC3 records"
+                ),
                 db.count(),
                 t("Прежние локальные записи", "Prior local records"),
                 crate::signatures::LEGACY_HASHES.len()
             );
             let _ = writeln!(
                 s,
+                "{}: {}. {}: {}. {}",
+                t(
+                    "Публичных записей с описанными источником последствиями",
+                    "Public records with source-reported effects"
+                ),
+                db.behavior_count(),
+                t(
+                    "Различных наименований семейств в публичных записях",
+                    "Distinct family labels in public records"
+                ),
+                db.family_label_count(),
+                t(
+                    "Разные наименования могут быть алиасами одного семейства.",
+                    "Different labels may be aliases for the same family."
+                )
+            );
+            let _ = writeln!(
+                s,
                 "{}",
                 t(
-                    "Встроенный каталог прошёл проверку формата и уникальности. Публичная часть содержит только явно обозначенные вредоносные образцы из TLP:CLEAR/WHITE материалов CISA; сведения об источнике каждой записи доступны при точном совпадении.",
-                    "The embedded catalog passed format and uniqueness validation. Its public portion contains only samples explicitly identified as malicious in CISA TLP:CLEAR/WHITE materials; per-record provenance is shown on an exact match."
+                    "Встроенный каталог прошёл проверку формата и уникальности. Публичная часть содержит только явно обозначенные вредоносные образцы из официальных общедоступных материалов CISA и FBI IC3; сведения об источнике каждой записи доступны при точном совпадении.",
+                    "The embedded catalog passed format and uniqueness validation. Its public portion contains only samples explicitly identified as malicious in official public CISA and FBI IC3 materials; per-record provenance is shown on an exact match."
                 )
             );
         }
@@ -823,13 +892,246 @@ fn signature_check_line(l: Lang, r: &Report) -> String {
         ),
     }
 }
-fn public_signature_details(l: Lang, record: &crate::signatures::AdvisorySignature) -> String {
+fn effect_explanation(l: Lang, effect: crate::signatures::Effect) -> &'static str {
+    use crate::signatures::Effect as F;
+    match effect {
+        F::FileEncryption => l.t(
+            "Шифрование файлов: документы и другие данные могут стать недоступными владельцу.",
+            "File encryption: documents and other data may become inaccessible to their owner.",
+        ),
+        F::DataDestruction => l.t(
+            "Уничтожение данных: файлы или системные данные могут быть повреждены либо утрачены.",
+            "Data destruction: files or system data may be damaged or lost.",
+        ),
+        F::DataTheft => l.t(
+            "Кража данных: личные или рабочие сведения могут оказаться доступны посторонним.",
+            "Data theft: personal or work information may be exposed to unauthorized parties.",
+        ),
+        F::CredentialTheft => l.t(
+            "Кража учётных данных: пароли, данные входа или сессии могут оказаться скомпрометированы.",
+            "Credential theft: passwords, sign-in information or sessions may be compromised.",
+        ),
+        F::RemoteAccess => l.t(
+            "Несанкционированный доступ: посторонний может получить доступ к устройству или его ресурсам.",
+            "Unauthorized remote access: an outside party may gain access to the device or its resources.",
+        ),
+        F::AdditionalPayloads => l.t(
+            "Дополнительное вредоносное ПО: на устройстве могут появиться другие опасные компоненты.",
+            "Additional malware: other harmful components may appear on the device.",
+        ),
+        F::Persistence => l.t(
+            "Сохранение активности: нежелательный компонент может оставаться в системе и после обычного перезапуска.",
+            "Persistence: an unwanted component may remain on the system after an ordinary restart.",
+        ),
+        F::LogTampering => l.t(
+            "Нарушение целостности журналов: история событий может стать неполной или недостоверной.",
+            "Log tampering: event history may become incomplete or unreliable.",
+        ),
+        F::ServiceDisruption => l.t(
+            "Нарушение работы сервисов: программы или службы могут стать недоступными.",
+            "Service disruption: legitimate applications or services may become unavailable.",
+        ),
+        F::ProxyTraffic => l.t(
+            "Использование сетевого соединения: соединение устройства может использоваться для чужого трафика без согласия владельца.",
+            "Proxy traffic: the device's connection may be used for another party's traffic without consent.",
+        ),
+        F::ResourceAbuse => l.t(
+            "Злоупотребление ресурсами: вычислительные или сетевые ресурсы могут расходоваться без разрешения, снижая производительность.",
+            "Resource abuse: computing or network resources may be used without authorization, reducing performance.",
+        ),
+        F::SystemDiscovery => l.t(
+            "Сбор сведений о системе: могут собираться данные об устройстве и его окружении; передача этих сведений не установлена.",
+            "System discovery: information about the device and its environment may be collected; transfer of that information is not established.",
+        ),
+    }
+}
+
+/// Advice is conditional on suspected prior execution, never on a mere download.
+/// Class-general steps are conservative; documented effects refine them without
+/// inventing a mechanism or asserting that harm occurred here.
+fn known_sample_precautions(l: Lang, id: KnownSampleId) -> String {
+    use crate::signatures::{Classification as C, Effect as F};
+    let t = |ru, en| l.t(ru, en);
+    let mut s = String::new();
+    let (credential, data, damage, intrusion, logs) = match id {
+        KnownSampleId::PublicAdvisory(record) => {
+            let effects = record
+                .behavior
+                .as_ref()
+                .map(|b| b.effects.as_slice())
+                .unwrap_or_default();
+            (
+                effects.contains(&F::CredentialTheft),
+                record.classification == C::InformationStealer || effects.contains(&F::DataTheft),
+                matches!(record.classification, C::Ransomware | C::Destructive)
+                    || effects.contains(&F::FileEncryption)
+                    || effects.contains(&F::DataDestruction),
+                matches!(record.classification, C::Backdoor | C::Webshell)
+                    || effects.iter().any(|e| {
+                        matches!(
+                            e,
+                            F::RemoteAccess
+                                | F::Persistence
+                                | F::AdditionalPayloads
+                                | F::ProxyTraffic
+                        )
+                    }),
+                record.classification == C::LogTampering || effects.contains(&F::LogTampering),
+            )
+        }
+        KnownSampleId::NacreInstaller
+        | KnownSampleId::NacreSalatStealer
+        | KnownSampleId::FakeClaude
+        | KnownSampleId::FakeClaudeComponent => (true, true, false, false, false),
+    };
+    if credential {
+        let _ = writeln!(
+            s,
+            "{}",
+            t(
+                "Для угроз, связанных с учётными данными: если файл уже запускался и есть подозрение на заражение, с чистого устройства сменить важные пароли, завершить неизвестные сессии и проверить недавние входы.",
+                "For credential-related threats: if the file ran and infection is suspected, change important passwords from a clean device, revoke unfamiliar sessions and review recent sign-ins."
+            )
+        );
+    } else if data {
+        let _ = writeln!(
+            s,
+            "{}",
+            t(
+                "При подозрении на запуск похитителя информации: определить вместе с администратором, какие личные или рабочие данные могли быть доступны, и проверить признаки утечки.",
+                "If execution of an information stealer is suspected, work with an administrator to identify personal or work data that may have been accessible and check for signs of exposure."
+            )
+        );
+    }
+    if damage {
+        let _ = writeln!(
+            s,
+            "{}",
+            t(
+                "При подозрении на запуск шифровальщика или разрушительного ПО: изолировать устройство, не подключать резервные копии к подозрительной системе, сохранить имеющиеся данные и обратиться к специалисту. Восстановление выполнять из проверенной чистой копии после устранения угрозы.",
+                "If execution of encrypting or destructive malware is suspected, isolate the device, keep backups disconnected from the suspect system, preserve available data and consult a specialist. Restore from a verified clean backup after remediation."
+            )
+        );
+    }
+    if intrusion {
+        let _ = writeln!(
+            s,
+            "{}",
+            t(
+                "При подозрении на несанкционированный доступ: не полагаться только на удаление одного файла. Изолировать устройство и попросить администратора проверить всю систему и неизвестные сеансы доступа.",
+                "If unauthorized access is suspected, do not rely on deleting a single file. Isolate the device and ask an administrator to assess the whole system and unfamiliar access sessions."
+            )
+        );
+    }
+    if logs {
+        let _ = writeln!(
+            s,
+            "{}",
+            t(
+                "Если такой компонент запускался, для расследования желательно сохранить доступные журналы и сверить их с независимыми журналами безопасности; локальная история может быть неполной.",
+                "If such a component ran, preserve available logs and compare them with independent security records during investigation; local event history may be incomplete."
+            )
+        );
+    }
+    s
+}
+
+pub fn legacy_signature_details(l: Lang, id: KnownSampleId, sha: &str, detailed: bool) -> String {
+    let t = |ru, en| l.t(ru, en);
+    let (identity, effects) = match id {
+        KnownSampleId::NacreInstaller => (
+            t(
+                "Конкретный установщик Nacre ранее классифицирован в локальной записи как пакет, связанный с похитителем учётных данных. При прежней проверке отдельно идентифицирован NacreVPN.exe (SalatStealer, другой SHA-256).",
+                "This exact Nacre installer was previously classified in a local record as a package associated with a credential stealer. Earlier analysis separately identified NacreVPN.exe (SalatStealer, a different SHA-256).",
+            ),
+            t(
+                "Возможный риск при запуске такого пакета — компрометация паролей и сессий через связанный компонент. Какие именно функции выполняет сам установщик, этим отчётом не установлено.",
+                "Potential risk if the package runs: compromise of passwords and sessions through an associated component. This report does not establish the specific functions of the installer itself.",
+            ),
+        ),
+        KnownSampleId::NacreSalatStealer => (
+            t(
+                "Это отдельная локальная запись NacreVPN.exe, ранее идентифицированного как SalatStealer, семейство похитителей учётных данных.",
+                "This is the separate local NacreVPN.exe record, previously identified as SalatStealer, a credential-stealer family.",
+            ),
+            t(
+                "Потенциальные последствия по классу: доступ посторонних к сохранённым данным входа и сессиям, если угроза была активна.",
+                "Class-general potential consequences: unauthorized access to saved sign-in information and sessions if the threat was active.",
+            ),
+        ),
+        KnownSampleId::FakeClaude => (
+            t(
+                "Этот неофициальный ClaudeApp.exe ранее классифицирован как пакет, связанный с похитителем учётных данных. Отдельный компонент llmai.exe имеет другой SHA-256.",
+                "This exact unofficial ClaudeApp.exe was previously classified as a package associated with a credential stealer. Its separately identified llmai.exe component has a different SHA-256.",
+            ),
+            t(
+                "Риск класса связан с возможной компрометацией данных входа и сессий. Это не доказывает, что сам пакет выполняет все функции отдельного компонента.",
+                "The class-related risk is possible compromise of sign-in information and sessions. This does not establish that the package performs all functions of the separate component.",
+            ),
+        ),
+        KnownSampleId::FakeClaudeComponent => (
+            t(
+                "Отдельная запись llmai.exe ранее идентифицирована как компонент поддельного ClaudeApp из категории похитителей учётных данных.",
+                "This distinct llmai.exe record was previously identified as a credential-stealer component of the fake ClaudeApp.",
+            ),
+            t(
+                "Потенциальные последствия по классу: сохранённые данные входа или сессии могут быть скомпрометированы, если компонент был активен.",
+                "Class-general potential consequences: saved sign-in information or sessions may be compromised if the component was active.",
+            ),
+        ),
+        KnownSampleId::PublicAdvisory(_) => return String::new(),
+    };
+    let mut s = format!(
+        "{}: {}\n{identity}\n{}\n{effects}\n",
+        t("Происхождение записи", "Record provenance"),
+        t(
+            "прежняя локальная проверка; не новый анализ поведения",
+            "previous local analysis; not a new behavioral assessment"
+        ),
+        t("ВОЗМОЖНЫЕ ПОСЛЕДСТВИЯ", "POTENTIAL CONSEQUENCES")
+    );
+    let _ = writeln!(
+        s,
+        "{}",
+        t(
+            "Это сведения прежней записи и общее объяснение класса, а не доказательство запуска, кражи данных или фактического ущерба. Выполнение здесь не наблюдалось.",
+            "These are previous-record details and class-general explanations, not proof of execution, data theft or actual harm. Execution was not observed here."
+        )
+    );
+    if let Some((detected, total)) = id.historical_detection_count() {
+        let _ = writeln!(
+            s,
+            "{}: {detected}/{total}. {}",
+            t(
+                "Историческая проверка VirusTotal этого SHA",
+                "Historical VirusTotal check of this SHA"
+            ),
+            t(
+                "Это ранее зафиксированные результаты, не текущий запуск движков.",
+                "Previously recorded results, not current engine scans."
+            )
+        );
+        if detailed && crate::reputation::is_sha256(sha) && known_sample_id(sha) == Some(id) {
+            let _ = writeln!(
+                s,
+                "{}: https://www.virustotal.com/gui/file/{sha}",
+                t(
+                    "Ссылка на запись (не запрашивалась автоматически)",
+                    "Record link (not automatically fetched)"
+                )
+            );
+        }
+    }
+    s
+}
+
+pub fn public_signature_details(l: Lang, record: &crate::signatures::AdvisorySignature) -> String {
     use crate::signatures::{Classification as C, Evidence as E};
     let t = |ru, en| l.t(ru, en);
     let class = match record.classification {
         C::InformationStealer => t(
-            "Похититель информации: может собирать данные пользователя и файлы; конкретные цели определяет исходная запись, а не факт запуска.",
-            "Information stealer: may collect user data and files; the source record describes the specific type, not proof of execution.",
+            "Похититель информации — класс ПО, способного собирать данные пользователя. Название класса не определяет вид данных и не доказывает запуск.",
+            "Information stealer: a class of software that may collect user data. The class name does not identify the data or establish execution.",
         ),
         C::Destructive => t(
             "Разрушительное вредоносное ПО: предназначено для повреждения или уничтожения данных. Это не обязательно вымогатель.",
@@ -860,14 +1162,25 @@ fn public_signature_details(l: Lang, record: &crate::signatures::AdvisorySignatu
             "Malicious sample established by incident analysis; no narrower family is assigned to this record.",
         ),
     };
+    let source_agency = if record.source_url.starts_with("https://www.ic3.gov/") {
+        "FBI IC3"
+    } else {
+        "CISA"
+    };
     let evidence = match record.evidence {
-        E::MalwareAnalysisReport => t(
-            "Публичный отчёт анализа вредоносного ПО CISA",
-            "Public CISA malware analysis report",
+        E::MalwareAnalysisReport => format!(
+            "{} ({source_agency})",
+            t(
+                "Официальный публичный отчёт анализа вредоносного ПО",
+                "Official public malware analysis report"
+            )
         ),
-        E::AdvisoryIdentifiedSample => t(
-            "Образец, явно идентифицированный в публичном бюллетене CISA и партнёров",
-            "Sample explicitly identified in a public joint CISA advisory",
+        E::AdvisoryIdentifiedSample => format!(
+            "{} ({source_agency})",
+            t(
+                "Образец, явно идентифицированный в официальном публичном бюллетене",
+                "Sample explicitly identified in an official public advisory"
+            )
         ),
     };
     let mut s = format!(
@@ -885,6 +1198,78 @@ fn public_signature_details(l: Lang, record: &crate::signatures::AdvisorySignatu
     }
     let _ = writeln!(
         s,
+        "{}",
+        t("ВОЗМОЖНЫЕ ПОСЛЕДСТВИЯ", "POTENTIAL CONSEQUENCES")
+    );
+    match record.behavior.as_ref().filter(|b| !b.effects.is_empty()) {
+        Some(behavior) => {
+            let _ = writeln!(
+                s,
+                "{}",
+                t(
+                    "В указанном публичном источнике описаны следующие потенциальные последствия для данного семейства или образца. Это сведения источника, а не наблюдения на текущем устройстве.",
+                    "The cited public source reports the following potential consequences for this family or sample. These are source-reported effects, not observations on the current device."
+                )
+            );
+            for &effect in &behavior.effects {
+                let _ = writeln!(s, "• {}", effect_explanation(l, effect));
+            }
+            let _ = writeln!(
+                s,
+                "{}: {} | {}. {}",
+                t("Источник сведений о последствиях", "Behavior source"),
+                record.source_id,
+                behavior.source_location,
+                t(
+                    "Ссылка на тот же источник приведена ниже.",
+                    "The link to the same source is provided below."
+                )
+            );
+        }
+        None => {
+            let _ = writeln!(
+                s,
+                "{}",
+                t(
+                    "Для этой записи в локальном каталоге нет отдельного подтверждённого описания последствий. Ниже приведено только общее пояснение класса; конкретные действия этого файла неизвестны.",
+                    "This catalog record has no separately source-reported effects. The following describes only the general class; this file's specific actions are unknown."
+                )
+            );
+            let general = match record.classification {
+                C::Ransomware => t(
+                    "Для вымогателей типичен риск потери доступа к данным и нарушения работы; наличие шифрования этим отчётом не установлено.",
+                    "Ransomware generally risks loss of access to data and disruption; this report does not establish encryption.",
+                ),
+                C::Destructive => t(
+                    "Разрушительное ПО может повреждать данные или нарушать работу системы; конкретный ущерб неизвестен.",
+                    "Destructive malware can damage data or disrupt a system; specific harm is unknown.",
+                ),
+                C::InformationStealer => t(
+                    "Похитители информации могут собирать личные или рабочие данные; какие именно сведения затрагивает этот файл, неизвестно.",
+                    "Information stealers may collect personal or work data; which information this file targets is unknown.",
+                ),
+                C::Webshell | C::Backdoor => t(
+                    "Такие классы могут предоставлять посторонним несанкционированный доступ к системе; подключение и конкретные действия не подтверждены.",
+                    "These classes may enable unauthorized system access; connections and specific actions are not established.",
+                ),
+                C::LogTampering => t(
+                    "Нарушение целостности журналов может затруднять расследование; конкретные записи и изменения неизвестны.",
+                    "Log tampering may hinder investigation; specific records and changes are unknown.",
+                ),
+                C::Trojan => t(
+                    "Троян — широкий класс, скрывающий своё назначение. Одно это название не определяет последствий.",
+                    "Trojan is a broad class that conceals its purpose. The class name alone does not establish consequences.",
+                ),
+                C::IncidentMalware => t(
+                    "Конкретные функции и возможные последствия неизвестны. Идентификация по SHA-256 не позволяет их реконструировать.",
+                    "Specific functions and potential consequences are unknown. A SHA-256 identification does not reconstruct them.",
+                ),
+            };
+            let _ = writeln!(s, "{general}");
+        }
+    }
+    let _ = writeln!(
+        s,
         "{}: {} ({}) | {}\n{}",
         t("Источник", "Source"),
         record.source_id,
@@ -895,10 +1280,17 @@ fn public_signature_details(l: Lang, record: &crate::signatures::AdvisorySignatu
     let _ = writeln!(
         s,
         "{}",
-        t(
-            "Совпадение SHA-256 связывает файл с конкретной публичной записью. Это не новый скан CISA или VirusTotal, не подтверждает запуск и не устанавливает фактический ущерб на устройстве. Для проверки источника используется указанная ссылка; она не открывалась автоматически.",
-            "The SHA-256 match links the file to this specific public record. This is not a fresh CISA or VirusTotal scan and does not establish execution or actual impact on the device. The displayed source link was not opened automatically."
-        )
+        if source_agency == "FBI IC3" {
+            t(
+                "Совпадение SHA-256 связывает файл с конкретной публичной записью. Это не новый анализ FBI IC3 или VirusTotal, не подтверждает запуск и не устанавливает фактический ущерб на устройстве. Ссылка на источник не открывалась автоматически.",
+                "The SHA-256 match links the file to this specific public record. This is not a fresh FBI IC3 or VirusTotal analysis and does not establish execution or actual impact on the device. The source link was not opened automatically.",
+            )
+        } else {
+            t(
+                "Совпадение SHA-256 связывает файл с конкретной публичной записью. Это не новый скан CISA или VirusTotal, не подтверждает запуск и не устанавливает фактический ущерб на устройстве. Для проверки источника используется указанная ссылка; она не открывалась автоматически.",
+                "The SHA-256 match links the file to this specific public record. This is not a fresh CISA or VirusTotal scan and does not establish execution or actual impact on the device. The displayed source link was not opened automatically.",
+            )
+        }
     );
     s
 }
@@ -924,8 +1316,8 @@ fn render_summary(
                 "SHA-256 matches a specific local record, not a filename or string heuristic."
             ),
             EvidenceLevel::LocalDetection => t(
-                "Локальный антивирус сообщил обнаружение (ESET либо Dr.Web). Подтверждённое наименование семейства FRACTURE не получено; для уточнения требуется журнал соответствующего движка.",
-                "A local antivirus (ESET or Dr.Web) returned a detection code. FRACTURE has no confirmed family name; identification requires the corresponding engine log."
+                "Локальный ESET либо Dr.Web вернул код обнаружения. Название угрозы и семейство этим кодом не установлены; текстовый вывод сканера не сохранялся.",
+                "Local ESET or Dr.Web returned a detection code. The code does not identify a threat name or family; scanner text output was not retained."
             ),
             EvidenceLevel::LocalAlert => t(
                 "Defender или ClamAV вернул предупреждение, которое может означать обнаружение, сбой либо лимит проверки. Это не идентификация семейства.",
@@ -979,60 +1371,7 @@ fn render_summary(
         if let KnownSampleId::PublicAdvisory(record) = id {
             s.push_str(&public_signature_details(l, record));
         } else {
-            let _ = writeln!(
-                s,
-                "{}",
-                match id {
-                    KnownSampleId::NacreInstaller => t(
-                        "Этот конкретный установщик Nacre ранее определён как похититель учётных данных. В ходе прежней проверки пакета отдельно обнаружен NacreVPN.exe (другой SHA-256), классифицированный как SalatStealer.",
-                        "This exact Nacre installer was previously classified as a credential stealer. Earlier package analysis separately identified NacreVPN.exe (a different SHA-256) as SalatStealer."
-                    ),
-                    KnownSampleId::NacreSalatStealer => t(
-                        "Эта отдельная запись NacreVPN.exe относится к ранее идентифицированному SalatStealer, семейству похитителей учётных данных.",
-                        "This distinct NacreVPN.exe record is the previously identified SalatStealer credential-stealer family."
-                    ),
-                    KnownSampleId::FakeClaude => t(
-                        "Этот конкретный неофициальный ClaudeApp.exe ранее определён как похититель учётных данных. В прежней проверке отдельно обнаружен его компонент llmai.exe с другим SHA-256.",
-                        "This exact unofficial ClaudeApp.exe was previously classified as a credential stealer. Earlier analysis separately identified its llmai.exe component with a different SHA-256."
-                    ),
-                    KnownSampleId::FakeClaudeComponent => t(
-                        "Этот конкретный llmai.exe ранее идентифицирован как компонент поддельного ClaudeApp из категории похитителей учётных данных.",
-                        "This exact llmai.exe was previously identified as a credential-stealer component of the fake ClaudeApp."
-                    ),
-                    KnownSampleId::PublicAdvisory(_) => "",
-                }
-            );
-            let _ = writeln!(
-                s,
-                "{}",
-                t(
-                    "Похититель учётных данных — вредоносная программа, предназначенная для сбора сохранённых паролей, данных входа и сессионных токенов. Это объяснение класса, а не доказательство того, что файл уже запускался или что данные были похищены.",
-                    "A credential stealer is malware designed to collect stored passwords, sign-in data and session tokens. This describes the class, not proof that this file ran or that data was stolen."
-                )
-            );
-            if let Some((detected, total)) = id.historical_detection_count() {
-                let _ = writeln!(
-                    s,
-                    "{}: {detected}/{total}. {}",
-                    t(
-                        "Историческая проверка VirusTotal этого SHA",
-                        "Historical VirusTotal check of this SHA"
-                    ),
-                    t(
-                        "Это ранее зафиксированные данные, не результат текущего запуска движков.",
-                        "Previously recorded data, not current engine scans."
-                    )
-                );
-                let _ = writeln!(
-                    s,
-                    "{}: https://www.virustotal.com/gui/file/{}",
-                    t(
-                        "Ссылка на запись (не запрашивалась автоматически)",
-                        "Record link (not automatically fetched)"
-                    ),
-                    r.sha256
-                );
-            }
+            s.push_str(&legacy_signature_details(l, id, &r.sha256, true));
         }
     }
     if let Some(p) = matching_reputation(r, rep) {
@@ -2133,48 +2472,7 @@ pub fn render_overview(
         if let KnownSampleId::PublicAdvisory(record) = id {
             s.push_str(&public_signature_details(l, record));
         } else {
-            let _ = writeln!(
-                s,
-                "{}",
-                match id {
-                    KnownSampleId::NacreInstaller => t(
-                        "В прежней проверке пакета был отдельно найден NacreVPN.exe (SalatStealer, другой SHA-256).",
-                        "Earlier package analysis separately identified NacreVPN.exe (SalatStealer, a different SHA-256)."
-                    ),
-                    KnownSampleId::NacreSalatStealer => t(
-                        "SalatStealer: ранее идентифицированное семейство похитителей учётных данных.",
-                        "SalatStealer: a previously identified credential-stealer family."
-                    ),
-                    KnownSampleId::FakeClaude => t(
-                        "Поддельный ClaudeApp; ранее отдельно найден его компонент llmai.exe с другим SHA-256.",
-                        "Fake ClaudeApp; earlier analysis separately identified its llmai.exe component with a different SHA-256."
-                    ),
-                    KnownSampleId::FakeClaudeComponent => t(
-                        "llmai.exe: ранее идентифицированный компонент поддельного ClaudeApp.",
-                        "llmai.exe: a previously identified component of the fake ClaudeApp."
-                    ),
-                    KnownSampleId::PublicAdvisory(_) => "",
-                }
-            );
-            let _ = writeln!(
-                s,
-                "{}",
-                t(
-                    "Похитители учётных данных могут собирать сохранённые пароли и сессионные токены. Это не доказательство запуска или утечки.",
-                    "Credential stealers may collect stored passwords and session tokens. This is not proof of execution or data theft."
-                )
-            );
-            if let Some((n, total)) = id.historical_detection_count() {
-                let _ = writeln!(
-                    s,
-                    "{}: {n}/{total} ({})",
-                    t(
-                        "Предыдущая проверка VirusTotal",
-                        "Previous VirusTotal check"
-                    ),
-                    t("история, не текущий скан", "historical, not a fresh scan")
-                );
-            }
+            s.push_str(&legacy_signature_details(l, id, &r.sha256, false));
         }
     }
     let not_requested = t("Проверка не запрошена", "Scan not requested");
@@ -2209,10 +2507,13 @@ pub fn render_overview(
                 "Подлинность издателя CLI не подтверждена; сканер не запускался",
                 "CLI publisher trust not confirmed; scanner was not launched"
             ),
-            Defender::NoAlert => no_alert,
+            Defender::NoAlert => t(
+                "CLI вернул код 0 в запрошенной проверке без устранения; не гарантия безопасности",
+                "CLI returned code 0 in a requested report-only scan; not a safety guarantee"
+            ),
             Defender::AlertOrFailure => t(
-                "Код 2: возможное обнаружение или сбой",
-                "Code 2: possible detection or failure"
+                "Код 2: возможное обнаружение или сбой; вывод CLI не сохранён",
+                "Code 2: possible detection or failure; CLI output not retained"
             ),
             Defender::Error => error,
             Defender::TimedOut => timed_out,
@@ -2243,8 +2544,8 @@ pub fn render_overview(
             ),
             Eset::NoAlert => no_alert,
             Eset::Detected => t(
-                "Обнаружение сообщено движком; уточнение по его журналу",
-                "Detection reported; identification requires the engine log"
+                "Код обнаружения движка; название угрозы из кода неизвестно",
+                "Detection reported by exit code; the threat name is unknown"
             ),
             Eset::Incomplete => t("Не завершена; результата нет", "Incomplete; no result"),
             Eset::Error => error,
@@ -2267,8 +2568,8 @@ pub fn render_overview(
                 "No alert within scan limits; not a safety guarantee"
             ),
             DrWeb::Detected => t(
-                "Обнаружение сообщено движком; уточнение по его журналу",
-                "Detection reported; identification requires the engine log"
+                "Код обнаружения движка; название угрозы из кода неизвестно",
+                "Detection reported by exit code; the threat name is unknown"
             ),
             DrWeb::Incomplete => t(
                 "Проверка не завершена; результата нет",
@@ -2559,12 +2860,12 @@ pub fn render(
                 "scan utility unavailable; no scan result"
             ),
             Defender::NoAlert => t(
-                "сканирование вернуло код 0; это не доказательство безопасности",
-                "scan returned code 0; this is not proof of safety"
+                "CLI вернул код 0 при запросе проверки без устранения. Полнота проверки, конкретные действия движка и безопасность файла не подтверждены.",
+                "CLI scan returned code 0 in a requested report-only scan. Full coverage, engine actions and file safety are not established."
             ),
             Defender::AlertOrFailure => t(
-                "код 2: возможно обнаружение либо ошибка; для уточнения требуется журнал «Безопасность Windows»",
-                "code 2: possible detection or scan failure; clarification requires the Windows Security log"
+                "код 2: возможно обнаружение либо ошибка; текстовый вывод CLI не сохранён. Один код не позволяет различить причины",
+                "code 2: possible detection or scan failure; CLI output was not retained, and this code alone cannot distinguish the causes"
             ),
             Defender::Error => t(
                 "проверка не выполнена; доступ, политика или сбой",
@@ -2605,8 +2906,8 @@ pub fn render(
                 "engine alert or scan limit exceeded"
             ),
             Clam::Error => t(
-                "проверка не выполнена; требуется проверка локальной базы и журнала",
-                "scan incomplete; local database and log review required"
+                "проверка не выполнена; требуется независимая диагностика движка и локальной базы",
+                "scan incomplete; separate engine and local database diagnostics are needed"
             ),
             Clam::TimedOut => t(
                 "истёк лимит ожидания; нет подтверждённого результата",
@@ -2635,12 +2936,12 @@ pub fn render(
                 "installed CLI engine unavailable; no scan result"
             ),
             Eset::NoAlert => t(
-                "сканирование завершено, угрозы не обнаружены",
-                "scan completed, no threats detected"
+                "CLI вернул код 0 без явного обнаружения; безопасность и полнота проверки не подтверждены",
+                "CLI returned code 0 without an explicit detection; safety and full coverage are not established"
             ),
             Eset::Detected => t(
-                "движок сообщил об обнаружении; для уточнения требуется журнал ESET",
-                "engine reported detection; identification requires the ESET log"
+                "код обнаружения получен; название угрозы и фактические действия движка не установлены, вывод CLI не сохранён",
+                "engine returned a detection code; threat name and actual engine actions are unconfirmed, CLI output was not retained"
             ),
             Eset::Incomplete => t(
                 "проверка не завершена; результат не подтверждён",
@@ -2681,8 +2982,8 @@ pub fn render(
                 "Engine returned code 0: no alerts reported within scan limits; safety is not established"
             ),
             DrWeb::Detected => t(
-                "Движок сообщил об обнаружении объекта; для идентификации требуется журнал Dr.Web",
-                "Engine reported detection; identification requires the Dr.Web log"
+                "код обнаружения получен; название угрозы не установлено, вывод CLI не сохранён",
+                "engine returned a detection code; threat name unconfirmed, CLI output was not retained"
             ),
             DrWeb::Incomplete => t(
                 "Сканирование прервано, результат не подтверждён",
@@ -3573,6 +3874,132 @@ mod tests {
         r.known_sample = crate::analysis::known_sample(hash);
         r
     }
+    // Synthetic record only: no real sample, no invented catalog entry,
+    // no network request, and no file execution.
+    fn synthetic_behavior_record(
+        classification: crate::signatures::Classification,
+        effects: Option<Vec<crate::signatures::Effect>>,
+    ) -> crate::signatures::AdvisorySignature {
+        use crate::signatures::{AdvisorySignature, Behavior, Evidence};
+        AdvisorySignature {
+            sha256: "a".repeat(64),
+            label: "Synthetic report-render fixture".into(),
+            classification,
+            family: None,
+            source_id: "SYNTHETIC-TEST".into(),
+            source_date: "2026-12-31".into(),
+            source_url: "https://www.cisa.gov/sites/default/files/synthetic-test.pdf".into(),
+            source_location: "Synthetic identity test location".into(),
+            evidence: Evidence::MalwareAnalysisReport,
+            behavior: effects.map(|effects| Behavior {
+                effects,
+                source_location: "Synthetic behavior test location".into(),
+            }),
+        }
+    }
+    #[test]
+    fn raw_scanner_exits_preserve_codes_and_absence() {
+        for l in [Lang::Ru, Lang::En] {
+            let out = describe_raw_scanner_exits(l, [Some(2), None, Some(-1), Some(0)]);
+            assert!(out.contains("Microsoft Defender: 2"));
+            assert!(out.contains(&format!(
+                "ClamAV: {}",
+                l.t("код не получен", "no exit code observed")
+            )));
+            assert!(out.contains("ESET: -1") && out.contains("Dr.Web: 0"));
+            assert!(out.contains(l.t(
+                "stdout/stderr сканеров не сохраняется",
+                "stdout/stderr is not retained"
+            )));
+        }
+    }
+
+    #[test]
+    fn documented_behavior_renders_only_high_level_effects_with_provenance() {
+        use crate::signatures::{Classification as C, Effect as F};
+        let effects = vec![
+            F::FileEncryption,
+            F::DataDestruction,
+            F::DataTheft,
+            F::CredentialTheft,
+            F::RemoteAccess,
+            F::AdditionalPayloads,
+            F::Persistence,
+            F::LogTampering,
+            F::ServiceDisruption,
+            F::ProxyTraffic,
+            F::ResourceAbuse,
+            F::SystemDiscovery,
+        ];
+        let record = synthetic_behavior_record(C::IncidentMalware, Some(effects.clone()));
+        for l in [Lang::Ru, Lang::En] {
+            let out = public_signature_details(l, &record);
+            assert!(out.contains(l.t("ВОЗМОЖНЫЕ ПОСЛЕДСТВИЯ", "POTENTIAL CONSEQUENCES")));
+            assert!(out.contains(l.t(
+                "а не наблюдения на текущем устройстве",
+                "not observations on the current device"
+            )));
+            assert!(
+                out.contains("Synthetic behavior test location")
+                    && out.contains("Synthetic identity test location")
+            );
+            assert_eq!(out.matches(&record.source_url).count(), 1);
+            for &effect in &effects {
+                assert!(out.contains(effect_explanation(l, effect)));
+            }
+            assert!(!out.contains(l.t(
+                "нет отдельного подтверждённого описания",
+                "no separately source-reported effects"
+            )));
+        }
+    }
+    #[test]
+    fn behavior_absence_and_incident_class_are_unknown_not_invented() {
+        use crate::signatures::{Classification as C, Effect as F};
+        let record = synthetic_behavior_record(C::IncidentMalware, None);
+        for l in [Lang::Ru, Lang::En] {
+            let out = public_signature_details(l, &record);
+            assert!(out.contains(l.t(
+                "конкретные действия этого файла неизвестны",
+                "this file's specific actions are unknown"
+            )));
+            assert!(!out.contains(effect_explanation(l, F::CredentialTheft)));
+            assert!(!out.contains(effect_explanation(l, F::FileEncryption)));
+            assert!(!out.contains("Synthetic behavior test location"));
+            assert!(out.contains(&record.source_url));
+        }
+    }
+    #[test]
+    fn exact_metadata_selects_conditional_remediation_without_runtime_inference() {
+        use crate::signatures::{Classification as C, Effect as F};
+        let damage = Box::leak(Box::new(synthetic_behavior_record(
+            C::Ransomware,
+            Some(vec![F::FileEncryption, F::DataDestruction]),
+        )));
+        let credentials = Box::leak(Box::new(synthetic_behavior_record(
+            C::InformationStealer,
+            Some(vec![F::CredentialTheft]),
+        )));
+        let remote = Box::leak(Box::new(synthetic_behavior_record(
+            C::Backdoor,
+            Some(vec![F::RemoteAccess, F::Persistence]),
+        )));
+        for l in [Lang::Ru, Lang::En] {
+            let d = known_sample_precautions(l, KnownSampleId::PublicAdvisory(damage));
+            let c = known_sample_precautions(l, KnownSampleId::PublicAdvisory(credentials));
+            let b = known_sample_precautions(l, KnownSampleId::PublicAdvisory(remote));
+            assert!(d.contains(l.t("резервные копии", "backups")));
+            assert!(
+                c.contains(l.t("пароли", "passwords"))
+                    && !c.contains(l.t("резервные копии", "backups"))
+            );
+            assert!(b.contains(l.t("проверить всю систему", "assess the whole system")));
+            assert!(d.contains(l.t("При подозрении на запуск", "If execution")));
+            assert!(c.contains(l.t("если файл уже запускался", "if the file ran")));
+            assert!(b.contains(l.t("При подозрении", "If unauthorized access is suspected")));
+        }
+    }
+
     #[test]
     fn script_vocabulary_is_contextual_and_not_a_behavior_verdict() {
         use crate::analysis::{

@@ -1,4 +1,4 @@
-# Security scope · FRACTURE 0.6.1 Preview
+# Security scope · FRACTURE 0.6.2 Preview
 
 **This is a local file triage application, not a verified malware execution environment.**
 
@@ -21,3 +21,5 @@
 
 - **Batch GUI.** One native multiselect dialog accepts at most eight ordinary Windows paths, rejects malformed/oversized selections without truncation, does not add files to the dialog recent list, and does not open links or enumerate folders. Each explicitly selected file follows the existing per-file local-read guard. No AV or VT is launched by batch; the user may stop between files, not interrupt an already started read. Partial, error and skipped outcomes remain distinct; batch export contains only compact observations and identity.
 - **Text and Windows shortcut observations.** A bounded 128 KiB text prefix is examined for supported BOM encodings and contextual script vocabulary. A filename extension, declared interpreter or vocabulary co-occurrence is not proof of malicious behavior; ordinary prose is not treated as an executed script. Shell Link fixed/header-declared metadata and bounded string lengths may be shown, but the link target and arguments are not followed, resolved or executed. Unsupported/malformed or truncated structures remain explicitly incomplete. No embedded commands or argument payloads are exported.
+
+- **Catalog schema 2.** Exact SHA-256 metadata includes optional controlled, high-level consequences explicitly attributed to the same official CISA or FBI IC3 advisory. Source locator is distinct from hash locator. Null means no source-reported consequences in the catalog; category-general guidance is not a claim about the particular sample. Runtime behavior is never inferred as observed. Local catalog search (up to 24 displayed metadata records) opens no file and sends no query. Actual raw vendor exit codes, when observed, are retained separately from normalized statuses; output text is not captured. Missing code is not a negative result.

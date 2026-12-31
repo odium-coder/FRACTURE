@@ -7,12 +7,14 @@ use std::{
     io::{self, Read, Write},
     path::{Path, PathBuf},
 };
-pub const VERSION: &str = "0.6.1";
-pub const INSTALL_FOLDER: &str = "FRACTURE-v061";
-pub const DISPLAY_NAME: &str = "FRACTURE v0.6.1";
-pub const SHORTCUT: &str = "FRACTURE v0.6.1.lnk";
-pub const RECOVERY_LOG: &str = "FRACTURE-v061-recovery.log";
+pub const VERSION: &str = "0.6.2";
+pub const INSTALL_FOLDER: &str = "FRACTURE-v062";
+pub const DISPLAY_NAME: &str = "FRACTURE v0.6.2";
+pub const SHORTCUT: &str = "FRACTURE v0.6.2.lnk";
+pub const RECOVERY_LOG: &str = "FRACTURE-v062-recovery.log";
 pub const THIS_KEY: &str =
+    r"Software\Microsoft\Windows\CurrentVersion\Uninstall\OdiumFRACTURE-v062";
+pub const SERIES061_KEY: &str =
     r"Software\Microsoft\Windows\CurrentVersion\Uninstall\OdiumFRACTURE-v061";
 pub const SERIES060_KEY: &str =
     r"Software\Microsoft\Windows\CurrentVersion\Uninstall\OdiumFRACTURE-v060";
@@ -35,7 +37,7 @@ pub const SERIES04_KEY: &str =
 pub const SERIES03_KEY: &str =
     r"Software\Microsoft\Windows\CurrentVersion\Uninstall\OdiumFRACTURE-v03";
 pub const LEGACY_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\OdiumFRACTURE";
-const PRODUCT_FOLDERS: [&str; 14] = [
+const PRODUCT_FOLDERS: [&str; 15] = [
     "FRACTURE",
     "FRACTURE-v03",
     "FRACTURE-v04",
@@ -48,6 +50,7 @@ const PRODUCT_FOLDERS: [&str; 14] = [
     "FRACTURE-v056",
     "FRACTURE-v060",
     "FRACTURE-v061",
+    "FRACTURE-v062",
     "FRACTURE-v02",
     "FRACTURE-v01",
 ];
@@ -67,15 +70,17 @@ pub fn version_matches_key(key: &str, version: &str) -> bool {
         SERIES055_KEY => version == "0.5.5",
         SERIES056_KEY => version == "0.5.6",
         SERIES060_KEY => version == "0.6.0",
+        SERIES061_KEY => version == "0.6.1",
         THIS_KEY => version == VERSION,
         _ => false,
     }
 }
-/// v0.4 through v0.6.0 are protected for rollback: discoverable, never cleanup targets.
+/// v0.4 through v0.6.1 are protected for rollback: discoverable, never cleanup targets.
 pub fn legacy_removal_allowed(key: &str, version: &str) -> bool {
     matches!(key, LEGACY_KEY | SERIES03_KEY) && version_matches_key(key, version)
 }
-pub const PREVIOUS_KEYS: [&str; 11] = [
+pub const PREVIOUS_KEYS: [&str; 12] = [
+    SERIES061_KEY,
     SERIES060_KEY,
     SERIES056_KEY,
     SERIES055_KEY,
@@ -91,7 +96,8 @@ pub const PREVIOUS_KEYS: [&str; 11] = [
 pub fn prior_registration_is_protected(key: &str) -> bool {
     matches!(
         key,
-        SERIES060_KEY
+        SERIES061_KEY
+            | SERIES060_KEY
             | SERIES056_KEY
             | SERIES055_KEY
             | SERIES054_KEY
@@ -109,6 +115,7 @@ pub fn prior_version_label<'a>(key: &str, version: &'a str) -> &'a str {
         return version;
     }
     match key {
+        SERIES061_KEY => "0.6.1 · ?",
         SERIES060_KEY => "0.6.0 · ?",
         SERIES056_KEY => "0.5.6 · ?",
         SERIES055_KEY => "0.5.5 · ?",
@@ -221,7 +228,7 @@ pub fn valid_local_path(s: &str) -> bool {
 pub fn valid_destination(s: &str) -> bool {
     valid_local_path(s) && s.len() > 3 && s.rsplit('\\').next().is_some_and(is_product_folder)
 }
-/// 0.6.1 never installs into or inside a previous release directory.
+/// 0.6.2 never installs into or inside a previous release directory.
 pub fn valid_install_destination(s: &str) -> bool {
     if !valid_local_path(s) || s.len() <= 3 || s.encode_utf16().count() > 210 {
         return false;
@@ -258,6 +265,7 @@ pub fn valid_previous_destination(s: &str, key: &str) -> bool {
         SERIES055_KEY => leaf.eq_ignore_ascii_case("FRACTURE-v055"),
         SERIES056_KEY => leaf.eq_ignore_ascii_case("FRACTURE-v056"),
         SERIES060_KEY => leaf.eq_ignore_ascii_case("FRACTURE-v060"),
+        SERIES061_KEY => leaf.eq_ignore_ascii_case("FRACTURE-v061"),
         _ => false,
     };
     expected && !parts.any(|p| is_product_folder(p) || p.contains('~'))
@@ -584,7 +592,7 @@ pub fn commit_files(target: &Path, files: &[(&str, &[u8], &str)]) -> io::Result<
     destination_empty(target)?;
     // The random staging folder is private to this transaction; no host or guest shares.
     let stage = tempfile::Builder::new()
-        .prefix(".fracture-v061-new-")
+        .prefix(".fracture-v062-new-")
         .tempdir_in(parent)?
         .keep();
     // No TempDir destructor: even a fresh staging folder is never
@@ -624,7 +632,7 @@ impl Removal {
             .parent()
             .ok_or_else(|| invalid("Missing application parent"))?;
         let backup = tempfile::Builder::new()
-            .prefix(".fracture-v061-old-")
+            .prefix(".fracture-v062-old-")
             .tempdir_in(parent)?
             .keep();
         let mut op = Self {
@@ -792,22 +800,23 @@ mod tests {
     }
     #[test]
     fn uninstall_command_is_exact_and_version_scoped() {
-        let selected = r"D:\My Apps\fracture-V061";
+        let selected = r"D:\My Apps\fracture-V062";
         assert_eq!(
             uninstall_command(selected).unwrap(),
-            r#""D:\My Apps\fracture-V061\Uninstall.exe" --uninstall"#
+            r#""D:\My Apps\fracture-V062\Uninstall.exe" --uninstall"#
         );
+        assert!(uninstall_command(r"D:\Apps\FRACTURE-v061").is_none());
         assert!(uninstall_command(r"D:\Apps\FRACTURE-v060").is_none());
-        assert!(uninstall_command(r"D:\Apps\FRACTURE-v060\FRACTURE-v061").is_none());
-        assert!(uninstall_command(r#"D:\bad"token\FRACTURE-v061"#).is_none());
+        assert!(uninstall_command(r"D:\Apps\FRACTURE-v060\FRACTURE-v062").is_none());
+        assert!(uninstall_command(r#"D:\bad"token\FRACTURE-v062"#).is_none());
     }
     #[test]
     fn release_identities_are_disjoint() {
-        assert_eq!(VERSION, "0.6.1");
-        assert_eq!(DISPLAY_NAME, "FRACTURE v0.6.1");
-        assert_eq!(INSTALL_FOLDER, "FRACTURE-v061");
-        assert_eq!(SHORTCUT, "FRACTURE v0.6.1.lnk");
-        assert_eq!(RECOVERY_LOG, "FRACTURE-v061-recovery.log");
+        assert_eq!(VERSION, "0.6.2");
+        assert_eq!(DISPLAY_NAME, "FRACTURE v0.6.2");
+        assert_eq!(INSTALL_FOLDER, "FRACTURE-v062");
+        assert_eq!(SHORTCUT, "FRACTURE v0.6.2.lnk");
+        assert_eq!(RECOVERY_LOG, "FRACTURE-v062-recovery.log");
         for old in [
             LEGACY_KEY,
             SERIES03_KEY,
@@ -820,6 +829,7 @@ mod tests {
             SERIES055_KEY,
             SERIES056_KEY,
             SERIES060_KEY,
+            SERIES061_KEY,
         ] {
             assert_ne!(THIS_KEY, old);
         }
@@ -832,6 +842,8 @@ mod tests {
         assert!(version_matches_key(SERIES055_KEY, "0.5.5"));
         assert!(version_matches_key(SERIES056_KEY, "0.5.6"));
         assert!(version_matches_key(SERIES060_KEY, "0.6.0"));
+        assert!(version_matches_key(SERIES061_KEY, "0.6.1"));
+        assert!(!version_matches_key(SERIES061_KEY, VERSION));
         assert!(!version_matches_key(SERIES060_KEY, VERSION));
         assert!(!version_matches_key(SERIES056_KEY, VERSION));
         assert!(!version_matches_key(SERIES055_KEY, VERSION));
@@ -851,6 +863,7 @@ mod tests {
         assert!(!version_matches_key(THIS_KEY, "0.5.5"));
         assert!(!version_matches_key(THIS_KEY, "0.5.6"));
         assert!(!version_matches_key(THIS_KEY, "0.6.0"));
+        assert!(!version_matches_key(THIS_KEY, "0.6.1"));
         // Latest two previous releases are never cleanup targets, even if exact hashes match.
         assert!(!legacy_removal_allowed(SERIES04_KEY, "0.4.0"));
         assert!(!legacy_removal_allowed(SERIES05_KEY, "0.5.0"));
@@ -861,15 +874,16 @@ mod tests {
         assert!(!legacy_removal_allowed(SERIES055_KEY, "0.5.5"));
         assert!(!legacy_removal_allowed(SERIES056_KEY, "0.5.6"));
         assert!(!legacy_removal_allowed(SERIES060_KEY, "0.6.0"));
+        assert!(!legacy_removal_allowed(SERIES061_KEY, "0.6.1"));
         assert!(!legacy_removal_allowed(THIS_KEY, VERSION));
         assert!(!legacy_removal_allowed(SERIES03_KEY, "unknown"));
         assert!(legacy_removal_allowed(SERIES03_KEY, "0.3.1"));
     }
     #[test]
-    fn v061_is_not_old_folder_or_descendant() {
+    fn v062_is_not_old_folder_or_descendant() {
         for s in [
-            r"C:\Users\A\AppData\Local\Programs\FRACTURE-v061",
-            r"D:\Личные\fracture-V061",
+            r"C:\Users\A\AppData\Local\Programs\FRACTURE-v062",
+            r"D:\Личные\fracture-V062",
         ] {
             assert!(valid_install_destination(s), "{s}");
         }
@@ -885,19 +899,21 @@ mod tests {
             r"D:\Apps\FRACTURE-v055",
             r"D:\Apps\FRACTURE-v056",
             r"D:\Apps\FRACTURE-v060",
-            r"D:\Apps\FRACTURE-v060\FRACTURE-v061",
-            r"D:\Apps\FRACTURE-v056\FRACTURE-v061",
-            r"D:\Apps\FRACTURE-v055\FRACTURE-v061",
-            r"D:\Apps\FRACTURE-v04\FRACTURE-v061",
-            r"D:\Apps\FRACTURE-v05\FRACTURE-v061",
-            r"D:\Apps\FRACTURE-v051\FRACTURE-v061",
-            r"D:\Apps\FRACTURE-v052\FRACTURE-v061",
-            r"D:\Apps\FRACTURE-v053\FRACTURE-v061",
-            r"D:\Apps\FRACTURE-v054\FRACTURE-v061",
-            r"D:\Apps\FRACTU~1\FRACTURE-v061",
-            r"D:\Apps\fracture\nested\FRACTURE-v061",
-            r"D:\FRACTURE-v061\FRACTURE-v061",
-            r"D:\FRACTURE-v01\FRACTURE-v061",
+            r"D:\Apps\FRACTURE-v061",
+            r"D:\Apps\FRACTURE-v061\FRACTURE-v062",
+            r"D:\Apps\FRACTURE-v060\FRACTURE-v062",
+            r"D:\Apps\FRACTURE-v056\FRACTURE-v062",
+            r"D:\Apps\FRACTURE-v055\FRACTURE-v062",
+            r"D:\Apps\FRACTURE-v04\FRACTURE-v062",
+            r"D:\Apps\FRACTURE-v05\FRACTURE-v062",
+            r"D:\Apps\FRACTURE-v051\FRACTURE-v062",
+            r"D:\Apps\FRACTURE-v052\FRACTURE-v062",
+            r"D:\Apps\FRACTURE-v053\FRACTURE-v062",
+            r"D:\Apps\FRACTURE-v054\FRACTURE-v062",
+            r"D:\Apps\FRACTU~1\FRACTURE-v062",
+            r"D:\Apps\fracture\nested\FRACTURE-v062",
+            r"D:\FRACTURE-v062\FRACTURE-v062",
+            r"D:\FRACTURE-v01\FRACTURE-v062",
         ] {
             assert!(!valid_install_destination(s), "{s}");
         }
@@ -910,7 +926,7 @@ mod tests {
             SERIES05_KEY
         ));
         assert!(!valid_previous_destination(
-            r"D:\Apps\FRACTURE-v061",
+            r"D:\Apps\FRACTURE-v062",
             SERIES05_KEY
         ));
         assert!(valid_previous_destination(
@@ -918,7 +934,7 @@ mod tests {
             SERIES051_KEY
         ));
         assert!(!valid_previous_destination(
-            r"D:\Apps\FRACTURE-v061",
+            r"D:\Apps\FRACTURE-v062",
             SERIES051_KEY
         ));
         assert!(valid_previous_destination(
@@ -926,7 +942,7 @@ mod tests {
             SERIES052_KEY
         ));
         assert!(!valid_previous_destination(
-            r"D:\Apps\FRACTURE-v061",
+            r"D:\Apps\FRACTURE-v062",
             SERIES052_KEY
         ));
         assert!(valid_previous_destination(
@@ -934,7 +950,7 @@ mod tests {
             SERIES053_KEY
         ));
         assert!(!valid_previous_destination(
-            r"D:\Apps\FRACTURE-v061",
+            r"D:\Apps\FRACTURE-v062",
             SERIES053_KEY
         ));
         assert!(valid_previous_destination(
@@ -942,7 +958,7 @@ mod tests {
             SERIES054_KEY
         ));
         assert!(!valid_previous_destination(
-            r"D:\Apps\FRACTURE-v061",
+            r"D:\Apps\FRACTURE-v062",
             SERIES054_KEY
         ));
         assert!(valid_previous_destination(
@@ -950,7 +966,7 @@ mod tests {
             SERIES055_KEY
         ));
         assert!(!valid_previous_destination(
-            r"D:\Apps\FRACTURE-v061",
+            r"D:\Apps\FRACTURE-v062",
             SERIES055_KEY
         ));
         assert!(valid_previous_destination(
@@ -958,7 +974,7 @@ mod tests {
             SERIES056_KEY
         ));
         assert!(!valid_previous_destination(
-            r"D:\Apps\FRACTURE-v061",
+            r"D:\Apps\FRACTURE-v062",
             SERIES056_KEY
         ));
         assert!(valid_previous_destination(
@@ -966,8 +982,16 @@ mod tests {
             SERIES060_KEY
         ));
         assert!(!valid_previous_destination(
-            r"D:\Apps\FRACTURE-v061",
+            r"D:\Apps\FRACTURE-v062",
             SERIES060_KEY
+        ));
+        assert!(valid_previous_destination(
+            r"D:\Apps\FRACTURE-v061",
+            SERIES061_KEY
+        ));
+        assert!(!valid_previous_destination(
+            r"D:\Apps\FRACTURE-v062",
+            SERIES061_KEY
         ));
         assert!(!valid_previous_destination(
             r"D:\Apps\FRACTURE-v05",
@@ -982,16 +1006,16 @@ mod tests {
             THIS_KEY
         ));
         assert!(!valid_previous_destination(
-            r"D:\Apps\FRACTURE-v061\FRACTURE-v03",
+            r"D:\Apps\FRACTURE-v062\FRACTURE-v03",
             SERIES03_KEY
         ));
     }
     #[test]
     fn alias_and_canonical_prior_installation_paths_are_refused() {
         for raw in [
-            r"D:\Apps\FRACTU~1\FRACTURE-v061",
-            r"D:\Apps\FRACTU~2\nested\FRACTURE-v061",
-            r"D:\Apps\fracTURE-v053\FRACTURE-v061",
+            r"D:\Apps\FRACTU~1\FRACTURE-v062",
+            r"D:\Apps\FRACTU~2\nested\FRACTURE-v062",
+            r"D:\Apps\fracTURE-v053\FRACTURE-v062",
         ] {
             assert!(!valid_install_destination(raw));
         }
@@ -1004,7 +1028,7 @@ mod tests {
             SERIES053_KEY
         ));
         assert!(!valid_previous_destination(
-            r"D:\Apps\FRACTURE-v061",
+            r"D:\Apps\FRACTURE-v062",
             SERIES053_KEY
         ));
         assert!(valid_previous_destination(
@@ -1012,7 +1036,7 @@ mod tests {
             SERIES054_KEY
         ));
         assert!(!valid_previous_destination(
-            r"D:\Apps\FRACTURE-v061",
+            r"D:\Apps\FRACTURE-v062",
             SERIES054_KEY
         ));
         assert!(valid_previous_destination(
@@ -1020,7 +1044,7 @@ mod tests {
             SERIES055_KEY
         ));
         assert!(!valid_previous_destination(
-            r"D:\Apps\FRACTURE-v061",
+            r"D:\Apps\FRACTURE-v062",
             SERIES055_KEY
         ));
         assert!(valid_previous_destination(
@@ -1028,7 +1052,7 @@ mod tests {
             SERIES056_KEY
         ));
         assert!(!valid_previous_destination(
-            r"D:\Apps\FRACTURE-v061",
+            r"D:\Apps\FRACTURE-v062",
             SERIES056_KEY
         ));
         assert!(valid_previous_destination(
@@ -1036,32 +1060,40 @@ mod tests {
             SERIES060_KEY
         ));
         assert!(!valid_previous_destination(
-            r"D:\Apps\FRACTURE-v061",
+            r"D:\Apps\FRACTURE-v062",
             SERIES060_KEY
         ));
+        assert!(valid_previous_destination(
+            r"D:\Apps\FRACTURE-v061",
+            SERIES061_KEY
+        ));
+        assert!(!valid_previous_destination(
+            r"D:\Apps\FRACTURE-v062",
+            SERIES061_KEY
+        ));
         // Native preflight canonicalizes the pinned parent first, then reuses these exact checks.
-        let expanded = r"D:\Apps\FRACTURE-v054\FRACTURE-v061";
+        let expanded = r"D:\Apps\FRACTURE-v054\FRACTURE-v062";
         assert!(!valid_install_destination(expanded));
     }
     #[test]
     fn path_hazards_and_long_names_are_rejected() {
         assert!(valid_local_path(r"C:\"));
         for s in [
-            r"C:relative\FRACTURE-v061",
-            r"C:\Apps\COM¹\FRACTURE-v061",
-            r"C:\Apps\NUL .txt\FRACTURE-v061",
-            r"C:\Apps\FRACTURE-v061.",
-            r"C:\Apps\FRACTURE-v061 ",
-            r"C:\Windows\FRACTURE-v061",
-            r"C:\Apps\x:ads\FRACTURE-v061",
-            r"\\server\share\FRACTURE-v061",
-            r"\\?\C:\Apps\FRACTURE-v061",
+            r"C:relative\FRACTURE-v062",
+            r"C:\Apps\COM¹\FRACTURE-v062",
+            r"C:\Apps\NUL .txt\FRACTURE-v062",
+            r"C:\Apps\FRACTURE-v062.",
+            r"C:\Apps\FRACTURE-v062 ",
+            r"C:\Windows\FRACTURE-v062",
+            r"C:\Apps\x:ads\FRACTURE-v062",
+            r"\\server\share\FRACTURE-v062",
+            r"\\?\C:\Apps\FRACTURE-v062",
         ] {
             assert!(!valid_install_destination(s), "{s}");
         }
-        let bidi = format!("C:\\App{}s\\FRACTURE-v061", '\u{202e}');
+        let bidi = format!("C:\\App{}s\\FRACTURE-v062", '\u{202e}');
         assert!(!valid_install_destination(&bidi));
-        let long = format!("C:\\{}\\FRACTURE-v061", "a".repeat(205));
+        let long = format!("C:\\{}\\FRACTURE-v062", "a".repeat(205));
         assert!(!valid_install_destination(&long));
     }
     #[test]
@@ -1093,6 +1125,8 @@ mod tests {
         m.version = "0.5.6".into();
         assert!(!expected_manifest_shape(&m));
         m.version = "0.6.0".into();
+        assert!(!expected_manifest_shape(&m));
+        m.version = "0.6.1".into();
         assert!(!expected_manifest_shape(&m));
         m.version = VERSION.into();
         assert!(expected_manifest_shape(&m));
@@ -1132,7 +1166,7 @@ mod tests {
             .collect::<std::collections::BTreeSet<_>>();
         assert_eq!(unique.len(), PREVIOUS_KEYS.len());
         assert!(!unique.contains(THIS_KEY));
-        for key in &PREVIOUS_KEYS[..9] {
+        for key in &PREVIOUS_KEYS[..10] {
             assert!(prior_registration_is_protected(key));
             for v in [
                 "unknown", "0.3.1", "0.4.0", "0.5.0", "0.5.1", "0.5.2", "0.5.3", "0.5.4", "0.5.5",
@@ -1143,6 +1177,8 @@ mod tests {
         }
         assert_eq!(prior_version_label(SERIES054_KEY, "0.5.4"), "0.5.4");
         assert_eq!(prior_version_label(SERIES054_KEY, "0.5.5"), "0.5.4 · ?");
+        assert_eq!(prior_version_label(SERIES061_KEY, "0.6.1"), "0.6.1");
+        assert_eq!(prior_version_label(SERIES061_KEY, VERSION), "0.6.1 · ?");
         assert_eq!(prior_version_label(SERIES060_KEY, "0.6.0"), "0.6.0");
         assert_eq!(prior_version_label(SERIES060_KEY, VERSION), "0.6.0 · ?");
         assert_eq!(prior_version_label(SERIES056_KEY, "0.5.6"), "0.5.6");
@@ -1155,8 +1191,8 @@ mod tests {
         assert!(!prior_registration_is_protected(SERIES03_KEY));
     }
     #[test]
-    fn eleven_prior_cards_fit_and_cleanup_controls_stay_inside_legacy_rows() {
-        for count in 1..=11 {
+    fn twelve_prior_cards_fit_and_cleanup_controls_stay_inside_legacy_rows() {
+        for count in 1..=12 {
             let cards: Vec<_> = (0..count)
                 .map(|i| prior_card_geometry(count, i).unwrap())
                 .collect();
@@ -1238,7 +1274,21 @@ mod tests {
                     .is_some()
             );
         }
-        assert!(prior_card_geometry(12, 0).is_none());
+        for i in 0..10 {
+            let c = prior_card_geometry(12, i).unwrap();
+            assert!(c.is_grid());
+            assert_eq!(c.height(), 23);
+            assert!(c.cleanup_button().is_none());
+        }
+        for i in 10..12 {
+            assert!(
+                prior_card_geometry(12, i)
+                    .unwrap()
+                    .cleanup_button()
+                    .is_some()
+            );
+        }
+        assert!(prior_card_geometry(13, 0).is_none());
     }
     #[test]
     fn all_discovery_subsets_leave_every_eligible_legacy_control_visible() {

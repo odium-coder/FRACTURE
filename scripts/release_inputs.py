@@ -12,7 +12,7 @@ FIXED = (
 )
 DIRS = ("src", "assets", "docs", "fixtures", "tests", "installer/src", "installer/assets", "scripts", "research")
 EXCLUDED_SUFFIXES = {".exe", ".dll", ".msi", ".sys", ".pyc", ".wsb"}
-EXCLUDED = {"docs/QA-v0.6.1.md"}
+EXCLUDED = {"docs/QA-v0.6.2.md"}
 
 def paths():
     entries = set(FIXED)

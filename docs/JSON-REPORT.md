@@ -8,7 +8,7 @@ Stable top-level fields in schema 1:
 - `schema_version`, `application`, `application_version`, `analysis_mode`
 - `execution`, `external_scanners`, `external_reputation`: explicit evidence state
 - `safety_verdict`: always `not_established` in this static-only entry point
-- `catalog_version`, `catalog_public_record_count`, `exact_known_sha256_match`, `public_advisory` (exact public record or null; legacy match can have no public record)
+- `catalog_version`, `catalog_public_record_count`, `catalog_source_reported_behavior_records`, `catalog_distinct_family_labels`, `exact_known_sha256_match`, `public_advisory` (exact public record or null, including optional cited high-level effects; legacy match can have no public record)
 - `limitations`: plain explanatory strings
 - `report`: structured static evidence, including sanitized filename, size, whole-file digest, file kind, optional bounded PE/disassembly/ZIP/text metadata and matching indicator labels. Optional properties are null or omitted as appropriate. Additional report evidence fields may be added in later app releases; readers should ignore unfamiliar properties, not convert them into positive or negative verdicts.
 

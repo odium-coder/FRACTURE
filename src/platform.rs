@@ -69,7 +69,7 @@ fn known(id: &GUID) -> io::Result<PathBuf> {
     Ok(v)
 }
 fn home_dir() -> io::Result<PathBuf> {
-    Ok(known(&FOLDERID_LocalAppData)?.join("OdiumFileGuard-v061"))
+    Ok(known(&FOLDERID_LocalAppData)?.join("OdiumFileGuard-v062"))
 }
 fn read_language_file(path: &Path) -> Option<Lang> {
     let file = paths::open_local_file(path).ok()?;
@@ -85,7 +85,7 @@ pub fn read_language() -> Option<Lang> {
             return Some(l);
         }
     }
-    // The v0.6.1 marker is independent of previous versions' language choices.
+    // The v0.6.2 marker is independent of previous versions' language choices.
     read_language_file(
         &std::env::current_exe()
             .ok()?
@@ -524,31 +524,32 @@ pub fn scan_av(
     source: &Path,
     r: &Report,
     mut progress: impl FnMut(av::Progress),
-) -> (Defender, Clam, Eset, DrWeb) {
+) -> (Defender, Clam, Eset, DrWeb, [Option<i32>; 4]) {
     progress(av::Progress::Discovering);
     let (defender, clam, eset, drweb) = discover_av();
     let scan = |exe: &Path, args: &[&str], publisher: av::Publisher| {
         let Some(exe_parent) = exe.parent() else {
-            return AvCode::TrustUnconfirmed;
+            return (AvCode::TrustUnconfirmed, None);
         };
         let Ok(_engine_parent) = paths::guard_directory(exe_parent) else {
-            return AvCode::TrustUnconfirmed;
+            return (AvCode::TrustUnconfirmed, None);
         };
         let Ok(engine_exe) = paths::open_local_file(exe) else {
-            return AvCode::TrustUnconfirmed;
+            return (AvCode::TrustUnconfirmed, None);
         };
         if !av::scanner_executable_header(&engine_exe).unwrap_or(false)
             || !publisher_trusted(exe, &engine_exe, publisher)
         {
-            return AvCode::TrustUnconfirmed;
+            return (AvCode::TrustUnconfirmed, None);
         }
         if publisher == av::Publisher::DoctorWeb && !is_drweb_v12(exe) {
-            return AvCode::TrustUnconfirmed;
+            return (AvCode::TrustUnconfirmed, None);
         }
         let (st, _home) = match staging_root() {
             Ok(d) => d,
-            Err(_) => return AvCode::Error,
+            Err(_) => return (AvCode::Error, None),
         };
+        let mut raw_exit = None;
         let result = (|| {
             let sample = st.path().join("scan-input.bin");
             if analysis::copy_checked(source, &sample, r, false).is_err() {
@@ -599,48 +600,58 @@ pub fn scan_av(
                 Ok(c) => wait_limited(c, Duration::from_secs(70)),
                 Err(_) => AvCode::Error,
             };
+            if let AvCode::Code(code) = outcome {
+                raw_exit = Some(code);
+            }
             drop(scan_copy);
             outcome
         })();
         // TempDir's Drop cannot report cleanup failure. Close explicitly
         // after all file handles have been dropped; don't claim a completed
         // scan when a temporary sample could not be removed.
-        if st.close().is_err() {
+        let status = if st.close().is_err() {
             AvCode::CleanupFailed
         } else {
             result
-        }
+        };
+        (status, raw_exit)
     };
     if defender.is_some() {
         progress(av::Progress::CheckingDefender);
     }
-    let d = match defender {
-        Some(exe) => av::defender(scan(
-            &exe,
-            &["-Scan", "-ScanType", "3", "-DisableRemediation", "-File"],
-            av::Publisher::Microsoft,
-        )),
-        None => Defender::Unavailable,
+    let (d, raw_d) = match defender {
+        Some(exe) => {
+            let (status, raw) = scan(
+                &exe,
+                &["-Scan", "-ScanType", "3", "-DisableRemediation", "-File"],
+                av::Publisher::Microsoft,
+            );
+            (av::defender(status), raw)
+        }
+        None => (Defender::Unavailable, None),
     };
     progress(av::Progress::DefenderDone(d));
     if clam.is_some() {
         progress(av::Progress::CheckingClam);
     }
-    let c = match clam {
-        Some(exe) => av::clam(scan(
-            &exe,
-            &[
-                "--no-summary",
-                "--max-filesize=256M",
-                "--max-scansize=256M",
-                "--max-recursion=12",
-                "--max-files=10000",
-                "--alert-exceeds-max=yes",
-                "--",
-            ],
-            av::Publisher::CiscoClam,
-        )),
-        None => Clam::Unavailable,
+    let (c, raw_c) = match clam {
+        Some(exe) => {
+            let (status, raw) = scan(
+                &exe,
+                &[
+                    "--no-summary",
+                    "--max-filesize=256M",
+                    "--max-scansize=256M",
+                    "--max-recursion=12",
+                    "--max-files=10000",
+                    "--alert-exceeds-max=yes",
+                    "--",
+                ],
+                av::Publisher::CiscoClam,
+            );
+            (av::clam(status), raw)
+        }
+        None => (Clam::Unavailable, None),
     };
     // Only the verified temporary copy is passed; explicit no remediation.
     // Official CLI: https://help.eset.com/esu/20/en-US/advanced_cmd.html
@@ -648,24 +659,27 @@ pub fn scan_av(
     if eset.is_some() {
         progress(av::Progress::CheckingEset);
     }
-    let e = match eset {
-        Some(exe) => av::eset(scan(
-            &exe,
-            &[
-                "/files",
-                "/no-subdir",
-                "/no-symlink",
-                "/no-boots",
-                "/clean-mode=none",
-                "/no-quarantine",
-                "/log-console",
-                "/max-arch-level=12",
-                "/scan-timeout=60",
-                "/max-arch-size=256",
-            ],
-            av::Publisher::Eset,
-        )),
-        None => Eset::Unavailable,
+    let (e, raw_e) = match eset {
+        Some(exe) => {
+            let (status, raw) = scan(
+                &exe,
+                &[
+                    "/files",
+                    "/no-subdir",
+                    "/no-symlink",
+                    "/no-boots",
+                    "/clean-mode=none",
+                    "/no-quarantine",
+                    "/log-console",
+                    "/max-arch-level=12",
+                    "/scan-timeout=60",
+                    "/max-arch-size=256",
+                ],
+                av::Publisher::Eset,
+            );
+            (av::eset(status), raw)
+        }
+        None => (Eset::Unavailable, None),
     };
     progress(av::Progress::EsetDone(e));
     if drweb.is_some() {
@@ -674,16 +688,15 @@ pub fn scan_av(
     // Dr.Web Security Space v12 Appendix A: all known object-class actions
     // explicitly report only; no /LS, /GO, /FULL, /FAST, or remediation.
     // Bound traversal and archive work. Vendor cloud policy remains external.
-    let w = match drweb {
-        Some(exe) => av::drweb(scan(
-            &exe,
-            av::DRWEB_DETECT_ONLY_ARGS,
-            av::Publisher::DoctorWeb,
-        )),
-        None => DrWeb::Unavailable,
+    let (w, raw_w) = match drweb {
+        Some(exe) => {
+            let (status, raw) = scan(&exe, av::DRWEB_DETECT_ONLY_ARGS, av::Publisher::DoctorWeb);
+            (av::drweb(status), raw)
+        }
+        None => (DrWeb::Unavailable, None),
     };
     progress(av::Progress::DrWebDone(w));
-    (d, c, e, w)
+    (d, c, e, w, [raw_d, raw_c, raw_e, raw_w])
 }
 /// Native Explorer multi-selection. The entire selection is rejected if
 /// malformed or over the eight-file cap; never silently truncate.

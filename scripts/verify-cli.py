@@ -206,7 +206,7 @@ with tempfile.TemporaryDirectory(prefix="fracture-cli-qa-") as tmp:
             report = path.read_text(encoding="utf-8")
             tag = "Точных SHA-256 записей" if lang == "ru" else "Exact SHA-256 records"
             m = re.search(re.escape(tag)+r": (\d+)", report)
-            assert m and int(m.group(1)) >= 48, report
+            assert m and int(m.group(1)) > 104, report
             if expected == 0:
                 baseline = report
             else:
@@ -260,6 +260,32 @@ with tempfile.TemporaryDirectory(prefix="fracture-cli-qa-") as tmp:
         p = subprocess.run([str(cli),mode,str(dest),*args],capture_output=True,timeout=30)
         assert p.returncode == 2 and not dest.exists()
         cases += 1
+    # Offline threat metadata query: no sample bytes or downloads. Exact
+    # matcher is exercised with public digest text only, not a malware file.
+    exact="0b5b31af5956158bfbd14f6cbf4f1bca23c5d16a40dbf3758f3289146c565f43"
+    legacy="713cac662e94db8068103976b8d71883d7ae7a94f46c35f3c024a2c0cf0c94b1"
+    for lang in ("ru","en"):
+        for label,query in (("family","Akira"),("exact",exact),("legacy",legacy),("miss","not-a-real-fracture-label-xyz")):
+            dest=d/f"catalog-{label}-{lang}.txt"
+            cmd=[str(cli),"--catalog-search",query,str(dest),lang]
+            for expected in (0,2):
+                p=subprocess.run(cmd,capture_output=True,timeout=30)
+                assert p.returncode==expected,(cmd,expected,p.stderr)
+                cases+=1
+                report=dest.read_text(encoding="utf-8")
+                assert "FRACTURE" in report and query in report
+                if label=="exact":
+                    assert "Akira" in report and "AA24-109A" in report and "cisa.gov" in report
+                elif label=="family":
+                    assert "Akira" in report and "SHA-256:" in report
+                elif label=="miss":
+                    assert ("Совпадающих публичных записей нет" if lang=="ru" else "No matching public records") in report
+                if expected==0: baseline=report
+                else: assert report==baseline
+    for query in ("a","a"*81,"invalid\nquery"):
+        dest=d/"bad-catalog-query.txt"
+        p=subprocess.run([str(cli),"--catalog-search",query,str(dest),"en"],capture_output=True)
+        assert p.returncode==2 and not dest.exists();cases+=1
     # Benign prose containing all five static word categories. These are
     # terms, not executed commands or actual malware.
     glossary = d / "harmless-glossary.txt"

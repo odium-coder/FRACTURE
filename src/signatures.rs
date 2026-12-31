@@ -3,12 +3,15 @@
 //! network requests or user-supplied signature scripts. The entire catalog is
 //! validated before lookup; an invalid or duplicate entry rejects the catalog.
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, sync::LazyLock};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::LazyLock,
+};
 
 const EMBEDDED: &[u8] = include_bytes!("../assets/signatures.json");
-const MAX_BYTES: usize = 512 * 1024;
-const MAX_ENTRIES: usize = 1024;
-const SCHEMA_VERSION: u32 = 1;
+const MAX_BYTES: usize = 2 * 1024 * 1024;
+const MAX_ENTRIES: usize = 2048;
+const SCHEMA_VERSION: u32 = 2;
 pub const LEGACY_HASHES: [&str; 4] = [
     "713cac662e94db8068103976b8d71883d7ae7a94f46c35f3c024a2c0cf0c94b1",
     "3050d84a7b1cd6e5a40ae721a87d886288b9857715d8144e94e920bbe558f204",
@@ -33,6 +36,44 @@ pub enum Evidence {
     MalwareAnalysisReport,
     AdvisoryIdentifiedSample,
 }
+/// Controlled high-level consequences, explicitly reported for the sample
+/// or family by the cited advisory. No implementation details or commands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Effect {
+    FileEncryption,
+    DataDestruction,
+    DataTheft,
+    CredentialTheft,
+    RemoteAccess,
+    AdditionalPayloads,
+    Persistence,
+    LogTampering,
+    ServiceDisruption,
+    ProxyTraffic,
+    ResourceAbuse,
+    SystemDiscovery,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Behavior {
+    pub effects: Vec<Effect>,
+    /// Exact high-level behavior reference in the same advisory, distinct
+    /// from the hash's source location; never a fresh runtime finding.
+    pub source_location: String,
+}
+fn required_nullable_behavior<'de, D>(deserializer: D) -> Result<Option<Behavior>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<Behavior>::deserialize(deserializer)
+}
+fn valid_behavior(proof: &Behavior) -> bool {
+    !proof.effects.is_empty()
+        && proof.effects.len() <= 12
+        && safe_ascii(&proof.source_location, 160)
+        && proof.effects.iter().copied().collect::<BTreeSet<_>>().len() == proof.effects.len()
+}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AdvisorySignature {
@@ -45,6 +86,9 @@ pub struct AdvisorySignature {
     pub source_url: String,
     pub source_location: String,
     pub evidence: Evidence,
+    /// Null means the source did not establish specific effects; category-level guidance only.
+    #[serde(deserialize_with = "required_nullable_behavior")]
+    pub behavior: Option<Behavior>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -133,21 +177,38 @@ fn valid_date(s: &str) -> bool {
     (1..=days[month - 1]).contains(&day)
 }
 fn valid_source(s: &str) -> bool {
-    let Some(path) = s.strip_prefix("https://www.cisa.gov/sites/default/files/") else {
+    if s.len() > 240 {
         return false;
-    };
-    let path = path.replace("%20", "_");
-    s.len() <= 240
-        && path.ends_with(".pdf")
-        && path.split('/').all(|part| {
-            !part.is_empty()
-                && part != "."
-                && part != ".."
-                && part
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
-        })
+    }
+    fn normal_part(part: &str) -> bool {
+        !part.is_empty()
+            && part != "."
+            && part != ".."
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    }
+    if let Some(path) = s.strip_prefix("https://www.cisa.gov/sites/default/files/") {
+        let path = path.replace("%20", "_");
+        return path.ends_with(".pdf") && path.contains('/') && path.split('/').all(normal_part);
+    }
+    if let Some(slug) = s.strip_prefix("https://www.cisa.gov/news-events/analysis-reports/") {
+        return normal_part(slug)
+            && !slug.contains('.')
+            && slug.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    }
+    if let Some(path) = s.strip_prefix("https://www.ic3.gov/CSA/") {
+        let Some((year, file)) = path.split_once('/') else {
+            return false;
+        };
+        return year.len() == 4
+            && year.bytes().all(|b| b.is_ascii_digit())
+            && normal_part(file)
+            && file.ends_with(".pdf");
+    }
+    false
 }
+
 impl Catalog {
     fn parse(data: &[u8]) -> Result<Self, CatalogError> {
         if data.len() > MAX_BYTES {
@@ -190,9 +251,14 @@ impl Catalog {
                     .family
                     .as_deref()
                     .is_some_and(|family| !safe_ascii(family, 64))
+                || entry.behavior.as_ref().is_some_and(|b| !valid_behavior(b))
                 || match entry.evidence {
                     Evidence::MalwareAnalysisReport => !entry.source_id.starts_with("MAR-"),
-                    Evidence::AdvisoryIdentifiedSample => !entry.source_id.starts_with("AA"),
+                    Evidence::AdvisoryIdentifiedSample => {
+                        !(entry.source_id.starts_with("AA")
+                            || (entry.source_id.starts_with("FLASH-")
+                                && entry.source_url.starts_with("https://www.ic3.gov/CSA/")))
+                    }
                 }
             {
                 return Err(CatalogError::InvalidEntry);
@@ -218,6 +284,52 @@ impl Catalog {
     pub fn count(&self) -> usize {
         self.entries.len()
     }
+    pub fn behavior_count(&self) -> usize {
+        self.entries
+            .values()
+            .filter(|r| r.behavior.is_some())
+            .count()
+    }
+    /// Distinct non-empty reported labels; aliases can still refer to the same family.
+    pub fn family_label_count(&self) -> usize {
+        self.entries
+            .values()
+            .filter_map(|r| r.family.as_deref())
+            .map(str::to_ascii_lowercase)
+            .collect::<BTreeSet<_>>()
+            .len()
+    }
+    /// Search local catalog metadata only. No regex, file read or network.
+    /// The total is exact; only the first 24 results in stable digest order
+    /// are returned to bound report size.
+    pub fn search(&self, query: &str) -> Option<(usize, Vec<&AdvisorySignature>)> {
+        if !safe_ascii(query, 80) || query.len() < 2 {
+            return None;
+        }
+        if digest_key(query).is_some() {
+            return Some(match self.lookup(query) {
+                Some(record) => (1, vec![record]),
+                None => (0, Vec::new()),
+            });
+        }
+        let needle = query.to_ascii_lowercase();
+        let mut count = 0;
+        let mut records = Vec::new();
+        for entry in self.entries.values() {
+            if entry.label.to_ascii_lowercase().contains(&needle)
+                || entry
+                    .family
+                    .as_ref()
+                    .is_some_and(|f| f.to_ascii_lowercase().contains(&needle))
+            {
+                count += 1;
+                if records.len() < 24 {
+                    records.push(entry);
+                }
+            }
+        }
+        Some((count, records))
+    }
     pub fn lookup(&self, digest: &str) -> Option<&AdvisorySignature> {
         self.entries.get(&digest_key(digest)?)
     }
@@ -239,8 +351,10 @@ mod tests {
     #[test]
     fn embedded_database_real_sources_and_exact_keys() {
         let db = catalog().unwrap();
-        assert_eq!(db.version(), "2026.12.31.3");
-        assert_eq!(db.count(), 100);
+        assert_eq!(db.version(), "2027.01.01.1");
+        assert!(db.count() > 100);
+        assert!(db.behavior_count() > 0 && db.behavior_count() <= db.count());
+        assert!(db.family_label_count() > 0);
         let record = lookup(SAMPLE).unwrap().unwrap();
         assert_eq!(record.family.as_deref(), Some("Akira"));
         assert_eq!(record.classification, Classification::Ransomware);
@@ -293,6 +407,73 @@ mod tests {
         Catalog::parse(&serde_json::to_vec(data).unwrap())
     }
     #[test]
+    fn behavior_annotation_required_nullable_bounded_and_exact() {
+        let mut data = fixture();
+        data["entries"][0]["behavior"] = serde_json::json!({
+            "effects":["file_encryption","data_theft"],
+            "source_location":"p. 2, summary"
+        });
+        let c = validate(&data).unwrap();
+        assert_eq!(c.behavior_count(), 1);
+        let r = c.entries.values().next().unwrap();
+        assert_eq!(
+            r.behavior.as_ref().unwrap().effects,
+            [Effect::FileEncryption, Effect::DataTheft]
+        );
+        let serialized = serde_json::to_value(r).unwrap();
+        assert_eq!(serialized["behavior"]["effects"][0], "file_encryption");
+        data["entries"][0]["behavior"] = serde_json::Value::Null;
+        assert_eq!(validate(&data).unwrap().behavior_count(), 0);
+        data["entries"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("behavior");
+        assert!(matches!(validate(&data), Err(CatalogError::InvalidJson)));
+        for behavior in [
+            serde_json::json!({"effects":[],"source_location":"p.1"}),
+            serde_json::json!({"effects":["data_theft","data_theft"],"source_location":"p.1"}),
+            serde_json::json!({"effects":["data_theft"],"source_location":""}),
+            serde_json::json!({"effects":["data_theft"],"source_location":"
+ forged source"}),
+            serde_json::json!({"effects":["data_theft"],"source_location":"x".repeat(161)}),
+        ] {
+            let mut data = fixture();
+            data["entries"][0]["behavior"] = behavior;
+            assert!(matches!(validate(&data), Err(CatalogError::InvalidEntry)));
+        }
+        for behavior in [
+            serde_json::json!({"effects":["unrecognized"],"source_location":"p.1"}),
+            serde_json::json!({"effects":["data_theft"],"source_location":"p.1","extra":"no"}),
+            serde_json::json!({"effects":["data_theft"]}),
+        ] {
+            let mut data = fixture();
+            data["entries"][0]["behavior"] = behavior;
+            assert!(matches!(validate(&data), Err(CatalogError::InvalidJson)));
+        }
+    }
+    #[test]
+    fn local_search_is_exact_or_bounded_family_only() {
+        let db = catalog().unwrap();
+        let (count, rows) = db.search("AKIRA").unwrap();
+        assert!(
+            count >= 1
+                && rows.len() <= 24
+                && rows.iter().all(|r| {
+                    r.label.to_ascii_lowercase().contains("akira")
+                        || r.family
+                            .as_deref()
+                            .is_some_and(|f| f.eq_ignore_ascii_case("akira"))
+                })
+        );
+        let (count, rows) = db.search(SAMPLE).unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(rows[0].sha256, SAMPLE);
+        assert_eq!(db.search("no-such-fracture-catalog-name-xyz").unwrap().0, 0);
+        for bad in ["", "a", "   ", "a\n", &"z".repeat(81)] {
+            assert!(db.search(bad).is_none());
+        }
+    }
+    #[test]
     fn duplicates_and_legacy_conflicts_reject_whole_catalog() {
         let mut data = fixture();
         let mut extra = data["entries"][0].clone();
@@ -325,7 +506,7 @@ mod tests {
             Err(CatalogError::InvalidJson)
         ));
         let mut data = fixture();
-        data["version"] = "2026.12.31.0".into();
+        data["version"] = "2027.01.01.0".into();
         assert!(matches!(validate(&data), Err(CatalogError::InvalidCatalog)));
         let mut data = fixture();
         data["schema_version"] = 99.into();

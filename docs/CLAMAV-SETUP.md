@@ -16,7 +16,7 @@ proof of an active, licensed, up-to-date or correctly configured external engine
 
 Official page: https://www.clamav.net/downloads
 
-FRACTURE v0.6.1 pins the official **ClamAV 1.5.5 Windows x64 MSI** release for
+FRACTURE v0.6.2 pins the official **ClamAV 1.5.5 Windows x64 MSI** release for
 this optional guide. Security releases supersede this pin; consult the official
 downloads/release page for later updates. Do not use an untrusted mirror.
 
