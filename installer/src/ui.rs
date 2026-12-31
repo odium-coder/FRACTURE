@@ -1,8 +1,9 @@
 //! Original native Win32 installer front-end; no installer engine or web view.
 use crate::{
     core::{
-        Lang, MIN_READABLE_DPI, UI_HEIGHT, UI_WIDTH, VERSION, completed_steps, fit_layout_dpi,
-        prior_card_geometry, prior_registration_is_protected, prior_version_label, scale_ui,
+        Lang, MIN_READABLE_DPI, PREVIOUS_KEYS, PRIOR_PAGE_SIZE, UI_HEIGHT, UI_WIDTH, VERSION,
+        completed_steps, fit_layout_dpi, prior_card_geometry, prior_page_count,
+        prior_version_label, prior_view_index, scale_ui,
     },
     native::{self, InstallOptions, Old, Outcome, wide},
 };
@@ -49,15 +50,18 @@ const OLD1: usize = 16;
 const OLD2: usize = 17;
 const OLD3: usize = 21;
 const OLD4: usize = 22;
-const OLD5: usize = 23;
-const OLD6: usize = 24;
-const OLD7: usize = 25;
-const OLD8: usize = 26;
-const OLD9: usize = 27;
 const CLAMAV_HELP: usize = 28;
-const OLD10: usize = 29;
-const OLD11: usize = 30;
-const OLD12: usize = 31;
+const OLD_PREV: usize = 32;
+const OLD_NEXT: usize = 33;
+fn old_slot(id: usize) -> Option<usize> {
+    match id {
+        OLD1 => Some(0),
+        OLD2 => Some(1),
+        OLD3 => Some(2),
+        OLD4 => Some(3),
+        _ => None,
+    }
+}
 const BACK: usize = 18;
 const NEXT: usize = 19;
 const EXIT: usize = 20;
@@ -102,7 +106,8 @@ struct Wizard {
     target: PathBuf,
     old: Vec<Old>,
     old_rx: Option<mpsc::Receiver<Vec<Old>>>,
-    remove: [bool; 12],
+    remove: [bool; PREVIOUS_KEYS.len()],
+    old_page: usize,
     old_check_failed: bool,
     shown_page: Page,
     transition: Instant,
@@ -476,7 +481,7 @@ fn create(l: Lang) {
             SetProcessDPIAware();
         }
         let module = GetModuleHandleW(null());
-        let class = wide("FractureNativeSetup062");
+        let class = wide("FractureNativeSetup0625");
         let mut wc: WNDCLASSW = std::mem::zeroed();
         wc.hInstance = module;
         wc.lpfnWndProc = Some(wnd);
@@ -490,7 +495,7 @@ fn create(l: Lang) {
         let hwnd = CreateWindowExW(
             0,
             class.as_ptr(),
-            wide("FRACTURE Setup — 0.6.2").as_ptr(),
+            wide("FRACTURE Setup — 0.6.2.5 BugFix").as_ptr(),
             WINDOW_STYLE,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -555,7 +560,8 @@ fn create(l: Lang) {
             target: initial,
             old: Vec::new(),
             old_rx,
-            remove: [false; 12],
+            remove: [false; PREVIOUS_KEYS.len()],
+            old_page: 0,
             old_check_failed,
             shown_page: Page::Welcome,
             transition: Instant::now(),
@@ -581,14 +587,8 @@ fn create(l: Lang) {
             OLD2,
             OLD3,
             OLD4,
-            OLD5,
-            OLD6,
-            OLD7,
-            OLD8,
-            OLD9,
-            OLD10,
-            OLD11,
-            OLD12,
+            OLD_PREV,
+            OLD_NEXT,
             CLAMAV_HELP,
             BACK,
             NEXT,
@@ -765,6 +765,16 @@ impl Wizard {
             DeleteObject(p);
         }
     }
+    fn old_index(&self, id: usize) -> Option<usize> {
+        old_slot(id).and_then(|slot| prior_view_index(self.old.len(), self.old_page, slot))
+    }
+    fn selected_count(&self) -> usize {
+        self.old
+            .iter()
+            .enumerate()
+            .filter(|(i, o)| self.remove.get(*i) == Some(&true) && o.removable())
+            .count()
+    }
     fn caption(&self, id: usize) -> &'static str {
         match id {
             RU => "Русский",
@@ -773,8 +783,23 @@ impl Wizard {
             CLAMAV_HELP => self.t("Подключение ClamAV", "Connect ClamAV"),
             DESKTOP => self.t("Рабочий стол", "Desktop shortcut"),
             START => self.t("Меню Пуск", "Start menu shortcut"),
-            OLD1 | OLD2 | OLD3 | OLD4 | OLD5 | OLD6 | OLD7 | OLD8 | OLD9 | OLD10 | OLD11
-            | OLD12 => self.t("Удалить потом", "Remove after install"),
+            OLD1 | OLD2 | OLD3 | OLD4 => {
+                if self
+                    .old_index(id)
+                    .and_then(|i| self.old.get(i))
+                    .is_some_and(Old::removable)
+                {
+                    if self.checked(id) {
+                        self.t("Выбрано: удалить", "Selected for removal")
+                    } else {
+                        self.t("Удалить после установки", "Remove after install")
+                    }
+                } else {
+                    self.t("Не подтверждено", "Not verified · kept")
+                }
+            }
+            OLD_PREV => self.t("‹ Раньше", "‹ Previous"),
+            OLD_NEXT => self.t("Дальше ›", "Next ›"),
             BACK => self.t("Назад", "Back"),
             NEXT => match self.page {
                 Page::Review => self.t("Установить  →", "Install  →"),
@@ -801,31 +826,16 @@ impl Wizard {
                 (BROWSE, Page::Location) => Some((750, 255, 116, 43)),
                 (DESKTOP, Page::Options) => Some((250, 188, 292, 46)),
                 (START, Page::Options) => Some((554, 188, 312, 46)),
-                (
-                    id @ (OLD1 | OLD2 | OLD3 | OLD4 | OLD5 | OLD6 | OLD7 | OLD8 | OLD9 | OLD10
-                    | OLD11 | OLD12),
-                    Page::Options,
-                ) => {
-                    let i = match id {
-                        OLD1 => 0,
-                        OLD2 => 1,
-                        OLD3 => 2,
-                        OLD4 => 3,
-                        OLD5 => 4,
-                        OLD6 => 5,
-                        OLD7 => 6,
-                        OLD8 => 7,
-                        OLD9 => 8,
-                        OLD10 => 9,
-                        OLD11 => 10,
-                        _ => 11,
-                    };
-                    if self.old.get(i).is_some_and(Old::removable) {
-                        prior_card_geometry(self.old.len(), i)
-                            .and_then(|card| card.cleanup_button())
-                    } else {
-                        None
-                    }
+                (id @ (OLD1 | OLD2 | OLD3 | OLD4), Page::Options) => self
+                    .old_index(id)
+                    .and_then(|_| old_slot(id))
+                    .and_then(prior_card_geometry)
+                    .map(|card| card.cleanup_button()),
+                (OLD_PREV, Page::Options) if self.old.len() > PRIOR_PAGE_SIZE => {
+                    Some((660, 244, 101, 29))
+                }
+                (OLD_NEXT, Page::Options) if self.old.len() > PRIOR_PAGE_SIZE => {
+                    Some((767, 244, 101, 29))
                 }
                 (BACK, Page::Location | Page::Options | Page::Review) => Some((244, 548, 124, 45)),
                 (
@@ -848,8 +858,15 @@ impl Wizard {
                 if let Some((x, y, w, h)) = rect {
                     MoveWindow(*b, self.s(x), self.s(y), self.s(w), self.s(h), 1);
                     ShowWindow(*b, SW_SHOW);
-                    let enabled =
-                        !(*id == NEXT && self.page == Page::Options && self.old_rx.is_some());
+                    let enabled = if let Some(i) = self.old_index(*id) {
+                        self.old.get(i).is_some_and(Old::removable)
+                    } else if *id == OLD_PREV {
+                        self.old_page > 0
+                    } else if *id == OLD_NEXT {
+                        self.old_page + 1 < prior_page_count(self.old.len())
+                    } else {
+                        !(*id == NEXT && self.page == Page::Options && self.old_rx.is_some())
+                    };
                     EnableWindow(*b, enabled as i32);
                     InvalidateRect(*b, null(), 0);
                 } else {
@@ -868,18 +885,9 @@ impl Wizard {
             EN => self.l == Lang::En,
             DESKTOP => self.desktop,
             START => self.start,
-            OLD1 => self.remove[0],
-            OLD2 => self.remove[1],
-            OLD3 => self.remove[2],
-            OLD4 => self.remove[3],
-            OLD5 => self.remove[4],
-            OLD6 => self.remove[5],
-            OLD7 => self.remove[6],
-            OLD8 => self.remove[7],
-            OLD9 => self.remove[8],
-            OLD10 => self.remove[9],
-            OLD11 => self.remove[10],
-            OLD12 => self.remove[11],
+            OLD1 | OLD2 | OLD3 | OLD4 => self
+                .old_index(id)
+                .is_some_and(|i| self.remove.get(i) == Some(&true)),
             _ => false,
         }
     }
@@ -888,24 +896,7 @@ impl Wizard {
         let mut r = p.rcItem;
         shade(p.hDC, r, BLACK);
         let checked = self.checked(id);
-        let toggle = matches!(
-            id,
-            RU | EN
-                | DESKTOP
-                | START
-                | OLD1
-                | OLD2
-                | OLD3
-                | OLD4
-                | OLD5
-                | OLD6
-                | OLD7
-                | OLD8
-                | OLD9
-                | OLD10
-                | OLD11
-                | OLD12
-        );
+        let toggle = matches!(id, RU | EN | DESKTOP | START | OLD1 | OLD2 | OLD3 | OLD4);
         let primary = id == NEXT;
         let pressed = p.itemState & ODS_SELECTED != 0;
         let focus = p.itemState & ODS_FOCUS != 0;
@@ -1265,8 +1256,8 @@ impl Wizard {
                     WHITE,
                     DT_WORDBREAK | DT_END_ELLIPSIS,
                 );
-                self.label(dc,self.ui.small,self.t("Через «Обзор» выбери приватную папку. В ней будет создан отдельный каталог FRACTURE-v062. Старые папки не меняются.",
-                    "Browse to a private folder. Setup will create a separate FRACTURE-v062 directory there. Older folders are untouched."),248,348,863,416,DIM,DT_WORDBREAK);
+                self.label(dc,self.ui.small,self.t("Через «Обзор» выбери приватную папку. В ней будет создан отдельный каталог FRACTURE-v0625. Старые папки не меняются.",
+                    "Browse to a private folder. Setup will create a separate FRACTURE-v0625 directory there. Older folders are untouched."),248,348,863,416,DIM,DT_WORDBREAK);
                 self.label(
                     dc,
                     self.ui.bold,
@@ -1294,24 +1285,29 @@ impl Wizard {
                     DIM,
                     DT_SINGLELINE,
                 );
+                let title = if self.old_rx.is_some() || self.old_check_failed {
+                    self.t("ПРЕДЫДУЩИЕ ВЕРСИИ", "PREVIOUS INSTALLATIONS").into()
+                } else {
+                    format!(
+                        "{} {} · {} {} · {}/{}",
+                        self.t("Найдено", "Found"),
+                        self.old.len(),
+                        self.t("выбрано", "selected"),
+                        self.selected_count(),
+                        self.old_page + 1,
+                        prior_page_count(self.old.len())
+                    )
+                };
                 self.label(
                     dc,
                     self.ui.small,
-                    &if self.old_rx.is_none() && !self.old_check_failed {
-                        format!(
-                            "{} · {}",
-                            self.t("ПРЕДЫДУЩИЕ ВЕРСИИ", "PREVIOUS INSTALLATIONS"),
-                            self.old.len()
-                        )
-                    } else {
-                        self.t("ПРЕДЫДУЩИЕ ВЕРСИИ", "PREVIOUS INSTALLATIONS").into()
-                    },
+                    &title,
                     248,
-                    252,
-                    865,
+                    247,
+                    650,
                     273,
                     DIM,
-                    DT_SINGLELINE,
+                    DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS,
                 );
                 if self.old.is_empty() {
                     self.box_at(dc, 245, 281, 871, 345, PANEL);
@@ -1339,111 +1335,31 @@ impl Wizard {
                         DT_WORDBREAK,
                     );
                 }
-                for (i, old) in self.old.iter().take(12).enumerate() {
-                    let Some(card) = prior_card_geometry(self.old.len(), i) else {
+                for slot in 0..PRIOR_PAGE_SIZE {
+                    let Some(i) = prior_view_index(self.old.len(), self.old_page, slot) else {
                         break;
                     };
+                    let old = &self.old[i];
+                    let card = prior_card_geometry(slot).unwrap();
                     let y = card.top;
-                    let height = card.height();
                     self.box_at(dc, card.left, y, card.right, card.bottom, PANEL);
-                    let version = sanitized(prior_version_label(old.key, &old.version));
-                    let title = format!("FRACTURE  {version}");
+                    let title = format!(
+                        "FRACTURE {}",
+                        sanitized(prior_version_label(old.key, &old.version))
+                    );
                     let path = old
                         .path
                         .as_ref()
                         .map(|p| sanitized(&p.to_string_lossy()))
-                        .unwrap_or_else(|| self.t("Путь неизвестен", "Path unknown").to_owned());
-                    if card.is_grid() {
-                        let title_bottom = if height <= 30 {
-                            card.bottom - 1
-                        } else {
-                            y + 21
-                        };
-                        self.label(
-                            dc,
-                            self.ui.bold,
-                            &title,
-                            card.left + 14,
-                            y + 1,
-                            card.left + 197,
-                            title_bottom,
-                            WHITE,
-                            DT_SINGLELINE | DT_END_ELLIPSIS | DT_VCENTER,
-                        );
-                        self.label(
-                            dc,
-                            self.ui.small,
-                            self.t("Сохранена", "Kept"),
-                            card.left + 199,
-                            y + 1,
-                            card.right - 10,
-                            title_bottom,
-                            WHITE,
-                            DT_SINGLELINE | DT_RIGHT | DT_VCENTER,
-                        );
-                        if height > 30 {
-                            self.label(
-                                dc,
-                                self.ui.small,
-                                &path,
-                                card.left + 14,
-                                y + 21,
-                                card.right - 10,
-                                card.bottom - 1,
-                                DIM,
-                                DT_SINGLELINE | DT_PATH_ELLIPSIS | DT_VCENTER,
-                            );
-                        }
-                        continue;
-                    }
-                    if height <= 30 {
-                        self.label(
-                            dc,
-                            self.ui.bold,
-                            &title,
-                            261,
-                            y + 2,
-                            438,
-                            y + height - 2,
-                            WHITE,
-                            DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS,
-                        );
-                        self.label(
-                            dc,
-                            self.ui.small,
-                            &path,
-                            446,
-                            y + 2,
-                            742,
-                            y + height - 2,
-                            DIM,
-                            DT_SINGLELINE | DT_VCENTER | DT_PATH_ELLIPSIS,
-                        );
-                        self.label(
-                            dc,
-                            self.ui.small,
-                            self.t("Сохранена", "Kept"),
-                            750,
-                            y + 2,
-                            861,
-                            y + height - 2,
-                            WHITE,
-                            DT_SINGLELINE | DT_RIGHT | DT_VCENTER,
-                        );
-                        continue;
-                    }
+                        .unwrap_or_else(|| self.t("Путь неизвестен", "Path unknown").into());
                     self.label(
                         dc,
-                        if height < 40 {
-                            self.ui.small
-                        } else {
-                            self.ui.bold
-                        },
+                        self.ui.bold,
                         &title,
                         261,
-                        y + if height < 40 { 1 } else { 2 },
-                        474,
-                        y + if height < 40 { 18 } else { 21 },
+                        y + 3,
+                        463,
+                        y + 24,
                         WHITE,
                         DT_SINGLELINE | DT_END_ELLIPSIS,
                     );
@@ -1452,15 +1368,13 @@ impl Wizard {
                         self.ui.small,
                         if old.removable() {
                             self.t("Проверено", "Verified")
-                        } else if prior_registration_is_protected(old.key) {
-                            self.t("Сохранена · отдельная версия", "Kept · separate release")
                         } else {
-                            self.t("Не подтверждено · сохранено", "Not verified · kept")
+                            self.t("Сохранить", "Keep")
                         },
-                        486,
-                        y + if height < 40 { 1 } else { 4 },
-                        if old.removable() { 596 } else { 861 },
-                        y + if height < 40 { 18 } else { 21 },
+                        470,
+                        y + 4,
+                        595,
+                        y + 24,
                         DIM,
                         DT_SINGLELINE | DT_END_ELLIPSIS,
                     );
@@ -1469,20 +1383,14 @@ impl Wizard {
                         self.ui.small,
                         &path,
                         261,
-                        y + if height < 40 { 18 } else { 21 },
-                        if old.removable() { 594 } else { 861 },
-                        y + height - 1,
+                        y + 24,
+                        595,
+                        card.bottom - 1,
                         DIM,
-                        DT_SINGLELINE | DT_VCENTER | DT_PATH_ELLIPSIS,
+                        DT_SINGLELINE | DT_PATH_ELLIPSIS | DT_VCENTER,
                     );
                 }
-                self.label(dc,self.ui.small,if self.old.iter().any(|o|prior_registration_is_protected(o.key)){
-                    if self.old.len() >= 9 {
-                        self.t("0.4–0.6.1 сохранены для отката. Пути сохранённых версий скрыты в компактном списке.","0.4–0.6.1 kept for rollback. Paths of protected releases omitted in compact view.")
-                    } else {
-                        self.t("Найденные версии 0.4–0.6.1 сохранены для отката. При необходимости удали их вручную через «Приложения» Windows.","Detected versions 0.4–0.6.1 are kept for rollback. If needed, remove their own entries through Windows Apps.")
-                    }
-                }else{self.t("Старые версии сохраняются, если их не выбрать. Личные данные не удаляются.","Previous versions remain unless selected. Personal data is not removed.")},248,492,865,529,DIM,DT_WORDBREAK);
+                self.label(dc,self.ui.small,self.t("Отметь проверенные версии для удаления после новой установки. Изменённые файлы, отчёты и настройки остаются.","Select verified releases for cleanup after the new installation. Modified files, reports and settings are kept."),248,492,865,529,DIM,DT_WORDBREAK);
             }
             Page::Review => {
                 self.box_at(dc, 245, 187, 871, 422, PANEL);
@@ -1871,7 +1779,8 @@ impl Wizard {
                 Ok(old) => {
                     self.old = old;
                     self.old_rx = None;
-                    self.remove = [false; 12];
+                    self.remove = [false; PREVIOUS_KEYS.len()];
+                    self.old_page = 0;
                     self.layout();
                 }
                 Err(mpsc::TryRecvError::Disconnected) => {
@@ -1954,26 +1863,19 @@ impl Wizard {
             }
             DESKTOP if self.page == Page::Options => self.desktop = !self.desktop,
             START if self.page == Page::Options => self.start = !self.start,
-            OLD1 | OLD2 | OLD3 | OLD4 | OLD5 | OLD6 | OLD7 | OLD8 | OLD9 | OLD10 | OLD11
-            | OLD12
-                if self.page == Page::Options =>
-            {
-                let i = match id {
-                    OLD1 => 0,
-                    OLD2 => 1,
-                    OLD3 => 2,
-                    OLD4 => 3,
-                    OLD5 => 4,
-                    OLD6 => 5,
-                    OLD7 => 6,
-                    OLD8 => 7,
-                    OLD9 => 8,
-                    OLD10 => 9,
-                    OLD11 => 10,
-                    _ => 11,
-                };
-                if self.old.get(i).is_some_and(Old::removable) {
-                    self.remove[i] = !self.remove[i];
+            OLD_PREV if self.page == Page::Options => {
+                self.old_page = self.old_page.saturating_sub(1)
+            }
+            OLD_NEXT if self.page == Page::Options => {
+                if self.old_page + 1 < prior_page_count(self.old.len()) {
+                    self.old_page += 1;
+                }
+            }
+            OLD1 | OLD2 | OLD3 | OLD4 if self.page == Page::Options => {
+                if let Some(i) = self.old_index(id) {
+                    if self.old.get(i).is_some_and(Old::removable) {
+                        self.remove[i] = !self.remove[i];
+                    }
                 }
             }
             BACK => {

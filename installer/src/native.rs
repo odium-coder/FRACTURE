@@ -28,8 +28,8 @@ use windows::{
 use windows_sys::{
     Win32::{
         Foundation::{
-            CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS, HANDLE, HWND,
-            INVALID_HANDLE_VALUE, LocalFree,
+            CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_HANDLE_EOF, ERROR_PATH_NOT_FOUND,
+            ERROR_SUCCESS, HANDLE, HWND, INVALID_HANDLE_VALUE, LocalFree,
         },
         Security::{
             Authorization::{GetSecurityInfo, SE_FILE_OBJECT},
@@ -37,9 +37,10 @@ use windows_sys::{
         },
         Storage::FileSystem::{
             BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_FLAG_BACKUP_SEMANTICS,
-            FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_READ,
-            GetDiskFreeSpaceExW, GetDriveTypeW, GetFileInformationByHandle, OPEN_EXISTING,
-            READ_CONTROL,
+            FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FindClose,
+            FindFirstStreamW, FindNextStreamW, FindStreamInfoStandard, GetDiskFreeSpaceExW,
+            GetDriveTypeW, GetFileInformationByHandle, OPEN_EXISTING, READ_CONTROL,
+            WIN32_FIND_STREAM_DATA,
         },
         System::{
             Com::CoTaskMemFree,
@@ -292,6 +293,65 @@ fn private_directory(h: HANDLE) -> io::Result<()> {
     }
     Ok(())
 }
+pub fn verify_single_link_handle(f: &fs::File) -> io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    if unsafe { GetFileInformationByHandle(f.as_raw_handle().cast(), &mut info) } == 0
+        || info.nNumberOfLinks != 1
+        || info.dwFileAttributes & (0x400 | 0x10) != 0
+    {
+        return Err(err(
+            "Application file has a hard link, reparse point, or unverified identity",
+        ));
+    }
+    Ok(())
+}
+/// Check the exact named stream inventory while the caller holds an opened
+/// regular-file read handle denying write/delete. Refuse unsupported APIs,
+/// unknown streams, or nonstandard zone data rather than remove user data.
+pub fn verify_known_streams(p: &Path) -> io::Result<()> {
+    let mut data: WIN32_FIND_STREAM_DATA = unsafe { std::mem::zeroed() };
+    let h = unsafe {
+        FindFirstStreamW(
+            wide(p).as_ptr(),
+            FindStreamInfoStandard,
+            (&mut data as *mut WIN32_FIND_STREAM_DATA).cast(),
+            0,
+        )
+    };
+    if h == INVALID_HANDLE_VALUE {
+        return Err(err("File stream inventory cannot be verified"));
+    }
+    let checked = (|| {
+        let mut streams = Vec::new();
+        loop {
+            if streams.len() >= 2 {
+                return Err(err("Unexpected application file streams"));
+            }
+            let name = os_wide(&data.cStreamName)
+                .into_string()
+                .map_err(|_| err("Invalid stream name"))?;
+            streams.push((name, data.StreamSize));
+            if unsafe { FindNextStreamW(h, (&mut data as *mut WIN32_FIND_STREAM_DATA).cast()) } == 0
+            {
+                if io::Error::last_os_error().raw_os_error() != Some(ERROR_HANDLE_EOF as i32) {
+                    return Err(err("File stream inventory could not be completed"));
+                }
+                break;
+            }
+        }
+        if !core::known_owned_streams(&streams) {
+            return Err(err(
+                "Unknown application file alternate data stream; retained",
+            ));
+        }
+        Ok(())
+    })();
+    if unsafe { FindClose(h) } == 0 {
+        return Err(err("File stream inventory handle could not be closed"));
+    }
+    checked
+}
 struct Pins {
     _held: Vec<Handle>,
 }
@@ -413,7 +473,7 @@ fn preflight_parent(target: &Path) -> io::Result<PathBuf> {
 }
 fn current_destination(p: &Path) -> io::Result<()> {
     if !p.to_str().is_some_and(core::valid_install_destination) {
-        return Err(err("Choose a new separate FRACTURE-v062 folder"));
+        return Err(err("Choose a new separate FRACTURE-v0625 folder"));
     }
     local_tree(p)?;
     preflight_parent(p)?;
@@ -525,7 +585,7 @@ fn register(target: &Path, installed_bytes: u64) -> io::Result<()> {
         unsafe {
             RegCloseKey(h);
         }
-        return Err(err("FRACTURE v0.6.2 is already registered"));
+        return Err(err("FRACTURE v0.6.2.5 BugFix is already registered"));
     }
     let write = |name: &str, value: &str| -> io::Result<()> {
         let n = wide(name);
@@ -611,10 +671,12 @@ pub struct Old {
     pub version: String,
     pub path: Option<PathBuf>,
     pub owned: Option<Vec<Owned>>,
+    pub desktop: bool,
+    pub start: bool,
 }
 impl Old {
     pub fn removable(&self) -> bool {
-        core::legacy_removal_allowed(self.key, &self.version)
+        core::previous_release_supported(self.key, &self.version)
             && self.path.is_some()
             && self.owned.is_some()
     }
@@ -644,8 +706,8 @@ fn legacy_hashes(version: &str) -> Option<(&'static str, &'static str, &'static 
         _ => None,
     }
 }
-fn old_files(path: &Path, key: &str, version: &str) -> io::Result<Vec<Owned>> {
-    if !core::legacy_removal_allowed(key, version)
+fn old_files(path: &Path, key: &str, version: &str) -> io::Result<(Vec<Owned>, bool, bool)> {
+    if !core::previous_release_supported(key, version)
         || !path
             .to_str()
             .is_some_and(|s| core::valid_previous_destination(s, key))
@@ -666,12 +728,18 @@ fn old_files(path: &Path, key: &str, version: &str) -> io::Result<Vec<Owned>> {
             "Previous registration aliases an unsupported directory",
         ));
     }
-    let (app, doc, uninstall) =
-        legacy_hashes(version).ok_or_else(|| err("Unrecognized FRACTURE version"))?;
     let marker = core::read_bounded(&path.join("installed-language.txt"))?;
     if !matches!(marker.as_slice(), b"ru" | b"en") {
         return Err(err("Unrecognized installation marker"));
     }
+    if !core::legacy_removal_allowed(key, version) {
+        let json = core::read_bounded(&path.join("installation.json"))?;
+        let (files, desktop, start) = core::verified_prior_manifest(key, version, &marker, &json)?;
+        core::verify_set(path, &files)?;
+        return Ok((files, desktop, start));
+    }
+    let (app, doc, uninstall) =
+        legacy_hashes(version).ok_or_else(|| err("Unrecognized FRACTURE version"))?;
     let mut files = [
         ("FRACTURE.exe", app),
         ("README.md", doc),
@@ -689,7 +757,23 @@ fn old_files(path: &Path, key: &str, version: &str) -> io::Result<Vec<Owned>> {
     .collect::<Vec<_>>();
     files.push(Owned::of("installed-language.txt", &marker));
     core::verify_set(path, &files)?;
-    Ok(files)
+    Ok((files, true, true))
+}
+fn old_registration_matches(key: &str, version: &str, path: &Path) -> bool {
+    let Some(location) = path.to_str() else {
+        return false;
+    };
+    let Some(display) = core::prior_display_name(key, version) else {
+        return false;
+    };
+    let Some(command) = core::prior_uninstall_command(key, version, location) else {
+        return false;
+    };
+    expect_reg(key, "DisplayName", &display)
+        && expect_reg(key, "DisplayVersion", version)
+        && expect_reg(key, "Publisher", "Odium")
+        && expect_reg(key, "UninstallString", &command)
+        && (key == LEGACY_KEY || expect_reg(key, "InstallLocation", location))
 }
 fn detect_one(key: &'static str) -> Option<Old> {
     // A partial/inaccessible old registration is still shown and preserved, never ignored
@@ -697,7 +781,6 @@ fn detect_one(key: &'static str) -> Option<Old> {
     if matches!(registry_exists(key), Ok(false)) {
         return None;
     }
-    let display = reg(key, "DisplayName").ok().flatten().unwrap_or_default();
     let version = reg(key, "DisplayVersion")
         .ok()
         .flatten()
@@ -712,27 +795,23 @@ fn detect_one(key: &'static str) -> Option<Old> {
             .flatten()
             .map(PathBuf::from)
     };
-    let owned = path.as_ref().and_then(|p| {
-        if !core::legacy_removal_allowed(key, &version) {
-            return None; // Protected modern releases are read-only registrations.
-        }
-        if !display.starts_with("FRACTURE")
-            || !expect_reg(key, "Publisher", "Odium")
-            || !expect_reg(
-                key,
-                "UninstallString",
-                &format!("\"{}\" ", p.join("Uninstall.exe").display()).trim_end(),
-            )
-        {
+    let verified = path.as_ref().and_then(|p| {
+        if !old_registration_matches(key, &version, p) {
             return None;
         }
         old_files(p, key, &version).ok()
     });
+    let (owned, desktop, start) = match verified {
+        Some((files, desktop, start)) => (Some(files), desktop, start),
+        None => (None, false, false),
+    };
     Some(Old {
         key,
         version,
         path,
         owned,
+        desktop,
+        start,
     })
 }
 pub fn old_installations() -> Vec<Old> {
@@ -786,7 +865,7 @@ pub fn pick_folder(hwnd: HWND) -> Option<PathBuf> {
 pub fn check_destination(path: &Path) -> io::Result<()> {
     if def_registration()? {
         return Err(err(
-            "FRACTURE v0.6.2 is already registered; remove it through Windows Apps first",
+            "FRACTURE v0.6.2.5 BugFix is already registered; remove it through Windows Apps first",
         ));
     }
     if pending_journal()?.is_some() {
@@ -829,7 +908,7 @@ fn create_shortcut(folder: &Path, exe: &Path) -> io::Result<PathBuf> {
     let dest = folder.join(SHORTCUT);
     require_missing_link(&dest)?;
     let stage = tempfile::Builder::new()
-        .prefix(".fracture-v062-link-")
+        .prefix(".fracture-v0625-link-")
         .tempdir_in(folder)?
         .keep();
     let linkpath = stage.join("new.lnk");
@@ -868,9 +947,9 @@ fn remove_matching_link(folder: &Path, name: &str, exe: &Path) -> io::Result<()>
     fs::remove_file(p)
 }
 fn remove_old(old: &Old) -> io::Result<()> {
-    // v0.4 through v0.6.1 are deliberately read-only in this release. No previous native executable
-    // is launched; only opt-in exact-file removal of independently known v0.1–v0.3.
-    if !core::legacy_removal_allowed(old.key, &old.version) || !old.removable() {
+    // Explicitly selected only; trusted known release bytes and registration are
+    // verified again before any mutation. Never invoke old Uninstall.exe.
+    if !old.removable() {
         return Err(err("This previous release is preserved"));
     }
     let actual = detect_one(old.key).ok_or_else(|| err("Previous registration changed"))?;
@@ -882,28 +961,43 @@ fn remove_old(old: &Old) -> io::Result<()> {
         .owned
         .as_ref()
         .ok_or_else(|| err("Previous files cannot be verified"))?;
-    if !old.path.as_ref().is_some_and(|p| eq(p, path)) || actual.version != old.version {
-        return Err(err("Previous version changed"));
+    if old.path.as_ref() != Some(path)
+        || actual.version != old.version
+        || old.owned.as_ref() != Some(files)
+        || actual.desktop != old.desktop
+        || actual.start != old.start
+    {
+        return Err(err("Previous version changed since selection"));
     }
     let parent = path
         .parent()
         .ok_or_else(|| err("Unknown old installation parent"))?;
     let _parent_pins = pin_tree(parent, true, false)?;
     let _old_pins = pin_tree(path, true, false)?;
+    if !old_registration_matches(old.key, &actual.version, path) {
+        return Err(err("Previous registration changed before cleanup"));
+    }
     let mut removal = Removal::begin(path, files)?;
+    if !old_registration_matches(old.key, &actual.version, path) {
+        removal.restore()?;
+        return Err(err("Previous registration changed while staging"));
+    }
     if let Err(e) = delete_key(old.key) {
         removal.restore()?;
         return Err(e);
     }
-    let name = if old.key == LEGACY_KEY {
-        "FRACTURE.lnk"
-    } else {
-        "FRACTURE v0.3.lnk"
-    };
+    let name = core::prior_shortcut_name(old.key, &old.version)
+        .ok_or_else(|| err("Previous shortcut identity unknown"))?;
     let mut retained = false;
-    for k in [&FOLDERID_Desktop, &FOLDERID_Programs] {
+    for (wanted, k) in [
+        (actual.desktop, &FOLDERID_Desktop),
+        (actual.start, &FOLDERID_Programs),
+    ] {
+        if !wanted {
+            continue;
+        }
         if let Ok(folder) = known(k) {
-            retained |= remove_matching_link(&folder, name, &path.join("FRACTURE.exe")).is_err();
+            retained |= remove_matching_link(&folder, &name, &path.join("FRACTURE.exe")).is_err();
         } else {
             retained = true;
         }
@@ -911,7 +1005,7 @@ fn remove_old(old: &Old) -> io::Result<()> {
     removal.finish()?;
     if retained {
         return Err(err(
-            "Previous application files removed; shortcut retained for review",
+            "Previous program files removed; shortcut retained for review",
         ));
     }
     Ok(())
@@ -1004,7 +1098,7 @@ fn write_log(lines: &[String]) -> Option<PathBuf> {
     let folder = known(&FOLDERID_LocalAppData).ok()?;
     let _pins = pin_tree(&folder, true, false).ok()?;
     let mut log = tempfile::Builder::new()
-        .prefix("FRACTURE-v062-setup-")
+        .prefix("FRACTURE-v0625-setup-")
         .suffix(".log")
         .tempfile_in(folder)
         .ok()?;
@@ -1023,7 +1117,7 @@ pub fn install(
     progress(12, "verified");
     if def_registration()? {
         return Err(err(
-            "FRACTURE v0.6.2 is already registered. Uninstall it through Windows Apps first.",
+            "FRACTURE v0.6.2.5 BugFix is already registered. Uninstall it through Windows Apps first.",
         ));
     }
     current_destination(&o.target)?;
@@ -1170,7 +1264,7 @@ pub fn install(
 
 pub fn validate_uninstall(path: &Path) -> io::Result<(Manifest, Vec<Owned>)> {
     if !path.to_str().is_some_and(core::valid_install_destination) {
-        return Err(err("Not a dedicated FRACTURE-v062 folder"));
+        return Err(err("Not a dedicated FRACTURE-v0625 folder"));
     }
     local_tree(path)?;
     let parent = path
@@ -1199,7 +1293,9 @@ pub fn validate_uninstall(path: &Path) -> io::Result<(Manifest, Vec<Owned>)> {
         || !expect_reg(THIS_KEY, "Publisher", "Odium")
         || !expect_reg(THIS_KEY, "UninstallString", &command)
     {
-        return Err(err("Not a registered FRACTURE v0.6.2 installation"));
+        return Err(err(
+            "Not a registered FRACTURE v0.6.2.5 BugFix installation",
+        ));
     }
     let json = core::read_bounded(&path.join("installation.json"))?;
     let manifest: Manifest = serde_json::from_slice(&json).map_err(io::Error::other)?;

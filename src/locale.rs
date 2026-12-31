@@ -2380,7 +2380,7 @@ fn report_preamble(l: Lang, r: &Report) -> String {
     format!(
         "{}\nFRACTURE {}\n{}: {reference}\n{}: {time}\n{}: {name}\n{}: {} {}\n{}\n\n",
         t("ОТЧЁТ ОБ АНАЛИЗЕ ФАЙЛА", "FILE ANALYSIS REPORT"),
-        env!("CARGO_PKG_VERSION"),
+        "0.6.2.5 BugFix",
         t("Локальный идентификатор отчёта", "Local report reference"),
         t("Дата и время анализа (UTC)", "Analysis date and time (UTC)"),
         t("Объект исследования", "Analyzed file"),

@@ -2,6 +2,7 @@
 mod core;
 #[cfg(windows)]
 mod native;
+mod prior_releases;
 #[cfg(windows)]
 mod ui;
 fn main() {

@@ -2023,7 +2023,7 @@ impl App {
             draw(
                 hdc,
                 self.ui.small,
-                concat!("v", env!("CARGO_PKG_VERSION")),
+                concat!("v", "0.6.2.5 BugFix"),
                 self.r(17, h - 47, g.sidebar - 12, h - 26),
                 DIM,
                 DT_SINGLELINE | DT_VCENTER,

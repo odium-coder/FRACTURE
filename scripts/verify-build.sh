@@ -29,7 +29,12 @@ export FRACTURE_APP_SHA256="$(sha256sum "$APP" | cut -d' ' -f1)"
 (
  cd installer
  export CARGO_TARGET_DIR="$ROOT/installer/target"
- cargo test --offline --locked --all-targets -- --test-threads=1 2>&1 | tee "$QA/setup.log"
+ # Release verification needs a developer-prepared fixture of the exact prior
+ # release (the fixture is not distributed as part of the source).
+ if [[ -z "${FRACTURE_PRIOR_FIXTURE:-}" || ! -d "$FRACTURE_PRIOR_FIXTURE" ]]; then
+     echo "FRACTURE_PRIOR_FIXTURE must point to the verified v0.6.2 payload fixture" >&2; exit 2
+ fi
+ cargo test --offline --locked --all-targets -- --test-threads=1 --include-ignored 2>&1 | tee "$QA/setup.log"
  # Prove the build script rejects an incorrect app digest, rather than
  # treating any build failure as a successful test.
  if FRACTURE_APP_SHA256="$(printf '%064d' 0)" cargo check --offline --locked --target x86_64-pc-windows-gnu >"$QA/bad-digest.log" 2>&1; then
