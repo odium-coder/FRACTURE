@@ -1,0 +1,24 @@
+{
+  "app_tests_passed": 55,
+  "setup_tests_passed": 19,
+  "research_model_tests_passed": 16,
+  "cli_cases_passed": 432,
+  "synthetic_32MiB_seconds": 0.28,
+  "sample_execution": false,
+  "exact_256MiB_limit_verified": true,
+  "note": "Native Linux CLI only; Windows verification separate.",
+  "benign_cli_exact_hashes": true,
+  "report_no_overwrite": true,
+  "native_windows_tested": false,
+  "dynamic_execution_enabled": false,
+  "incorrect_setup_digest_rejected": true,
+  "source_fingerprint_sha256": "b08a1ca215df248087fcf4b2c7d85ade710b4aa21ff23c82c64138102d9cbee9",
+  "toolchain": {
+    "cargo": "cargo 1.101.0 (6b5fa4792 2026-12-16)",
+    "rustc": "rustc 1.101.0 (4fe83d837 2026-12-22)\nbinary: rustc\ncommit-hash: 4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25\ncommit-date: 2026-12-22\nhost: x86_64-unknown-linux-gnu\nrelease: 1.101.0\nLLVM version: 23.1.8",
+    "linker": "x86_64-w64-mingw32-gcc-posix (GCC) 14-posix",
+    "windres": "GNU windres (GNU Binutils) 2.44"
+  },
+  "app_sha256": "31124687db1b0a309fdc9c26894d234d9c43c1520613a34e4d5c66a28567c2b1",
+  "setup_sha256": "9fc0325552335d2b0d2eabe43247b07b231a95832d82b6405fe2c929d93ff01d"
+}

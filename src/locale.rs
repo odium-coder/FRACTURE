@@ -1,0 +1,3018 @@
+use crate::analysis::{
+    EntryStatus, ExtensionStatus, FilenameObservation, Kind, KnownSampleId, OverlayMagic, PeNote,
+    PeProblem, Report, TableState, ZipEntryKind, ZipStatus, known_sample_id,
+};
+use crate::reputation::{Category, Reputation, Source, TimestampStatus};
+use std::fmt::Write;
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Lang {
+    Ru,
+    #[default]
+    En,
+}
+impl Lang {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim() {
+            "ru" => Some(Self::Ru),
+            "en" => Some(Self::En),
+            _ => None,
+        }
+    }
+    pub fn code(self) -> &'static str {
+        self.t("ru", "en")
+    }
+    pub fn t<'a>(self, ru: &'a str, en: &'a str) -> &'a str {
+        match self {
+            Self::Ru => ru,
+            Self::En => en,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Defender {
+    NotRun,
+    Unavailable,
+    NoAlert,
+    AlertOrFailure,
+    Error,
+    TimedOut,
+    CleanupFailed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Clam {
+    NotRun,
+    Unavailable,
+    NoAlert,
+    Detected,
+    Error,
+    TimedOut,
+    CleanupFailed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Eset {
+    NotRun,
+    Unavailable,
+    NoAlert,
+    Detected,
+    Incomplete,
+    Error,
+    TimedOut,
+    CleanupFailed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DrWeb {
+    NotRun,
+    Unavailable,
+    NoAlert,
+    Detected,
+    Incomplete,
+    Error,
+    TimedOut,
+    CleanupFailed,
+}
+
+fn entropy_label(value: u16) -> String {
+    format!("{}.{:02}", value / 100, value % 100)
+}
+/// UTC conversion of a bounded Unix timestamp; no timezone libraries or locale
+/// assumptions. Reject dates above 9999 rather than unbounded looping.
+fn utc_timestamp(unix: u64) -> Option<String> {
+    if unix > 253_402_300_799 {
+        return None;
+    }
+    let days = unix / 86_400;
+    let rem = unix % 86_400;
+    let mut left = days;
+    let mut year = 1970u32;
+    let leap = |y: u32| y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+    loop {
+        let n = if leap(year) { 366 } else { 365 };
+        if left < n {
+            break;
+        }
+        left -= n;
+        year += 1;
+    }
+    let months = [
+        31,
+        if leap(year) { 29 } else { 28 },
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ];
+    let mut month = 1;
+    for n in months {
+        if left < n {
+            break;
+        }
+        left -= n;
+        month += 1;
+    }
+    Some(format!(
+        "{year:04}-{month:02}-{:02} {:02}:{:02}:{:02} UTC",
+        left + 1,
+        rem / 3600,
+        (rem / 60) % 60,
+        rem % 60
+    ))
+}
+
+/// Priority is evidence strength, not a made-up risk percentage.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EvidenceLevel {
+    KnownSample,
+    LocalDetection,
+    LocalAlert,
+    HistoricalMalicious,
+    HistoricalSuspicious,
+    StaticIndicators,
+    Incomplete,
+    NoAlerts,
+    Insufficient,
+}
+impl EvidenceLevel {
+    pub fn headline(self, l: Lang) -> &'static str {
+        match self {
+            Self::KnownSample => l.t(
+                "Высокая степень риска: точное совпадение SHA-256 с известным вредоносным образцом",
+                "High risk: exact SHA-256 match to a known malicious sample",
+            ),
+            Self::LocalDetection => l.t(
+                "Высокая степень риска: локальный антивирус сообщил об обнаружении",
+                "High risk: local antivirus reported a detection",
+            ),
+            Self::LocalAlert => l.t(
+                "Неопределённый результат: предупреждение или ошибка проверки",
+                "Inconclusive result: scanner alert or failure",
+            ),
+            Self::HistoricalMalicious => l.t(
+                "Исторические данные: внешние движки сообщили об обнаружениях",
+                "Historical evidence: external engines reported detections",
+            ),
+            Self::HistoricalSuspicious => l.t(
+                "Исторические данные: подозрительные результаты",
+                "Historical evidence: suspicious results",
+            ),
+            Self::StaticIndicators => l.t(
+                "Статические наблюдения: вредоносность не подтверждена",
+                "Static observations: maliciousness not established",
+            ),
+            Self::Incomplete => l.t(
+                "Проверка не завершена: результат не подтверждён",
+                "Incomplete scan: result unconfirmed",
+            ),
+            Self::NoAlerts => l.t(
+                "В доступных результатах обнаружения не зарегистрированы",
+                "No detections reported in available results",
+            ),
+            Self::Insufficient => l.t(
+                "Недостаточно данных для вывода о безопасности",
+                "Insufficient evidence for a safety assessment",
+            ),
+        }
+    }
+}
+fn matching_reputation<'a>(r: &Report, rep: Option<&'a Reputation>) -> Option<&'a Reputation> {
+    rep.filter(|p| {
+        crate::reputation::is_sha256(&r.sha256) && p.sha256.eq_ignore_ascii_case(&r.sha256)
+    })
+}
+fn has_structural_findings(r: &Report) -> bool {
+    r.extension_status == ExtensionStatus::Mismatch
+        || r.filename_observations.iter().any(|n| {
+            matches!(
+                n,
+                FilenameObservation::DoubleExtension | FilenameObservation::HiddenFormatting
+            )
+        })
+        || r.pe_problem.is_some()
+        || r.pe.as_ref().is_some_and(|p| {
+            !p.notes.is_empty()
+                || matches!(
+                    p.certificate_state,
+                    TableState::Malformed | TableState::ReadError
+                )
+                || matches!(
+                    p.import_state,
+                    TableState::Malformed | TableState::ReadError
+                )
+        })
+        || r.zip_inventory.as_ref().is_some_and(|z| {
+            z.unsafe_paths > 0
+                || z.links_or_special > 0
+                || z.executable_suffixes > 0
+                || z.encrypted_entries > 0
+                || z.status != ZipStatus::Complete
+        })
+}
+/// Parsing limits are coverage gaps, not structural anomalies or malware evidence.
+/// Keep them visible even when a higher-priority AV result determines the assessment.
+fn pe_metadata_limit_findings(l: Lang, r: &Report) -> String {
+    let Some(pe) = &r.pe else {
+        return String::new();
+    };
+    let t = |ru, en| l.t(ru, en);
+    let mut gaps = Vec::new();
+    for (label, state) in [
+        (
+            t("таблица сертификата", "certificate table"),
+            pe.certificate_state,
+        ),
+        (t("импорт библиотек", "library imports"), pe.import_state),
+    ] {
+        let reason = match state {
+            TableState::OutsidePrefix => t("вне проверенного диапазона", "outside inspected range"),
+            TableState::LimitReached => t("достигнут предел разбора", "parsing limit reached"),
+            _ => continue,
+        };
+        gaps.push(format!("{label} — {reason}"));
+    }
+    if gaps.is_empty() {
+        return String::new();
+    }
+    format!(
+        "{}: {}. {}\n",
+        t("Неполные метаданные PE", "Incomplete PE metadata"),
+        gaps.join("; "),
+        t(
+            "Это ограничение глубины анализа, а не обнаружение вредоносности.",
+            "This is an analysis coverage limitation, not a malware detection."
+        )
+    )
+}
+pub fn assessment_level(
+    r: &Report,
+    rep: Option<&Reputation>,
+    d: Defender,
+    c: Clam,
+    e: Eset,
+    w: DrWeb,
+) -> EvidenceLevel {
+    let rep = matching_reputation(r, rep);
+    if known_sample_id(&r.sha256).is_some() {
+        EvidenceLevel::KnownSample
+    } else if e == Eset::Detected || w == DrWeb::Detected {
+        EvidenceLevel::LocalDetection
+    } else if d == Defender::AlertOrFailure || c == Clam::Detected {
+        EvidenceLevel::LocalAlert
+    } else if rep.is_some_and(|p| p.engines.iter().any(|e| e.category == Category::Malicious)) {
+        EvidenceLevel::HistoricalMalicious
+    } else if rep.is_some_and(|p| p.engines.iter().any(|e| e.category == Category::Suspicious)) {
+        EvidenceLevel::HistoricalSuspicious
+    } else if matches!(
+        d,
+        Defender::Error | Defender::TimedOut | Defender::CleanupFailed
+    ) || matches!(c, Clam::Error | Clam::TimedOut | Clam::CleanupFailed)
+        || matches!(
+            e,
+            Eset::Incomplete | Eset::Error | Eset::TimedOut | Eset::CleanupFailed
+        )
+        || matches!(
+            w,
+            DrWeb::Incomplete | DrWeb::Error | DrWeb::TimedOut | DrWeb::CleanupFailed
+        )
+    {
+        EvidenceLevel::Incomplete
+    } else if !r.indicators.is_empty() || has_structural_findings(r) {
+        EvidenceLevel::StaticIndicators
+    } else if matches!(d, Defender::NoAlert)
+        || matches!(c, Clam::NoAlert)
+        || matches!(e, Eset::NoAlert)
+        || matches!(w, DrWeb::NoAlert)
+        || rep.is_some_and(|p| {
+            p.engines
+                .iter()
+                .any(|e| matches!(e.category, Category::Undetected | Category::Harmless))
+        })
+    {
+        EvidenceLevel::NoAlerts
+    } else {
+        EvidenceLevel::Insufficient
+    }
+}
+fn render_summary(
+    l: Lang,
+    r: &Report,
+    rep: Option<&Reputation>,
+    d: Defender,
+    c: Clam,
+    e: Eset,
+    w: DrWeb,
+) -> String {
+    let t = |ru, en| l.t(ru, en);
+    let mut s = String::new();
+    let level = assessment_level(r, rep, d, c, e, w);
+    let _ = writeln!(s, "{}\n{}", t("ОЦЕНКА", "ASSESSMENT"), level.headline(l));
+    let _ = writeln!(
+        s,
+        "{}",
+        match level {
+            EvidenceLevel::KnownSample => t(
+                "SHA-256 совпал с конкретной записью локальной базы. Это не совпадение по названию или строкам.",
+                "SHA-256 matches a specific local record, not a filename or string heuristic."
+            ),
+            EvidenceLevel::LocalDetection => t(
+                "Локальный антивирус сообщил обнаружение (ESET либо Dr.Web). Подтверждённое наименование семейства FRACTURE не получено; для уточнения требуется журнал соответствующего движка.",
+                "A local antivirus (ESET or Dr.Web) returned a detection code. FRACTURE has no confirmed family name; identification requires the corresponding engine log."
+            ),
+            EvidenceLevel::LocalAlert => t(
+                "Defender или ClamAV вернул предупреждение, которое может означать обнаружение, сбой либо лимит проверки. Это не идентификация семейства.",
+                "Defender or ClamAV returned an alert that can also indicate scan failure or a limit. It is not a family identification."
+            ),
+            EvidenceLevel::HistoricalMalicious => t(
+                "Во внешнем отчёте ровно для этого SHA есть отметки malicious. Это история движков, а не новый запуск антивируса.",
+                "The external report for this exact SHA has malicious entries. These are historical engine labels, not fresh AV results."
+            ),
+            EvidenceLevel::HistoricalSuspicious => t(
+                "Во внешнем отчёте ровно для этого SHA есть предупреждения suspicious, которые не равны доказанному обнаружению.",
+                "The external report for this exact SHA includes suspicious entries; those are not confirmed detections."
+            ),
+            EvidenceLevel::StaticIndicators => t(
+                "Найдены строки или особенности структуры. Даже обычная программа может содержать такие признаки; вредоносность не доказана.",
+                "String or structural findings were observed. Ordinary software can exhibit them; maliciousness is not established."
+            ),
+            EvidenceLevel::Incomplete => t(
+                "Хотя бы одна проверка закончилась ошибкой, лимитом или не подтверждена. Отсутствие результата не равно отсутствию угроз.",
+                "At least one check failed, timed out, or is unconfirmed. Missing results do not mean no threats."
+            ),
+            EvidenceLevel::NoAlerts => t(
+                "Есть результаты без срабатывания, но не все движки обязательно запускались. Это не доказательство безопасности.",
+                "Some available results have no alerts, but not every engine necessarily ran. This does not establish safety."
+            ),
+            EvidenceLevel::Insufficient => t(
+                "Статический анализ сам по себе не подтвердил вредоносность или безопасность. Подтверждённого результата антивируса нет.",
+                "Static inspection alone established neither maliciousness nor safety. No confirmed AV result is available."
+            ),
+        }
+    );
+    if let Some(id) = known_sample_id(&r.sha256) {
+        let _ = writeln!(
+            s,
+            "\n{}: {}",
+            t("Идентификация файла", "File identity"),
+            id.label()
+        );
+        let _ = writeln!(
+            s,
+            "{}",
+            match id {
+                KnownSampleId::NacreInstaller => t(
+                    "Этот конкретный установщик Nacre ранее определён как похититель учётных данных. В ходе прежней проверки пакета отдельно обнаружен NacreVPN.exe (другой SHA-256), классифицированный как SalatStealer.",
+                    "This exact Nacre installer was previously classified as a credential stealer. Earlier package analysis separately identified NacreVPN.exe (a different SHA-256) as SalatStealer."
+                ),
+                KnownSampleId::NacreSalatStealer => t(
+                    "Эта отдельная запись NacreVPN.exe относится к ранее идентифицированному SalatStealer, семейству похитителей учётных данных.",
+                    "This distinct NacreVPN.exe record is the previously identified SalatStealer credential-stealer family."
+                ),
+                KnownSampleId::FakeClaude => t(
+                    "Этот конкретный неофициальный ClaudeApp.exe ранее определён как похититель учётных данных. В прежней проверке отдельно обнаружен его компонент llmai.exe с другим SHA-256.",
+                    "This exact unofficial ClaudeApp.exe was previously classified as a credential stealer. Earlier analysis separately identified its llmai.exe component with a different SHA-256."
+                ),
+                KnownSampleId::FakeClaudeComponent => t(
+                    "Этот конкретный llmai.exe ранее идентифицирован как компонент поддельного ClaudeApp из категории похитителей учётных данных.",
+                    "This exact llmai.exe was previously identified as a credential-stealer component of the fake ClaudeApp."
+                ),
+            }
+        );
+        let _ = writeln!(
+            s,
+            "{}",
+            t(
+                "Похититель учётных данных — вредоносная программа, предназначенная для сбора сохранённых паролей, данных входа и сессионных токенов. Это объяснение класса, а не доказательство того, что файл уже запускался или что данные были похищены.",
+                "A credential stealer is malware designed to collect stored passwords, sign-in data and session tokens. This describes the class, not proof that this file ran or that data was stolen."
+            )
+        );
+        let (detected, total) = id.historical_detection_count();
+        let _ = writeln!(
+            s,
+            "{}: {detected}/{total}. {}",
+            t(
+                "Историческая проверка VirusTotal этого SHA",
+                "Historical VirusTotal check of this SHA"
+            ),
+            t(
+                "Это ранее зафиксированные данные, не результат текущего запуска движков.",
+                "Previously recorded data, not current engine scans."
+            )
+        );
+        let _ = writeln!(
+            s,
+            "{}: https://www.virustotal.com/gui/file/{}",
+            t(
+                "Ссылка на запись (не запрашивалась автоматически)",
+                "Record link (not automatically fetched)"
+            ),
+            r.sha256
+        );
+    }
+    if let Some(p) = matching_reputation(r, rep) {
+        let red = p
+            .engines
+            .iter()
+            .filter(|e| e.category == Category::Malicious)
+            .count();
+        let amber = p
+            .engines
+            .iter()
+            .filter(|e| e.category == Category::Suspicious)
+            .count();
+        let provenance = match p.source {
+            Source::Imported => t(
+                "Подлинность импортированного JSON не проверена.",
+                "Imported JSON authenticity is unverified.",
+            ),
+            Source::VirusTotal => t("Результаты исторические.", "Results are historical."),
+        };
+        let _ = writeln!(
+            s,
+            "{}: {red} malicious, {amber} suspicious / {}. {provenance}",
+            t("Загруженный внешний отчёт", "Loaded external report"),
+            p.engines.len()
+        );
+    }
+    let _ = writeln!(
+        s,
+        "{}\n{}",
+        t("РЕКОМЕНДАЦИИ", "RECOMMENDATIONS"),
+        match level {
+            EvidenceLevel::KnownSample => t(
+                "Открытие и запуск файла не рекомендуются. Точное совпадение является достаточным основанием для ограничения запуска; дополнительная временная копия не требуется. Следует сохранять действующие средства защиты и не создавать исключения. При необходимости рекомендуется карантин средствами установленного антивируса. Автоматическое удаление выбранного файла не выполняется.",
+                "Opening or execution is not recommended. The exact match provides sufficient reason to restrict execution; no additional temporary copy is required. Existing security protection should remain active without exclusions. Quarantine through the installed antivirus is recommended if necessary. The selected file is not automatically deleted."
+            ),
+            EvidenceLevel::LocalDetection
+            | EvidenceLevel::LocalAlert
+            | EvidenceLevel::HistoricalMalicious
+            | EvidenceLevel::HistoricalSuspicious => t(
+                "До уточнения результата открытие и запуск файла не рекомендуются. Средства защиты следует сохранять активными, без исключений. Рекомендуется проверка установленным антивирусом; при обнаружении целесообразно применение карантина. Автоматическое удаление выбранного файла не выполняется.",
+                "Opening or execution is not recommended pending clarification. Security protection should remain active without exclusions. Scanning with the installed antivirus is recommended; quarantine is appropriate if a threat is detected. The selected file is not automatically deleted."
+            ),
+            _ => t(
+                "До установления происхождения запуск неизвестного файла не рекомендуется. Рекомендуется проверить источник и издателя; при необходимости выполнить отдельную проверку установленным антивирусом. FRACTURE не удостоверяет подлинность цифровой подписи и не удаляет выбранный файл автоматически.",
+                "Execution of an unknown file is not recommended until its origin is established. Verification of source and publisher and, if necessary, a separate scan by installed antivirus engines are recommended. FRACTURE does not authenticate digital signatures or automatically delete the selected file."
+            ),
+        }
+    );
+    if matches!(
+        level,
+        EvidenceLevel::KnownSample
+            | EvidenceLevel::LocalDetection
+            | EvidenceLevel::HistoricalMalicious
+    ) {
+        let _ = writeln!(
+            s,
+            "{}",
+            t(
+                "При наличии факта запуска и оснований подозревать компрометацию рекомендуется изоляция устройства от сети, полная проверка доверенным антивирусом, смена важных паролей и отзыв сессий с чистого устройства. Целесообразно обращение к администратору.",
+                "If execution has occurred and compromise is suspected, recommended measures include network isolation, a full scan with a trusted antivirus, changing important passwords and revoking sessions from a clean device, and consultation with an administrator."
+            )
+        );
+    }
+    s
+}
+/// Vendor token explanation, not an independent detection.
+fn detection_class_explanation(l: Lang, label: Option<&str>) -> &'static str {
+    let t = |ru, en| l.t(ru, en);
+    let Some(name) = label else {
+        return t(
+            "Движок не указал название угрозы; класс и действия неизвестны.",
+            "No threat name supplied; class and actions are unknown.",
+        );
+    };
+    let lower = name.to_ascii_lowercase();
+    let tokens: Vec<&str> = lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let has = |terms: &[&str]| terms.iter().any(|term| tokens.contains(term));
+    if lower.contains("salatstealer") {
+        t(
+            "Метка указывает на SalatStealer, семейство похитителей учётных данных. Название движка само по себе не подтверждает семейство или кражу.",
+            "The label points to SalatStealer, a credential-stealer family. The vendor label alone does not establish family identity or theft.",
+        )
+    } else if lower.contains("infostealer")
+        || lower.contains("stealer")
+        || has(&["pws", "psw", "credential", "password"])
+    {
+        t(
+            "Метка похожа на похитителя данных: такой класс может собирать пароли и сессионные данные. Конкретные действия не проверены.",
+            "The label suggests an information/credential stealer: this class may collect passwords and session data. Actual actions were not verified.",
+        )
+    } else if lower.contains("ransomware") || has(&["ransom", "cryptolocker"]) {
+        t(
+            "Метка похожа на шифровальщик: этот класс может блокировать файлы и требовать выкуп. Шифрование на данном устройстве не подтверждено.",
+            "The label suggests ransomware: this class may lock files and demand payment. Encryption on this device is not established.",
+        )
+    } else if lower.contains("backdoor") || has(&["rat", "remoteadmin"]) {
+        t(
+            "Метка похожа на бэкдор или троян удалённого доступа: такой класс может дать постороннему контроль. Подключение и действия не подтверждены.",
+            "The label suggests a backdoor or remote-access trojan: this class may enable unauthorized control. Connections and actions were not established.",
+        )
+    } else if lower.contains("downloader") || lower.contains("dropper") {
+        t(
+            "Метка указывает на класс загрузчика/установщика дополнительного вредоносного ПО. Наличие или запуск конкретного компонента не доказаны.",
+            "The label suggests a downloader/dropper class that may introduce other malware. A particular component or its execution was not established.",
+        )
+    } else if lower.contains("keylogger") || lower.contains("spyware") {
+        t(
+            "Метка похожа на шпионскую программу: класс может наблюдать за действиями пользователя или вводом. Фактический сбор не подтверждён.",
+            "The label suggests spyware/keylogging, a class that may monitor activity or input. Actual collection was not verified.",
+        )
+    } else if has(&["worm"]) {
+        t(
+            "Метка похожа на червя — класс самораспространяющегося вредоносного ПО. Распространение не наблюдалось.",
+            "The label suggests a worm, a malware class that can spread itself. No propagation was observed.",
+        )
+    } else if has(&["pua", "pup", "adware", "riskware", "hacktool", "unwanted"]) {
+        t(
+            "Метка похожа на нежелательное или рискованное ПО. Такие инструменты не всегда являются вредоносными; нужен контекст.",
+            "The label suggests unwanted or risky software. Such tools are not always malware; context matters.",
+        )
+    } else if has(&[
+        "heur",
+        "heuristic",
+        "generic",
+        "gen",
+        "ml",
+        "ai",
+        "agent",
+        "suspicious",
+        "malware",
+    ]) || lower.contains("heuristic")
+    {
+        t(
+            "Обобщённое или эвристическое название. Оно отражает предупреждение движка, но не объясняет точное семейство или действия.",
+            "Generic or heuristic naming reflects an engine warning but does not identify the exact family or actions.",
+        )
+    } else if lower.contains("trojan") {
+        t(
+            "Метка похожа на троян: это широкий класс вредоносного ПО, часто выдающего себя за обычную программу. Название не определяет точное поведение.",
+            "The label suggests a trojan: a broad class of malware often disguised as ordinary software. The label does not establish exact behavior.",
+        )
+    } else if has(&["virus"]) {
+        t(
+            "Метка относится к вирусному классу по терминологии движка. Способ заражения и фактические действия из строки не определяются.",
+            "The label uses the vendor's virus category. Infection method and actual actions cannot be inferred from the name.",
+        )
+    } else {
+        t(
+            "По этой метке поставщика класс достоверно не определяется. Для уточнения требуется документация движка; функциональность не установлена.",
+            "This vendor label is insufficient to reliably determine the class. Clarification requires vendor documentation; capabilities are not established.",
+        )
+    }
+}
+fn filename_findings(l: Lang, r: &Report) -> String {
+    let mut s = String::new();
+    for finding in &r.filename_observations {
+        let text=match finding {
+            FilenameObservation::ExecutableLookingSuffix=>l.t("Расширение имени относится к исполняемым, сценарным, установочным или ссылочным типам; содержимое и безопасность этим не подтверждаются.","The filename suffix is associated with executable, script, installer or link types; contents and safety are not established by it."),
+            FilenameObservation::DoubleExtension=>l.t("Обнаружено двойное расширение: перед исполняемым или сценарным суффиксом указано расширение обычного документа, изображения или архива. Это наблюдение имени, не доказательство вредоносности.","A double extension was observed: a document, image or archive suffix precedes an executable-looking suffix. This is a filename observation, not proof of maliciousness."),
+            FilenameObservation::HiddenFormatting=>l.t("Имя содержит управляющие или невидимые символы форматирования. Они исключены из отображаемого имени; фактическое расширение может быть визуально замаскировано.","The name contains control or invisible formatting characters. They are omitted from display; the actual suffix may be visually obscured."),
+        };
+        let _ = writeln!(s, "• {text}");
+    }
+    s
+}
+pub fn render_indicators(l: Lang, r: &Report) -> String {
+    let t = |ru, en| l.t(ru, en);
+    let mut s = String::new();
+    let _ = writeln!(
+        s,
+        "\n{}\n{} {}",
+        t("СТАТИЧЕСКИЕ НАБЛЮДЕНИЯ", "STATIC OBSERVATIONS"),
+        r.size,
+        t(
+            "байт проверено на ограниченный набор ASCII/UTF-16LE строк.",
+            "bytes inspected for a limited set of ASCII/UTF-16LE strings."
+        )
+    );
+    if r.indicators.is_empty() {
+        let _ = writeln!(
+            s,
+            "{}",
+            t(
+                "Совпадений по встроенным строкам нет. Это не означает, что вредоносных функций нет.",
+                "No built-in string patterns matched. This does not establish absence of malicious functions."
+            )
+        );
+    }
+    for tag in &r.indicators {
+        let desc = match *tag {
+            "network" => t(
+                "Сетевые библиотеки: найдены строки их имён. Это нормально для многих программ и не доказывает отправку данных.",
+                "Network library names: common in legitimate software; not proof of data transfer.",
+            ),
+            "process" => t(
+                "Запуск процессов: найдены соответствующие строки. Установщики тоже используют такие функции; выполнение не наблюдалось.",
+                "Process-launch strings: installers use these too; no execution was observed.",
+            ),
+            "browser" => t(
+                "Пароли/cookies/защищённые данные: найдены соответствующие термины. Это не подтверждает чтение или кражу данных.",
+                "Credential/cookie/protected-data terms: not proof that data was read or stolen.",
+            ),
+            "persistence" => t(
+                "Автозапуск/задания: найдены соответствующие строки. Они бывают у обновлений и обычных приложений; изменение системы не наблюдалось.",
+                "Autostart/task strings: also used by legitimate updates and apps; no system modification observed.",
+            ),
+            "packed" => t(
+                "Упаковка: найдены строки известных упаковщиков. Обычные установщики тоже упаковывают данные; упаковка сама не является вирусом.",
+                "Packer strings: ordinary installers also package data; packing alone is not malware.",
+            ),
+            _ => tag,
+        };
+        let _ = writeln!(s, "• {desc}");
+    }
+    s.push_str(&filename_findings(l, r));
+    s.push_str(&pe_metadata_limit_findings(l, r));
+    if has_structural_findings(r) {
+        let _ = writeln!(
+            s,
+            "{}",
+            t(
+                "Зафиксированы структурные особенности или ограничения разбора; сведения приведены в техническом разделе отчёта.",
+                "Structural findings or parsing limitations were recorded; details are provided in the technical report section."
+            )
+        );
+    }
+    let _ = writeln!(
+        s,
+        "{}",
+        t(
+            "Перечисленные наблюдения не являются антивирусными обнаружениями. Совпадения строк не подтверждают фактическое поведение и не образуют самостоятельного заключения о вредоносности.",
+            "These observations are not antivirus detections. String matches do not establish actual behavior or independently determine maliciousness."
+        )
+    );
+    s
+}
+
+/// Local report reference derived from the recorded hash prefix and analysis
+/// timestamp. It is an identifier, not a signature, certification or registry ID.
+fn report_preamble(l: Lang, r: &Report) -> String {
+    let t = |ru, en| l.t(ru, en);
+    let sha_prefix = if crate::reputation::is_sha256(&r.sha256) {
+        r.sha256[..12].to_ascii_uppercase()
+    } else {
+        "UNAVAILABLE".into()
+    };
+    let reference = format!("FR-{sha_prefix}-{}", r.analyzed_unix);
+    let time = if r.analyzed_unix == 0 {
+        None
+    } else {
+        utc_timestamp(r.analyzed_unix)
+    };
+    let time = time.unwrap_or_else(|| t("недоступно", "unavailable").into());
+    let name = crate::analysis::sanitize_display(&r.filename, 180);
+    format!(
+        "{}\nFRACTURE {}\n{}: {reference}\n{}: {time}\n{}: {name}\n{}: {} {}\n{}\n\n",
+        t("ОТЧЁТ ОБ АНАЛИЗЕ ФАЙЛА", "FILE ANALYSIS REPORT"),
+        env!("CARGO_PKG_VERSION"),
+        t("Локальный идентификатор отчёта", "Local report reference"),
+        t("Дата и время анализа (UTC)", "Analysis date and time (UTC)"),
+        t("Объект исследования", "Analyzed file"),
+        t("Размер файла", "File size"),
+        r.size,
+        t("байт", "bytes"),
+        t(
+            "Область исследования: локальный статический анализ и доступные результаты антивирусов. Идентификатор сформирован из префикса SHA-256 и времени анализа.",
+            "Scope: local static analysis and available antivirus results. The reference is derived from the SHA-256 prefix and analysis timestamp."
+        )
+    )
+}
+/// Compact, human-first view. Complete metadata and all raw engine entries
+/// remain in render(); this view never changes the underlying assessment.
+pub fn render_overview(
+    l: Lang,
+    r: &Report,
+    rep: Option<&Reputation>,
+    d: Defender,
+    c: Clam,
+    e: Eset,
+    w: DrWeb,
+) -> String {
+    let t = |ru, en| l.t(ru, en);
+    let level = assessment_level(r, rep, d, c, e, w);
+    let mut s = report_preamble(l, r);
+    let _ = writeln!(s, "{}\n{}", t("ОЦЕНКА", "ASSESSMENT"), level.headline(l));
+    let _ = writeln!(
+        s,
+        "{}",
+        match level {
+            EvidenceLevel::KnownSample => t(
+                "Совпал SHA-256 конкретного вредоносного файла в локальной базе.",
+                "Exact SHA-256 match to a known malicious file in the local database."
+            ),
+            EvidenceLevel::LocalDetection => t(
+                "Локальный ESET либо Dr.Web сообщил об обнаружении; точное семейство не получено.",
+                "Local ESET or Dr.Web reported a detection; no confirmed family name was returned."
+            ),
+            EvidenceLevel::LocalAlert => t(
+                "Предупреждение Defender или ClamAV может означать обнаружение, сбой либо лимит проверки.",
+                "Defender or ClamAV reported an alert, failure or scan limit; exact cause is unconfirmed."
+            ),
+            EvidenceLevel::HistoricalMalicious => t(
+                "Во внешнем отчёте для этого SHA есть отметки malicious, не новый скан.",
+                "The external report for this SHA has malicious entries, not fresh scans."
+            ),
+            EvidenceLevel::HistoricalSuspicious => t(
+                "Во внешнем отчёте есть подозрения, но не подтверждённое обнаружение.",
+                "The external report has suspicious entries, not confirmed detections."
+            ),
+            EvidenceLevel::StaticIndicators => t(
+                "Строки и особенности структуры не доказывают вредоносность.",
+                "String and structural clues do not establish maliciousness."
+            ),
+            EvidenceLevel::Incomplete => t(
+                "Результат одной или нескольких проверок не подтверждён.",
+                "One or more scan results are unconfirmed."
+            ),
+            EvidenceLevel::NoAlerts => t(
+                "Доступные результаты без срабатываний не гарантируют безопасность.",
+                "Available results without alerts do not guarantee safety."
+            ),
+            EvidenceLevel::Insufficient => t(
+                "Проверка содержимого не даёт вердикта антивируса.",
+                "Static inspection alone does not provide an antivirus verdict."
+            ),
+        }
+    );
+    if let Some(id) = known_sample_id(&r.sha256) {
+        let _ = writeln!(
+            s,
+            "\n{}: {}",
+            t("Известный образец", "Known sample"),
+            id.label()
+        );
+        let _ = writeln!(
+            s,
+            "{}",
+            match id {
+                KnownSampleId::NacreInstaller => t(
+                    "В прежней проверке пакета был отдельно найден NacreVPN.exe (SalatStealer, другой SHA-256).",
+                    "Earlier package analysis separately identified NacreVPN.exe (SalatStealer, a different SHA-256)."
+                ),
+                KnownSampleId::NacreSalatStealer => t(
+                    "SalatStealer: ранее идентифицированное семейство похитителей учётных данных.",
+                    "SalatStealer: a previously identified credential-stealer family."
+                ),
+                KnownSampleId::FakeClaude => t(
+                    "Поддельный ClaudeApp; ранее отдельно найден его компонент llmai.exe с другим SHA-256.",
+                    "Fake ClaudeApp; earlier analysis separately identified its llmai.exe component with a different SHA-256."
+                ),
+                KnownSampleId::FakeClaudeComponent => t(
+                    "llmai.exe: ранее идентифицированный компонент поддельного ClaudeApp.",
+                    "llmai.exe: a previously identified component of the fake ClaudeApp."
+                ),
+            }
+        );
+        let _ = writeln!(
+            s,
+            "{}",
+            t(
+                "Похитители учётных данных могут собирать сохранённые пароли и сессионные токены. Это не доказательство запуска или утечки.",
+                "Credential stealers may collect stored passwords and session tokens. This is not proof of execution or data theft."
+            )
+        );
+        let (n, total) = id.historical_detection_count();
+        let _ = writeln!(
+            s,
+            "{}: {n}/{total} ({})",
+            t(
+                "Предыдущая проверка VirusTotal",
+                "Previous VirusTotal check"
+            ),
+            t("история, не текущий скан", "historical, not a fresh scan")
+        );
+    }
+    let not_requested = t("Проверка не запрошена", "Scan not requested");
+    let unavailable = t(
+        "Движок недоступен; результата нет",
+        "Engine unavailable; no result",
+    );
+    let no_alert = t(
+        "Не сообщил об угрозе; не гарантия безопасности",
+        "No alert; not a safety guarantee",
+    );
+    let timed_out = t("Лимит ожидания; результата нет", "Timed out; no result");
+    let error = t(
+        "Ошибка; результат не подтверждён",
+        "Error; result unconfirmed",
+    );
+    let cleanup = t(
+        "Результат не подтверждён; временная копия может сохраняться. Открытие такой копии не рекомендуется.",
+        "Result unconfirmed; a temporary copy may remain. Opening it is not recommended.",
+    );
+    let _ = writeln!(
+        s,
+        "\n{}\nMicrosoft Defender: {}\nClamAV: {}\nESET: {}",
+        t("РЕЗУЛЬТАТЫ АНТИВИРУСНОЙ ПРОВЕРКИ", "ANTIVIRUS RESULTS"),
+        match d {
+            Defender::NotRun => t(
+                "Проверка не запрошена; это не означает, что защита Windows выключена.",
+                "Scan not requested; this does not mean Windows protection is disabled."
+            ),
+            Defender::Unavailable => unavailable,
+            Defender::NoAlert => no_alert,
+            Defender::AlertOrFailure => t(
+                "Код 2: возможное обнаружение или сбой",
+                "Code 2: possible detection or failure"
+            ),
+            Defender::Error => error,
+            Defender::TimedOut => timed_out,
+            Defender::CleanupFailed => cleanup,
+        },
+        match c {
+            Clam::NotRun => not_requested,
+            Clam::Unavailable => unavailable,
+            Clam::NoAlert => no_alert,
+            Clam::Detected => t(
+                "Срабатывание или превышен лимит",
+                "Alert or scan limit exceeded"
+            ),
+            Clam::Error => error,
+            Clam::TimedOut => timed_out,
+            Clam::CleanupFailed => cleanup,
+        },
+        match e {
+            Eset::NotRun => not_requested,
+            Eset::Unavailable => unavailable,
+            Eset::NoAlert => no_alert,
+            Eset::Detected => t(
+                "Обнаружение сообщено движком; уточнение по его журналу",
+                "Detection reported; identification requires the engine log"
+            ),
+            Eset::Incomplete => t("Не завершена; результата нет", "Incomplete; no result"),
+            Eset::Error => error,
+            Eset::TimedOut => timed_out,
+            Eset::CleanupFailed => cleanup,
+        }
+    );
+    let _ = writeln!(
+        s,
+        "Dr.Web: {}",
+        match w {
+            DrWeb::NotRun => not_requested,
+            DrWeb::Unavailable => unavailable,
+            DrWeb::NoAlert => t(
+                "Нет срабатывания в пределах проверки; не гарантия безопасности",
+                "No alert within scan limits; not a safety guarantee"
+            ),
+            DrWeb::Detected => t(
+                "Обнаружение сообщено движком; уточнение по его журналу",
+                "Detection reported; identification requires the engine log"
+            ),
+            DrWeb::Incomplete => t(
+                "Проверка не завершена; результата нет",
+                "Incomplete scan; no result"
+            ),
+            DrWeb::Error => error,
+            DrWeb::TimedOut => timed_out,
+            DrWeb::CleanupFailed => cleanup,
+        }
+    );
+    match matching_reputation(r, rep) {
+        None if rep.is_some() => {
+            let _ = writeln!(
+                s,
+                "VirusTotal: {}",
+                t(
+                    "отчёт отклонён: SHA-256 не совпадает",
+                    "report rejected: SHA-256 mismatch"
+                )
+            );
+        }
+        None => {
+            let _ = writeln!(
+                s,
+                "VirusTotal: {}",
+                t("нет загруженного отчёта", "no report loaded")
+            );
+        }
+        Some(p) => {
+            let malicious = p
+                .engines
+                .iter()
+                .filter(|e| e.category == Category::Malicious)
+                .count();
+            let suspicious = p
+                .engines
+                .iter()
+                .filter(|e| e.category == Category::Suspicious)
+                .count();
+            let comparable = p
+                .engines
+                .iter()
+                .filter(|e| e.category != Category::NotComparable)
+                .count();
+            let _ = writeln!(
+                s,
+                "VirusTotal: {malicious} {}, {suspicious} {} / {} {} ({})",
+                t("вредоносных", "malicious"),
+                t("подозрительных", "suspicious"),
+                p.engines.len(),
+                t("записей", "entries"),
+                t("исторические данные", "historical results")
+            );
+            let _ = writeln!(
+                s,
+                "{}: {comparable}/{}. {}",
+                t("Сопоставимых результатов", "Comparable results"),
+                p.engines.len(),
+                match p.source {
+                    Source::Imported => t(
+                        "Подлинность импортированного JSON не проверена.",
+                        "Imported JSON authenticity not verified."
+                    ),
+                    Source::VirusTotal => t(
+                        "Это не новый запуск движков.",
+                        "These are not new engine scans."
+                    ),
+                }
+            );
+            // Show a few actual vendor entries, retaining raw labels. Never count
+            // the different labels as distinct viruses. Full render has every entry.
+            for entry in p
+                .engines
+                .iter()
+                .filter(|e| matches!(e.category, Category::Malicious | Category::Suspicious))
+                .take(3)
+            {
+                let name = crate::analysis::sanitize_display(&entry.name, 52);
+                let label = entry
+                    .result
+                    .as_deref()
+                    .map(|x| crate::analysis::sanitize_display(x, 80))
+                    .unwrap_or_else(|| t("название не указано", "no name supplied").into());
+                let category = match entry.category {
+                    Category::Malicious => "malicious",
+                    _ => "suspicious",
+                };
+                let _ = writeln!(
+                    s,
+                    "• {name}: {label} ({category}). {}",
+                    detection_class_explanation(l, entry.result.as_deref())
+                );
+            }
+            if malicious + suspicious > 3 {
+                let _ = writeln!(
+                    s,
+                    "{}",
+                    t(
+                        "Показаны первые 3 предупреждения; все записи в расширенном отчёте.",
+                        "First 3 alerts shown; all entries in the detailed report."
+                    )
+                );
+            }
+            if malicious + suspicious > 0 {
+                let _ = writeln!(
+                    s,
+                    "{}",
+                    t(
+                        "Названия разных движков не равны числу отдельных вирусов.",
+                        "Different vendor labels are not a count of distinct viruses."
+                    )
+                );
+            }
+        }
+    }
+    let _ = writeln!(
+        s,
+        "\n{}",
+        t("СТАТИЧЕСКИЕ НАБЛЮДЕНИЯ", "STATIC OBSERVATIONS")
+    );
+    if r.indicators.is_empty() {
+        let _ = writeln!(
+            s,
+            "{}",
+            t(
+                "Совпадений по ограниченному списку строк нет.",
+                "No matches in the limited string list."
+            )
+        );
+    } else {
+        let tags = r
+            .indicators
+            .iter()
+            .map(|tag| match *tag {
+                "network" => t("сетевые библиотеки", "network library names"),
+                "process" => t("запуск процессов", "process-launch terms"),
+                "browser" => t("пароли/cookies", "credential/cookie terms"),
+                "persistence" => t("автозапуск/задания", "autostart/task terms"),
+                "packed" => t("упаковка", "packer strings"),
+                _ => t("другие строки", "other strings"),
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let _ = writeln!(
+            s,
+            "{}: {tags}. {}",
+            t("Строки", "Strings"),
+            t(
+                "Встречаются и в обычных программах; действий не доказывают.",
+                "Also found in legitimate software; not proof of actions."
+            )
+        );
+    }
+    s.push_str(&filename_findings(l, r));
+    s.push_str(&pe_metadata_limit_findings(l, r));
+    if let Some(pe) = &r.pe {
+        if !matches!(
+            pe.entry_point_status,
+            EntryStatus::NotDeclared | EntryStatus::ExecutableRawBacked
+        ) {
+            let _ = writeln!(
+                s,
+                "{}",
+                t(
+                    "Заявленная точка входа не подтверждена как однозначная исполняемая секция с файловыми байтами.",
+                    "The declared entry point was not confirmed as an unambiguous executable, file-backed section."
+                )
+            );
+        }
+        if let Some(overlay) = &pe.overlay {
+            let _ = writeln!(
+                s,
+                "{}: {} {}. {}",
+                t("Данные после секций", "Data after sections"),
+                overlay.size,
+                t("байт", "bytes"),
+                t(
+                    "Такие данные могут быть легитимной подписью, ресурсами или установочным содержимым; подробности в расширенном отчёте.",
+                    "Such data may be a legitimate signature, resources or installer data; see the detailed report."
+                )
+            );
+        }
+    }
+    if has_structural_findings(r) {
+        let _ = writeln!(
+            s,
+            "{}",
+            t(
+                "Зафиксированы структурные особенности или ограничения разбора; сведения приведены в расширенном отчёте.",
+                "Structural findings or parsing limitations were recorded in the detailed report."
+            )
+        );
+    }
+    let _ = writeln!(
+        s,
+        "\n{}\n{}",
+        t("ОГРАНИЧЕНИЯ АНАЛИЗА", "ANALYSIS LIMITATIONS"),
+        t(
+            "Файл не запускался; динамический анализ не проводился. Заключение сформировано локально и не является сертификатом безопасности.",
+            "The file was not executed; dynamic analysis was not performed. This locally generated assessment is not a safety certificate."
+        )
+    );
+    let _ = writeln!(
+        s,
+        "\n{}\n{}",
+        t("РЕКОМЕНДАЦИИ", "RECOMMENDATIONS"),
+        match level {
+            EvidenceLevel::KnownSample => t(
+                "Запуск не рекомендуется. Дополнительная временная копия не требуется. При необходимости целесообразен карантин средствами действующего антивируса. При подозрении на компрометацию после запуска рекомендуются изоляция сети, полная проверка и изменение паролей с чистого устройства.",
+                "Execution is not recommended. No additional temporary copy is required. Antivirus quarantine is appropriate if necessary. If compromise is suspected following execution, network isolation, a full scan and password changes from a clean device are recommended."
+            ),
+            EvidenceLevel::LocalDetection
+            | EvidenceLevel::LocalAlert
+            | EvidenceLevel::HistoricalMalicious
+            | EvidenceLevel::HistoricalSuspicious => t(
+                "Запуск не рекомендуется до уточнения результата. Средства защиты следует сохранять активными; при обнаружении целесообразен карантин.",
+                "Execution is not recommended pending clarification. Security protection should remain active; quarantine is appropriate if a threat is detected."
+            ),
+            _ => t(
+                "Рекомендуется проверка источника и издателя, при необходимости — отдельное сканирование установленным антивирусом.",
+                "Verification of the source and publisher, and a separate scan by the installed antivirus if necessary, are recommended."
+            ),
+        }
+    );
+    let _ = writeln!(
+        s,
+        "{}",
+        t(
+            "FRACTURE не удаляет выбранный файл автоматически. Полные метаданные и исходные метки движков доступны в расширенном отчёте.",
+            "FRACTURE does not automatically delete the selected file. Complete metadata and raw vendor labels remain in the detailed report."
+        )
+    );
+    s
+}
+
+pub fn render(
+    l: Lang,
+    r: &Report,
+    rep: Option<&Reputation>,
+    d: Defender,
+    c: Clam,
+    e: Eset,
+    w: DrWeb,
+) -> String {
+    let t = |ru: &'static str, en: &'static str| l.t(ru, en);
+    let mut s = String::new();
+    let label = match r.kind {
+        Kind::Pe => t("Windows PE", "Windows PE"),
+        Kind::Mz => t(
+            "MZ, заголовок PE не подтверждён",
+            "MZ, PE header not validated",
+        ),
+        Kind::Zip => t("ZIP / документ на базе ZIP", "ZIP / ZIP-based document"),
+        Kind::Pdf => "PDF",
+        Kind::Elf => "ELF",
+        Kind::Png => "PNG",
+        Kind::Jpeg => "JPEG",
+        Kind::Ole => t(
+            "Составной документ OLE / MSI",
+            "Compound OLE document / MSI",
+        ),
+        Kind::Text => t("Текст UTF-8", "UTF-8 text"),
+        Kind::Unknown => t("Неизвестно", "Unknown"),
+    };
+    s.push_str(&report_preamble(l, r));
+    s.push_str(&render_summary(l, r, rep, d, c, e, w));
+    s.push_str(&render_indicators(l, r));
+    let _ = writeln!(
+        s,
+        "\n{}\nMicrosoft Defender: {}",
+        t("РЕЗУЛЬТАТЫ АНТИВИРУСНОЙ ПРОВЕРКИ", "ANTIVIRUS RESULTS"),
+        match d {
+            Defender::NotRun => t(
+                "Проверка не запрошена: отдельное сканирование Microsoft Defender в рамках анализа данного файла не инициировалось. Из этого статуса не следует, что системная защита Windows отключена или что файл безопасен.",
+                "Scan not requested: a separate Microsoft Defender scan was not initiated for this file. This status does not indicate that Windows protection is disabled or that the file is safe."
+            ),
+            Defender::Unavailable => t(
+                "локальная утилита недоступна; результата проверки нет",
+                "scan utility unavailable; no scan result"
+            ),
+            Defender::NoAlert => t(
+                "сканирование вернуло код 0; это не доказательство безопасности",
+                "scan returned code 0; this is not proof of safety"
+            ),
+            Defender::AlertOrFailure => t(
+                "код 2: возможно обнаружение либо ошибка; для уточнения требуется журнал «Безопасность Windows»",
+                "code 2: possible detection or scan failure; clarification requires the Windows Security log"
+            ),
+            Defender::Error => t(
+                "проверка не выполнена; доступ, политика или сбой",
+                "scan incomplete; permission, policy or failure"
+            ),
+            Defender::TimedOut => t(
+                "истёк лимит ожидания; нет подтверждённого результата",
+                "timed out; no confirmed result"
+            ),
+            Defender::CleanupFailed => t(
+                "результат не подтверждён: временная копия могла остаться. Открытие копии не рекомендуется; требуется безопасная очистка либо содействие администратора.",
+                "result uncertain: a temporary copy may remain. Opening the copy is not recommended; safe cleanup or administrator assistance is required."
+            ),
+        }
+    );
+    let _ = writeln!(
+        s,
+        "ClamAV: {}",
+        match c {
+            Clam::NotRun => t(
+                "Проверка не запрошена: отдельное сканирование данного файла не инициировалось",
+                "Scan not requested: no separate scan was initiated for this file"
+            ),
+            Clam::Unavailable => t(
+                "установленный движок не найден или недоступен; результата нет",
+                "installed engine not found or unavailable; no scan result"
+            ),
+            Clam::NoAlert => t(
+                "сканирование завершено, угрозы не обнаружены",
+                "scan completed, no threats detected"
+            ),
+            Clam::Detected => t(
+                "срабатывание движка или превышение лимита",
+                "engine alert or scan limit exceeded"
+            ),
+            Clam::Error => t(
+                "проверка не выполнена; требуется проверка локальной базы и журнала",
+                "scan incomplete; local database and log review required"
+            ),
+            Clam::TimedOut => t(
+                "истёк лимит ожидания; нет подтверждённого результата",
+                "timed out; no confirmed result"
+            ),
+            Clam::CleanupFailed => t(
+                "результат не подтверждён: временная копия могла остаться. Открытие копии не рекомендуется; требуется безопасная очистка либо содействие администратора.",
+                "result uncertain: a temporary copy may remain. Opening the copy is not recommended; safe cleanup or administrator assistance is required."
+            ),
+        }
+    );
+    let _ = writeln!(
+        s,
+        "ESET: {}",
+        match e {
+            Eset::NotRun => t(
+                "Проверка не запрошена: отдельное сканирование данного файла не инициировалось",
+                "Scan not requested: no separate scan was initiated for this file"
+            ),
+            Eset::Unavailable => t(
+                "локальный CLI-движок недоступен; результата нет",
+                "installed CLI engine unavailable; no scan result"
+            ),
+            Eset::NoAlert => t(
+                "сканирование завершено, угрозы не обнаружены",
+                "scan completed, no threats detected"
+            ),
+            Eset::Detected => t(
+                "движок сообщил об обнаружении; для уточнения требуется журнал ESET",
+                "engine reported detection; identification requires the ESET log"
+            ),
+            Eset::Incomplete => t(
+                "проверка не завершена; результат не подтверждён",
+                "incomplete scan; result not confirmed"
+            ),
+            Eset::Error => t(
+                "проверка не выполнена: политика, доступ или ошибка",
+                "scan failed: policy, permission, or error"
+            ),
+            Eset::TimedOut => t(
+                "истёк лимит ожидания; нет подтверждённого результата",
+                "timed out; no confirmed result"
+            ),
+            Eset::CleanupFailed => t(
+                "результат не подтверждён: временная копия могла остаться. Открытие копии не рекомендуется; требуется безопасная очистка либо содействие администратора.",
+                "result uncertain: a temporary copy may remain. Opening the copy is not recommended; safe cleanup or administrator assistance is required."
+            ),
+        }
+    );
+    let _ = writeln!(
+        s,
+        "Dr.Web: {}",
+        match w {
+            DrWeb::NotRun => t(
+                "Проверка не запрошена: отдельное сканирование данного файла не инициировалось",
+                "Scan not requested: no separate scan was initiated for this file"
+            ),
+            DrWeb::Unavailable => t(
+                "Совместимый локальный Console Scanner v12 недоступен; результата проверки нет",
+                "Compatible installed v12 Console Scanner unavailable; no scan result"
+            ),
+            DrWeb::NoAlert => t(
+                "Движок вернул код 0: обнаружения не сообщены в пределах проверки; безопасность не подтверждена",
+                "Engine returned code 0: no alerts reported within scan limits; safety is not established"
+            ),
+            DrWeb::Detected => t(
+                "Движок сообщил об обнаружении объекта; для идентификации требуется журнал Dr.Web",
+                "Engine reported detection; identification requires the Dr.Web log"
+            ),
+            DrWeb::Incomplete => t(
+                "Сканирование прервано, результат не подтверждён",
+                "Scan aborted; result unconfirmed"
+            ),
+            DrWeb::Error => t(
+                "Проверка не выполнена; возможны ошибка движка, совместимости или лицензии",
+                "Scan failed; engine, compatibility or licensing error possible"
+            ),
+            DrWeb::TimedOut => t(
+                "Истёк лимит ожидания; подтверждённого результата нет",
+                "Timed out; no confirmed result"
+            ),
+            DrWeb::CleanupFailed => t(
+                "Результат не подтверждён: временная копия могла остаться. Открытие копии не рекомендуется; требуется безопасная очистка либо содействие администратора.",
+                "Result uncertain: a temporary copy may remain. Opening the copy is not recommended; safe cleanup or administrator assistance is required."
+            ),
+        }
+    );
+    match rep {
+        Some(rep) if matching_reputation(r, Some(rep)).is_none() => {
+            let _ = writeln!(
+                s,
+                "VirusTotal: {}",
+                t(
+                    "отчёт отклонён: SHA-256 не совпадает",
+                    "report rejected: SHA-256 mismatch"
+                )
+            );
+        }
+        None => {
+            let _ = writeln!(
+                s,
+                "VirusTotal: {}",
+                t("нет загруженного отчёта", "no report loaded")
+            );
+        }
+        Some(rep) => {
+            let red = rep
+                .engines
+                .iter()
+                .filter(|e| e.category == Category::Malicious)
+                .count();
+            let amber = rep
+                .engines
+                .iter()
+                .filter(|e| e.category == Category::Suspicious)
+                .count();
+            let n = rep.engines.len();
+            let _ = writeln!(
+                s,
+                "VirusTotal: {red} {}, {amber} {}, {n} {}",
+                t("вредоносных", "malicious"),
+                t("подозрительных", "suspicious"),
+                t("результатов движков", "engine entries")
+            );
+            let _ = writeln!(
+                s,
+                "{}",
+                match rep.source {
+                    Source::Imported => t(
+                        "Источник: импорт JSON; подлинность не проверена.",
+                        "Source: imported JSON; authenticity not verified."
+                    ),
+                    Source::VirusTotal => t(
+                        "Источник: HTTPS-запрос только по SHA-256.",
+                        "Source: HTTPS lookup by SHA-256 only."
+                    ),
+                }
+            );
+            match rep.timestamp_status {
+                TimestampStatus::Reported => {
+                    if let Some(ts) = rep
+                        .analyzed_unix
+                        .and_then(|ts| u64::try_from(ts).ok())
+                        .and_then(utc_timestamp)
+                    {
+                        let _ = writeln!(
+                            s,
+                            "{}  {ts}",
+                            t("Дата по внешнему отчёту:", "External analysis date:")
+                        );
+                    }
+                }
+                TimestampStatus::Missing => {
+                    let _ = writeln!(
+                        s,
+                        "{}",
+                        t(
+                            "Дата внешнего анализа не указана.",
+                            "External analysis date not supplied."
+                        )
+                    );
+                }
+                TimestampStatus::Unusable => {
+                    let _ = writeln!(
+                        s,
+                        "{}",
+                        t(
+                            "Дата внешнего анализа недостоверна или в будущем.",
+                            "External analysis date invalid or in the future."
+                        )
+                    );
+                }
+            }
+            let _ = writeln!(
+                s,
+                "{}",
+                t(
+                    "Исторические результаты, не новый запуск движков.",
+                    "Historical results, not fresh engine scans."
+                )
+            );
+            let _ = writeln!(
+                s,
+                "{}",
+                t(
+                    "Malicious — движок классифицировал файл как вредоносный; suspicious — подозрение; undetected — не сработал; harmless — считает безвредным; остальные — нет сопоставимого результата. Один файл может иметь много разных названий у разных движков: это не число отдельных вирусов.",
+                    "Malicious — engine classified the file as malicious; suspicious — suspicion; undetected — no alert; harmless — engine considered it harmless; other categories — no comparable result. Different engines may name the same file differently: these are not counts of distinct viruses."
+                )
+            );
+            for e in &rep.engines {
+                let desc = match e.category {
+                    Category::Malicious => t("вредоносный", "malicious"),
+                    Category::Suspicious => t("подозрительный", "suspicious"),
+                    Category::Undetected => t("не обнаружено", "undetected"),
+                    Category::Harmless => t("безвредный по оценке движка", "harmless per engine"),
+                    Category::NotComparable => {
+                        t("нет сопоставимого результата", "no comparable result")
+                    }
+                };
+                let _ = writeln!(
+                    s,
+                    "  {}: {desc}{}",
+                    e.name,
+                    e.result
+                        .as_ref()
+                        .map(|x| format!(" ({x})"))
+                        .unwrap_or_default()
+                );
+                if matches!(e.category, Category::Malicious | Category::Suspicious) {
+                    let _ = writeln!(
+                        s,
+                        "    {}",
+                        detection_class_explanation(l, e.result.as_deref())
+                    );
+                }
+            }
+        }
+    };
+
+    let _ = writeln!(s, "\n{}", t("СВЕДЕНИЯ О ФАЙЛЕ", "FILE DETAILS"));
+    let _ = writeln!(
+        s,
+        "{}  {label}\n{}  {} {}\nSHA-256  {}",
+        t("Тип:", "Type:"),
+        t("Размер:", "Size:"),
+        r.size,
+        t("байт", "bytes"),
+        r.sha256
+    );
+    if let Some(ts) = utc_timestamp(r.analyzed_unix) {
+        let _ = writeln!(s, "{}  {ts}", t("Время анализа:", "Analysis time:"));
+    }
+    let extension = if r.filename_extension.is_empty() {
+        t("нет", "none").into()
+    } else {
+        format!(".{}", r.filename_extension)
+    };
+    let extension_note = match r.extension_status {
+        ExtensionStatus::Matches => t(
+            "совместимо с определённым типом",
+            "consistent with identified type",
+        ),
+        ExtensionStatus::Mismatch => t(
+            "ВНИМАНИЕ: не соответствует определённому типу; это не вердикт",
+            "NOTICE: differs from identified type; not a verdict",
+        ),
+        ExtensionStatus::Unvalidated => t(
+            "не удалось подтвердить по содержимому",
+            "not validated by content",
+        ),
+        ExtensionStatus::Unrecognized => t("нет правила сопоставления", "no comparison rule"),
+        ExtensionStatus::NoExtension => t("не указано", "not supplied"),
+    };
+    let _ = writeln!(
+        s,
+        "{}  {extension} — {extension_note}",
+        t("Расширение:", "Extension:")
+    );
+    if let Some(v) = r.entropy_hundredths {
+        let _ = writeln!(
+            s,
+            "{}  {} / 8 {}
+{}",
+            t("Энтропия всего файла:", "Whole-file entropy:"),
+            entropy_label(v),
+            t("бит/байт", "bits/byte"),
+            t(
+                "Распределение байтов: высокий показатель возможен у обычных архивов и медиа.",
+                "Byte distribution: ordinary archives and media can have high entropy."
+            )
+        );
+    } else {
+        let _ = writeln!(
+            s,
+            "{}  {}",
+            t("Энтропия всего файла:", "Whole-file entropy:"),
+            t("не определена (нет байтов)", "undefined (no bytes)")
+        );
+    }
+    let _ = writeln!(
+        s,
+        "{}  {} / {} {}. {}",
+        t("Формат и заголовки:", "Format and headers:"),
+        r.inspected_prefix_bytes,
+        r.size,
+        t("байт", "bytes"),
+        t(
+            "Ограниченный анализ структуры, не проверка загрузчиком.",
+            "Bounded structural inspection, not loader validation."
+        )
+    );
+    if let Some(problem) = r.pe_problem {
+        let reason = match problem {
+            PeProblem::DosHeaderTruncated => t("заголовок MZ обрезан", "truncated DOS/MZ header"),
+            PeProblem::InvalidPeOffset => t("некорректное смещение PE", "invalid PE offset"),
+            PeProblem::HeaderOutsideFile => t(
+                "заявленные заголовки выходят за файл",
+                "declared headers exceed file bounds",
+            ),
+            PeProblem::HeaderOutsidePrefix => t(
+                "заголовки за пределами анализируемого префикса",
+                "headers outside inspected prefix",
+            ),
+            PeProblem::InvalidPeSignature => t(
+                "сигнатура PE не найдена по указанному смещению",
+                "PE signature absent at declared offset",
+            ),
+            PeProblem::InvalidOptionalHeader => t(
+                "некорректный опциональный заголовок PE32/PE32+",
+                "invalid PE32/PE32+ optional header",
+            ),
+            PeProblem::InvalidDirectoryCount => t(
+                "число таблиц превышает границы заголовка",
+                "directory count exceeds optional-header bounds",
+            ),
+            PeProblem::InvalidSectionCount => t(
+                "число секций вне допустимого диапазона",
+                "section count outside supported range",
+            ),
+            PeProblem::InvalidSectionLayout => t(
+                "некорректный диапазон заголовков или секций",
+                "invalid header or section bounds",
+            ),
+            PeProblem::OverlappingRawSections => t(
+                "файловые диапазоны секций пересекаются",
+                "overlapping raw-section ranges",
+            ),
+        };
+        let _ = writeln!(
+            s,
+            "{}: {reason}. {}",
+            t("Структура PE не подтверждена", "PE structure not validated"),
+            t(
+                "Это не доказательство вредоносности.",
+                "Not proof of maliciousness."
+            )
+        );
+    }
+    if let Some(pe) = &r.pe {
+        let machine = match pe.machine {
+            0x8664 => "x86-64",
+            0x014c => "x86",
+            0xaa64 => "ARM64",
+            _ => t("другая", "other"),
+        };
+        let _ = writeln!(
+            s,
+            "PE  {machine} / {}-bit / {} / {} {}",
+            pe.bitness,
+            if pe.dll { "DLL" } else { "EXE" },
+            pe.sections,
+            t("секций", "sections")
+        );
+        let entry_status = match pe.entry_point_status {
+            EntryStatus::NotDeclared => t("не заявлена", "not declared"),
+            EntryStatus::InHeaders => t(
+                "указывает в заголовки, не в обычную секцию",
+                "points into headers rather than a normal section",
+            ),
+            EntryStatus::OutsideImage => t(
+                "вне заявленного размера образа",
+                "outside the declared image size",
+            ),
+            EntryStatus::Unmapped => t("не сопоставлена с секцией", "not mapped to a section"),
+            EntryStatus::Ambiguous => t(
+                "неоднозначное сопоставление виртуальных диапазонов",
+                "ambiguous virtual-range mapping",
+            ),
+            EntryStatus::NonExecutableSection => t(
+                "секция не заявлена как исполняемая",
+                "section is not declared executable",
+            ),
+            EntryStatus::VirtualOnly => t(
+                "виртуальный диапазон без файловых байтов",
+                "virtual range without file-backed bytes",
+            ),
+            EntryStatus::ExecutableRawBacked => t(
+                "однозначная исполняемая секция с файловыми байтами",
+                "unambiguous executable, file-backed section",
+            ),
+        };
+        let _ = writeln!(
+            s,
+            "{} RVA 0x{:08X}: {entry_status}. {}",
+            t("Заявленная точка входа:", "Declared entry point:"),
+            pe.entry_point_rva,
+            t(
+                "Проверено сопоставление метаданных, не выполнение.",
+                "Metadata mapping checked, not execution."
+            )
+        );
+        if let Some(name) = &pe.entry_point_section {
+            let _ = write!(
+                s,
+                "  {} {}",
+                t("Секция:", "Section:"),
+                if name.is_empty() {
+                    t("(без имени)", "(unnamed)")
+                } else {
+                    name
+                }
+            );
+            if let Some(offset) = pe.entry_point_file_offset {
+                let _ = write!(
+                    s,
+                    " · {} 0x{offset:X}",
+                    t("смещение в файле:", "file offset:")
+                );
+            }
+            let _ = writeln!(s);
+        }
+        let _ = writeln!(
+            s,
+            "{} {}. {} {} {} / {} {}.",
+            t("Флаг исполняемого образа:", "Executable-image flag:"),
+            if pe.executable_image_declared {
+                t("заявлен", "declared")
+            } else {
+                t("не заявлен", "not declared")
+            },
+            t(
+                "Дополнительные ограниченные чтения метаданных:",
+                "Additional bounded metadata reads:"
+            ),
+            pe.additional_metadata_bytes,
+            t("байт", "bytes"),
+            pe.additional_metadata_reads,
+            t("попыток чтения", "read attempts")
+        );
+        let subsystem = match pe.subsystem {
+            1 => t("Native", "Native"),
+            2 => t("Windows GUI", "Windows GUI"),
+            3 => t("Windows Console", "Windows Console"),
+            10 => t("EFI приложение", "EFI application"),
+            11 | 12 => t("EFI драйвер", "EFI driver"),
+            _ => t("другой / неизвестный", "other / unknown"),
+        };
+        let _ = writeln!(
+            s,
+            "{}  {subsystem} ({}); {} {} {}",
+            t("Подсистема:", "Subsystem:"),
+            pe.subsystem,
+            t("Размер образа:", "Image size:"),
+            pe.size_of_image,
+            t("байт", "bytes")
+        );
+        if pe.timestamp != 0 && pe.timestamp != u32::MAX {
+            if let Some(ts) = utc_timestamp(pe.timestamp as u64) {
+                let _ = writeln!(
+                    s,
+                    "{}  {ts}. {}",
+                    t("Метка времени в PE:", "PE header timestamp:"),
+                    t(
+                        "Заявлена в файле, может быть фиктивной.",
+                        "File-declared, may be synthetic."
+                    )
+                );
+            }
+        } else {
+            let _ = writeln!(
+                s,
+                "{}  {}",
+                t("Метка времени в PE:", "PE header timestamp:"),
+                t("не указана или зарезервирована", "unset or reserved")
+            );
+        }
+        let yes_no = |value| {
+            if value {
+                t("заявлен", "declared")
+            } else {
+                t("не заявлен", "not declared")
+            }
+        };
+        let _ = writeln!(
+            s,
+            "{}\n  ASLR: {}   DEP/NX: {}   CFG: {}\n  High entropy VA: {}\n{}",
+            t(
+                "Флаги защиты в заголовке (не подтверждают состояние при запуске):",
+                "Declared mitigation flags (not verified runtime settings):"
+            ),
+            yes_no(pe.aslr_declared),
+            yes_no(pe.nx_declared),
+            yes_no(pe.cfg_declared),
+            yes_no(pe.high_entropy_va_declared),
+            t(
+                "Наличие или отсутствие флага не определяет безопасность.",
+                "A flag's presence or absence does not determine safety."
+            )
+        );
+        let cert = match pe.certificate_state {
+            TableState::Absent => t("не заявлена в заголовке", "not declared in headers"),
+            TableState::Present => t(
+                "структура заголовков записей распознана",
+                "record-header structure recognized",
+            ),
+            TableState::OutsidePrefix => t(
+                "заявлена; записи вне проверенного префикса",
+                "declared; records outside inspected prefix",
+            ),
+            TableState::Malformed => t(
+                "заявленный диапазон или записи некорректны",
+                "invalid declared range or records",
+            ),
+            TableState::LimitReached => t(
+                "достигнут лимит записей; частичная проверка",
+                "record limit reached; partial inspection",
+            ),
+            TableState::ReadError => t(
+                "ошибка чтения; структура не подтверждена",
+                "read error; structure not confirmed",
+            ),
+        };
+        let _ = writeln!(
+            s,
+            "{}  {cert}. {}",
+            t("Таблица сертификата:", "Certificate table:"),
+            t(
+                "Authenticode, доверие к издателю и цепочка не проверялись.",
+                "Authenticode, publisher trust, and certificate chain were not verified."
+            )
+        );
+        if let Some((offset, size)) = pe.certificate_range {
+            let _ = writeln!(
+                s,
+                "  {} {offset}, {} {size} {}",
+                t("Заявленное смещение:", "Declared offset:"),
+                t("размер:", "size:"),
+                t("байт", "bytes")
+            );
+        }
+        let _ = writeln!(
+            s,
+            "{} {}",
+            t("Импорт библиотек:", "Library imports:"),
+            match pe.import_state {
+                TableState::Absent => t("таблица не заявлена", "directory not declared"),
+                TableState::Present => t(
+                    "записи прочитаны в пределах бюджета метаданных",
+                    "entries read within metadata budget"
+                ),
+                TableState::OutsidePrefix => t(
+                    "частично: диапазон вне префикса",
+                    "partial: range outside prefix"
+                ),
+                TableState::Malformed => t(
+                    "частично: некорректный или неподдерживаемый диапазон",
+                    "partial: malformed or unsupported range"
+                ),
+                TableState::LimitReached => t(
+                    "частично: лимит 128 дескрипторов",
+                    "partial: 128-descriptor or metadata budget limit"
+                ),
+                TableState::ReadError =>
+                    t("частично: ошибка чтения", "partial: metadata read error"),
+            }
+        );
+        for library in &pe.import_libraries {
+            let _ = writeln!(s, "  • {library}");
+        }
+        let _ = writeln!(
+            s,
+            "{}",
+            t(
+                "Перечень заявленных библиотек не описывает фактические действия файла.",
+                "Declared libraries do not describe actual file behavior."
+            )
+        );
+        let _ = writeln!(
+            s,
+            "\n{}\n{}",
+            t("ТАБЛИЦА СЕКЦИЙ PE", "PE SECTION TABLE"),
+            t(
+                "R/W/X — заявленные права; энтропия секции только для полного диапазона в префиксе.",
+                "R/W/X — declared permissions; section entropy only for complete ranges within prefix."
+            )
+        );
+        let executable = pe.section_details.iter().filter(|p| p.execute).count();
+        let writable = pe.section_details.iter().filter(|p| p.write).count();
+        let both = pe
+            .section_details
+            .iter()
+            .filter(|p| p.write && p.execute)
+            .count();
+        let _ = writeln!(
+            s,
+            "{}: X={executable}, W={writable}, W+X={both}. {}",
+            t("Заявленные права секций", "Declared section permissions"),
+            t(
+                "Флаги не подтверждают фактические права памяти при запуске.",
+                "Flags do not establish actual runtime memory permissions."
+            )
+        );
+        for section in &pe.section_details {
+            let name = if section.name.is_empty() {
+                t("(без имени)", "(unnamed)")
+            } else {
+                &section.name
+            };
+            let entropy = section
+                .entropy_hundredths
+                .map(entropy_label)
+                .unwrap_or_else(|| t("нет данных", "unavailable").into());
+            let perms: String = [
+                (section.read, 'R'),
+                (section.write, 'W'),
+                (section.execute, 'X'),
+            ]
+            .into_iter()
+            .map(|(on, c)| if on { c } else { '-' })
+            .collect();
+            let _ = writeln!(
+                s,
+                "  {name}  [{perms}] RVA=0x{:X}  {}=0x{:X}  {}={}  {}={}  H={entropy}",
+                section.virtual_address,
+                t("смещение", "offset"),
+                section.raw_offset,
+                t("файл", "raw"),
+                section.raw_size,
+                t("вирт.", "virtual"),
+                section.virtual_size
+            );
+        }
+        if !pe.notes.is_empty() {
+            let _ = writeln!(
+                s,
+                "{}:",
+                t(
+                    "Наблюдения структуры (не вердикт)",
+                    "Structural observations (not a verdict)"
+                )
+            );
+            for note in &pe.notes {
+                let text = match note {
+                    PeNote::UnusualAlignment => t(
+                        "Необычное выравнивание секций или заголовка.",
+                        "Unusual header or section alignment.",
+                    ),
+                    PeNote::VirtualRangeOutsideImage => t(
+                        "Заявленный виртуальный диапазон вне образа.",
+                        "Declared virtual range outside image.",
+                    ),
+                    PeNote::OverlappingVirtualSections => t(
+                        "Виртуальные диапазоны секций пересекаются.",
+                        "Virtual section ranges overlap.",
+                    ),
+                    PeNote::EntryPointOutsideExecutableSection => t(
+                        "Точка входа не подтверждена как адрес в заявленной исполняемой секции.",
+                        "Entry point is not confirmed within a declared executable section.",
+                    ),
+                    PeNote::EntryPointNotRawBacked => t(
+                        "Точка входа в виртуальном диапазоне без файловых байтов.",
+                        "Entry point in a virtual-only range without file-backed bytes.",
+                    ),
+                    PeNote::EntryPointAmbiguous => t(
+                        "Точка входа неоднозначна из-за пересекающихся виртуальных диапазонов.",
+                        "Entry point mapping is ambiguous due to overlapping virtual ranges.",
+                    ),
+                    PeNote::WritableExecutableSection => t(
+                        "Секция допускает и запись, и исполнение. Это встречается у легитимных программ.",
+                        "A section declares both write and execute; this can occur in legitimate programs.",
+                    ),
+                };
+                let _ = writeln!(s, "  • {text}");
+            }
+        }
+        if let Some(overlay) = &pe.overlay {
+            let _ = writeln!(
+                s,
+                "\n{}\n{} 0x{:X}; {} {} {}",
+                t("ДАННЫЕ ПОСЛЕ ФАЙЛОВЫХ СЕКЦИЙ", "PE OVERLAY"),
+                t("Смещение:", "Offset:"),
+                overlay.offset,
+                t("размер:", "size:"),
+                overlay.size,
+                t("байт", "bytes")
+            );
+            if let (Some(cert), Some(other)) = (
+                overlay.declared_certificate_bytes,
+                overlay.bytes_outside_declared_certificate,
+            ) {
+                let _ = writeln!(
+                    s,
+                    "{}: {cert} {}; {}: {other} {}. {}",
+                    t(
+                        "Пересечение с заявленным диапазоном сертификата",
+                        "Intersection with declared certificate range"
+                    ),
+                    t("байт", "bytes"),
+                    t("вне этого диапазона", "outside that range"),
+                    t("байт", "bytes"),
+                    t(
+                        "Физическое пересечение не подтверждает действительность подписи.",
+                        "Physical overlap does not establish signature validity."
+                    )
+                );
+            } else {
+                let _ = writeln!(
+                    s,
+                    "{}",
+                    t(
+                        "Состав данных после секций не определён из-за некорректного диапазона/структуры сертификата.",
+                        "Overlay partition is undetermined due to invalid certificate range or structure."
+                    )
+                );
+            }
+            let magic = match overlay.leading_magic {
+                OverlayMagic::NotRead => t("не прочитано", "not read"),
+                OverlayMagic::Mz => "MZ",
+                OverlayMagic::Zip => "ZIP",
+                OverlayMagic::Pdf => "PDF",
+                OverlayMagic::Elf => "ELF",
+                OverlayMagic::Gzip => "GZIP",
+                OverlayMagic::SevenZip => "7z",
+                OverlayMagic::Rar => "RAR",
+                OverlayMagic::Other => t(
+                    "нет совпадения по поддерживаемым сигнатурам",
+                    "no supported magic match",
+                ),
+            };
+            let _ = writeln!(
+                s,
+                "{}: {magic}. {}",
+                t("Начальные байты", "Leading bytes"),
+                t(
+                    "Вложенные объекты не извлекались и не проверялись как самостоятельные файлы.",
+                    "Nested objects were not extracted or validated as standalone files."
+                )
+            );
+            let entropy = overlay
+                .sample_entropy_hundredths
+                .map(entropy_label)
+                .unwrap_or_else(|| t("нет данных", "unavailable").into());
+            let _ = writeln!(
+                s,
+                "{}: {} / {} {} · {} {entropy}. {}",
+                t("Выборка после секций", "Overlay sample"),
+                overlay.sample_bytes,
+                overlay.size,
+                t("байт", "bytes"),
+                t("энтропия:", "entropy:"),
+                if overlay.sample_complete {
+                    t("Прочитан полный диапазон.", "Complete range read.")
+                } else {
+                    t(
+                        "Ограниченная выборка начала и конца (до 128 КиБ); не полный диапазон.",
+                        "Bounded head/tail sample (up to 128 KiB); not the complete range.",
+                    )
+                }
+            );
+            if overlay.sample_state != TableState::Present {
+                let _ = writeln!(
+                    s,
+                    "{}",
+                    t(
+                        "Выборочное чтение не завершено из-за ошибки или лимита метаданных.",
+                        "Sample reading incomplete due to read error or metadata limit."
+                    )
+                );
+            }
+            let _ = writeln!(
+                s,
+                "{}",
+                t(
+                    "Данные после секций могут быть обычной подписью, символами отладки или установочным содержимым. Наличие данных и энтропия выборки не подтверждают вредоносность, шифрование или упаковку.",
+                    "Data after sections may be an ordinary signature, debug symbols or installer content. Presence and sampled entropy do not establish maliciousness, encryption, or packing."
+                )
+            );
+        }
+    }
+    if let Some(zip) = &r.zip_inventory {
+        let status = match zip.status {
+            ZipStatus::Complete => t(
+                "записи центрального каталога прочитаны",
+                "central directory entries read",
+            ),
+            ZipStatus::PartialLimit => t(
+                "частично: достигнут лимит записей/байтов",
+                "partial: entry/byte budget reached",
+            ),
+            ZipStatus::UnsupportedZip64 => t(
+                "неполный результат: ZIP64 не поддерживается",
+                "incomplete: ZIP64 not supported",
+            ),
+            ZipStatus::UnsupportedMultiDisk => t(
+                "неполный результат: многотомный ZIP не поддерживается",
+                "incomplete: multi-disk ZIP not supported",
+            ),
+            ZipStatus::UnsupportedDirectory => t(
+                "структура центрального каталога не поддерживается",
+                "unsupported central-directory structure",
+            ),
+            ZipStatus::Malformed => t(
+                "некорректный или неоднозначный центральный каталог",
+                "malformed or ambiguous central directory",
+            ),
+            ZipStatus::ReadError => t("ошибка чтения метаданных", "metadata read error"),
+        };
+        let _ = writeln!(
+            s,
+            "\n{}\n{} {status}",
+            t("КАТАЛОГ ZIP", "ZIP INVENTORY"),
+            t("Статус:", "Status:")
+        );
+        let _ = writeln!(
+            s,
+            "{}",
+            t(
+                "Только метаданные центрального каталога (до 2 МиБ и 1000 записей). Вложенные данные не распаковывались, не проверялись по CRC и не запускались.",
+                "Central-directory metadata only (up to 2 MiB and 1,000 entries). Contents were not decompressed, CRC-checked, or executed."
+            )
+        );
+        let declared = zip
+            .declared_entries
+            .map(|n| n.to_string())
+            .unwrap_or_else(|| t("неизвестно", "unknown").into());
+        let _ = writeln!(
+            s,
+            "{} {declared}; {} {}",
+            t("Записей заявлено:", "Declared entries:"),
+            t("прочитано:", "inspected:"),
+            zip.inspected_entries
+        );
+        let _ = writeln!(
+            s,
+            "{} {} / {} {}",
+            t(
+                "Заявленные сжатые / исходные байты прочитанных записей:",
+                "Declared compressed / uncompressed bytes for inspected entries:"
+            ),
+            zip.compressed_bytes,
+            zip.uncompressed_bytes,
+            t("байт", "bytes")
+        );
+        let _ = writeln!(
+            s,
+            "{} {}   {} {}",
+            t("Папок:", "Directories:"),
+            zip.directories,
+            t("зашифрованных записей:", "encrypted entries:"),
+            zip.encrypted_entries
+        );
+        let _ = writeln!(
+            s,
+            "{} {}   {} {}",
+            t(
+                "Потенциально небезопасных путей:",
+                "Potentially unsafe paths:"
+            ),
+            zip.unsafe_paths,
+            t("ссылок/особых объектов:", "links/special entries:"),
+            zip.links_or_special
+        );
+        let _ = writeln!(
+            s,
+            "{} {}   {} {}",
+            t(
+                "Файлов с исполняемым/скриптовым расширением:",
+                "Executable/script-looking suffixes:"
+            ),
+            zip.executable_suffixes,
+            t("приблизительных имён:", "approximate names:"),
+            zip.approximate_names
+        );
+        if !zip.displayed_entries.is_empty() {
+            let _ = writeln!(
+                s,
+                "{} {} / {}. {}",
+                t("Имена записей:", "Entry names:"),
+                zip.displayed_entries.len(),
+                zip.inspected_entries,
+                t(
+                    "Расширение и заявленный тип не подтверждают содержимое.",
+                    "Suffix and declared type do not validate contents."
+                )
+            );
+            for entry in &zip.displayed_entries {
+                let name = if entry.name.is_empty() {
+                    t("(нечитаемое имя)", "(unreadable name)")
+                } else {
+                    &entry.name
+                };
+                let kind = match entry.kind {
+                    ZipEntryKind::File => t("файл", "file"),
+                    ZipEntryKind::Directory => t("папка", "directory"),
+                    ZipEntryKind::Link => t("ссылка", "link"),
+                    ZipEntryKind::Special => t("особый объект", "special entry"),
+                };
+                let _ = write!(
+                    s,
+                    "  • {name} [{kind}] {} / {} {}",
+                    entry.compressed,
+                    entry.uncompressed,
+                    t("байт", "bytes")
+                );
+                if entry.encrypted {
+                    let _ = write!(s, " · {}", t("шифрование заявлено", "encryption declared"));
+                }
+                if entry.unsafe_path {
+                    let _ = write!(s, " · {}", t("опасность пути", "path hazard"));
+                }
+                if entry.executable_suffix {
+                    let _ = write!(
+                        s,
+                        " · {}",
+                        t("исполняемое расширение", "executable-looking suffix")
+                    );
+                }
+                if entry.approximate_name {
+                    let _ = write!(s, " · {}", t("имя приблизительно", "approximate name"));
+                }
+                let _ = writeln!(s);
+            }
+        }
+        let _ = writeln!(
+            s,
+            "{}",
+            t(
+                "Показатели заявлены архивом; отсутствие предупреждений не гарантирует безопасную распаковку.",
+                "Values are archive-declared; absence of warnings does not guarantee safe extraction."
+            )
+        );
+    }
+    let _ = writeln!(
+        s,
+        "\n{}\n{}",
+        t("ОГРАНИЧЕНИЯ АНАЛИЗА", "ANALYSIS LIMITATIONS"),
+        t(
+            "Динамический анализ в данной версии недоступен; файл не запускался. Подлинность подписи не удостоверялась. Результаты отражают доступные локальные и исторические сведения. Отчёт сформирован локально и не является сертификатом безопасности.",
+            "Dynamic analysis is unavailable in this release; the file was not executed. Signature authenticity was not established. Results reflect available local and historical evidence. This locally generated report is not a safety certificate."
+        )
+    );
+    let _ = writeln!(
+        s,
+        "\n{}",
+        t(
+            "Отсутствие обнаружений не означает, что файл безопасен.",
+            "No detections does not mean this file is safe."
+        )
+    );
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn harmless_report() -> Report {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), b"neutral fixture").unwrap();
+        crate::analysis::inspect(file.path()).unwrap()
+    }
+    fn report_with_hash(hash: &str) -> Report {
+        // Synthetic report only: no malware file is read, copied or executed.
+        let mut r = harmless_report();
+        r.sha256 = hash.into();
+        r.known_sample = crate::analysis::known_sample(hash);
+        r
+    }
+    #[test]
+    fn pe_table_limits_visible_without_changing_detection_hierarchy() {
+        let mut r = harmless_report();
+        // Inert PE-shaped fixture with one zero-filled raw section, no code.
+        let mut bytes = vec![0u8; 0x400];
+        bytes[..2].copy_from_slice(b"MZ");
+        bytes[0x3c..0x40].copy_from_slice(&0x80u32.to_le_bytes());
+        bytes[0x80..0x84].copy_from_slice(b"PE\0\0");
+        for (at, value) in [
+            (0x84, 0x8664u16),
+            (0x86, 1),
+            (0x94, 240),
+            (0x96, 2),
+            (0x98, 0x20b),
+            (0x98 + 68, 3),
+        ] {
+            bytes[at..at + 2].copy_from_slice(&value.to_le_bytes());
+        }
+        for (at, value) in [
+            (0x98 + 32, 0x1000u32),
+            (0x98 + 36, 0x200),
+            (0x98 + 56, 0x2000),
+            (0x98 + 60, 0x200),
+            (0x98 + 240 + 8, 0x180),
+            (0x98 + 240 + 12, 0x1000),
+            (0x98 + 240 + 16, 0x200),
+            (0x98 + 240 + 20, 0x200),
+            (0x98 + 240 + 36, 0x60000020),
+        ] {
+            bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        let mut pe = crate::analysis::parse_pe_detailed(&bytes, bytes.len() as u64).unwrap();
+        assert!(pe.notes.is_empty());
+        pe.certificate_state = TableState::OutsidePrefix;
+        pe.import_state = TableState::LimitReached;
+        r.pe = Some(pe);
+        assert!(!has_structural_findings(&r));
+        for l in [Lang::Ru, Lang::En] {
+            for report in [
+                render(
+                    l,
+                    &r,
+                    None,
+                    Defender::NoAlert,
+                    Clam::NotRun,
+                    Eset::NotRun,
+                    DrWeb::NotRun,
+                ),
+                render_overview(
+                    l,
+                    &r,
+                    None,
+                    Defender::NoAlert,
+                    Clam::NotRun,
+                    Eset::NotRun,
+                    DrWeb::NotRun,
+                ),
+            ] {
+                assert!(report.contains(l.t("Неполные метаданные PE", "Incomplete PE metadata")));
+                assert!(report.contains(l.t(
+                    "таблица сертификата — вне проверенного диапазона",
+                    "certificate table — outside inspected range"
+                )));
+                assert!(report.contains(l.t(
+                    "импорт библиотек — достигнут предел разбора",
+                    "library imports — parsing limit reached"
+                )));
+                assert!(
+                    report.contains(l.t("не обнаружение вредоносности", "not a malware detection"))
+                );
+                assert!(report.contains(EvidenceLevel::NoAlerts.headline(l)));
+                assert!(!report.contains(EvidenceLevel::StaticIndicators.headline(l)));
+            }
+            assert!(
+                render_overview(
+                    l,
+                    &r,
+                    None,
+                    Defender::NotRun,
+                    Clam::NotRun,
+                    Eset::Detected,
+                    DrWeb::NotRun
+                )
+                .contains(EvidenceLevel::LocalDetection.headline(l))
+            );
+        }
+    }
+    #[test]
+    fn filename_observation_is_not_a_malware_verdict_in_either_view() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("invoice.pdf.exe");
+        std::fs::write(&path, b"educational harmless text").unwrap();
+        let r = crate::analysis::inspect(&path).unwrap();
+        assert_eq!(
+            assessment_level(
+                &r,
+                None,
+                Defender::NotRun,
+                Clam::NotRun,
+                Eset::NotRun,
+                DrWeb::NotRun
+            ),
+            EvidenceLevel::StaticIndicators
+        );
+        for l in [Lang::Ru, Lang::En] {
+            for report in [
+                render(
+                    l,
+                    &r,
+                    None,
+                    Defender::NotRun,
+                    Clam::NotRun,
+                    Eset::NotRun,
+                    DrWeb::NotRun,
+                ),
+                render_overview(
+                    l,
+                    &r,
+                    None,
+                    Defender::NotRun,
+                    Clam::NotRun,
+                    Eset::NotRun,
+                    DrWeb::NotRun,
+                ),
+            ] {
+                assert!(report.contains(l.t("двойное расширение", "double extension")));
+                assert!(report.contains(l.t(
+                    "не доказательство вредоносности",
+                    "not proof of maliciousness"
+                )));
+                assert!(report.contains(EvidenceLevel::StaticIndicators.headline(l)));
+                assert!(!report.contains(EvidenceLevel::KnownSample.headline(l)));
+            }
+        }
+    }
+    #[test]
+    fn fourth_engine_is_independent_and_never_invents_a_family() {
+        let r = harmless_report();
+        assert_eq!(
+            assessment_level(
+                &r,
+                None,
+                Defender::NotRun,
+                Clam::Unavailable,
+                Eset::Unavailable,
+                DrWeb::Detected
+            ),
+            EvidenceLevel::LocalDetection
+        );
+        assert_eq!(
+            assessment_level(
+                &r,
+                None,
+                Defender::NotRun,
+                Clam::Unavailable,
+                Eset::Unavailable,
+                DrWeb::Incomplete
+            ),
+            EvidenceLevel::Incomplete
+        );
+        assert_eq!(
+            assessment_level(
+                &r,
+                None,
+                Defender::NotRun,
+                Clam::Unavailable,
+                Eset::Unavailable,
+                DrWeb::NoAlert
+            ),
+            EvidenceLevel::NoAlerts
+        );
+        for lang in [Lang::Ru, Lang::En] {
+            for text in [
+                render(
+                    lang,
+                    &r,
+                    None,
+                    Defender::NotRun,
+                    Clam::Unavailable,
+                    Eset::Unavailable,
+                    DrWeb::Detected,
+                ),
+                render_overview(
+                    lang,
+                    &r,
+                    None,
+                    Defender::NotRun,
+                    Clam::Unavailable,
+                    Eset::Unavailable,
+                    DrWeb::Detected,
+                ),
+            ] {
+                assert!(text.contains(EvidenceLevel::LocalDetection.headline(lang)));
+                assert!(text.lines().any(|line| line.starts_with("Dr.Web:")
+                    && line.to_lowercase().contains(lang.t("обнаруж", "detection"))));
+                assert!(text.lines().any(|line| line.starts_with("ESET:")
+                    && line.contains(lang.t("недоступен", "unavailable"))));
+                assert!(!text.contains("SalatStealer"));
+            }
+        }
+    }
+    #[test]
+    fn formal_report_identity_and_scope_match_both_views() {
+        let mut r =
+            report_with_hash("73a5aa8f7e8f8efe47b0bdeb6d567ef6298052496d392c0d618b29c8aac059ef");
+        r.filename = "NacreVPN-Setup.exe".into();
+        r.analyzed_unix = 1_735_689_600;
+        r.size = 123_456;
+        for l in [Lang::Ru, Lang::En] {
+            let full = render(
+                l,
+                &r,
+                None,
+                Defender::NotRun,
+                Clam::NotRun,
+                Eset::NotRun,
+                DrWeb::NotRun,
+            );
+            let overview = render_overview(
+                l,
+                &r,
+                None,
+                Defender::NotRun,
+                Clam::NotRun,
+                Eset::NotRun,
+                DrWeb::NotRun,
+            );
+            for text in [&full, &overview] {
+                assert!(text.starts_with(l.t("ОТЧЁТ ОБ АНАЛИЗЕ ФАЙЛА", "FILE ANALYSIS REPORT")));
+                assert!(text.contains("FR-73A5AA8F7E8F-1735689600"));
+                assert!(text.contains("2025-01-01 00:00:00 UTC"));
+                assert!(text.contains("NacreVPN-Setup.exe") && text.contains("123456"));
+                assert!(text.contains(EvidenceLevel::KnownSample.headline(l)));
+                assert!(text.contains(l.t("Область исследования:", "Scope:")));
+                assert!(text.contains(l.t("ОЦЕНКА", "ASSESSMENT")));
+                assert!(text.contains(l.t("РЕКОМЕНДАЦИИ", "RECOMMENDATIONS")));
+                assert!(text.contains(l.t("ОГРАНИЧЕНИЯ АНАЛИЗА", "ANALYSIS LIMITATIONS")));
+                assert!(text.contains(l.t(
+                    "не является сертификатом безопасности",
+                    "not a safety certificate"
+                )));
+                assert!(text.contains("42/70") && text.contains("SalatStealer"));
+                assert!(text.contains(l.t("Проверка не запрошена", "Scan not requested")));
+            }
+        }
+    }
+    #[test]
+    fn formal_assessment_does_not_use_informal_commands_or_false_safety() {
+        for heuristic in [false, true] {
+            let mut r = harmless_report();
+            if heuristic {
+                r.indicators.push("network");
+            }
+            for l in [Lang::Ru, Lang::En] {
+                for text in [
+                    render(
+                        l,
+                        &r,
+                        None,
+                        Defender::NotRun,
+                        Clam::Unavailable,
+                        Eset::CleanupFailed,
+                        DrWeb::NotRun,
+                    ),
+                    render_overview(
+                        l,
+                        &r,
+                        None,
+                        Defender::NotRun,
+                        Clam::Unavailable,
+                        Eset::CleanupFailed,
+                        DrWeb::NotRun,
+                    ),
+                    render(
+                        l,
+                        &r,
+                        None,
+                        Defender::NotRun,
+                        Clam::Unavailable,
+                        Eset::NotRun,
+                        DrWeb::NotRun,
+                    ),
+                    render_overview(
+                        l,
+                        &r,
+                        None,
+                        Defender::NotRun,
+                        Clam::Unavailable,
+                        Eset::NotRun,
+                        DrWeb::NotRun,
+                    ),
+                ] {
+                    let lower = text.to_lowercase();
+                    for forbidden in [
+                        "не запускай",
+                        "нажми",
+                        "смотри",
+                        "не открывай",
+                        "проверь",
+                        "обратись",
+                        "отключи",
+                        "do not run:",
+                        "do not open it",
+                        "ask your installed antivirus",
+                    ] {
+                        assert!(!lower.contains(forbidden), "informal text: {forbidden}");
+                    }
+                    assert!(text.contains(l.t("ОГРАНИЧЕНИЯ АНАЛИЗА", "ANALYSIS LIMITATIONS")));
+                    assert!(!lower.contains("файл безопасен.") || lower.contains("не следует"));
+                    assert!(
+                        !lower.contains("file is safe.") || lower.contains("does not indicate")
+                    );
+                }
+            }
+        }
+        let r = harmless_report();
+        assert_eq!(
+            assessment_level(
+                &r,
+                None,
+                Defender::NotRun,
+                Clam::Unavailable,
+                Eset::NotRun,
+                DrWeb::NotRun
+            ),
+            EvidenceLevel::Insufficient
+        );
+        assert_eq!(
+            assessment_level(
+                &r,
+                None,
+                Defender::NoAlert,
+                Clam::NotRun,
+                Eset::NotRun,
+                DrWeb::NotRun
+            ),
+            EvidenceLevel::NoAlerts
+        );
+    }
+    #[test]
+    fn overview_preserves_known_identity_and_historical_context_without_technical_tables() {
+        let r =
+            report_with_hash("73a5aa8f7e8f8efe47b0bdeb6d567ef6298052496d392c0d618b29c8aac059ef");
+        for l in [Lang::Ru, Lang::En] {
+            let brief = render_overview(
+                l,
+                &r,
+                None,
+                Defender::NotRun,
+                Clam::NotRun,
+                Eset::NotRun,
+                DrWeb::NotRun,
+            );
+            let full = render(
+                l,
+                &r,
+                None,
+                Defender::NotRun,
+                Clam::NotRun,
+                Eset::NotRun,
+                DrWeb::NotRun,
+            );
+            assert!(
+                brief.contains("NacreVPN-Setup.exe")
+                    && brief.contains("SalatStealer")
+                    && brief.contains("42/70")
+            );
+            assert!(brief.contains(l.t("другой SHA-256", "a different SHA-256")));
+            assert!(brief.contains(l.t("Проверка не запрошена", "Scan not requested")));
+            assert!(brief.contains(l.t(
+                "Дополнительная временная копия не требуется",
+                "No additional temporary copy is required"
+            )));
+            assert!(!brief.contains(l.t("СВЕДЕНИЯ О ФАЙЛЕ", "FILE DETAILS")));
+            assert!(!brief.contains(&r.sha256));
+            assert!(full.contains(&r.sha256));
+            assert!(full.contains(l.t("СВЕДЕНИЯ О ФАЙЛЕ", "FILE DETAILS")));
+            assert!(full.len() > brief.len());
+        }
+    }
+    #[test]
+    fn overview_hides_zip_tables_but_full_report_retains_them() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("empty.zip");
+        let mut bytes = b"PK\x05\x06".to_vec();
+        bytes.extend([0u8; 18]);
+        std::fs::write(&path, &bytes).unwrap();
+        let r = crate::analysis::inspect(&path).unwrap();
+        assert_eq!(
+            r.zip_inventory.as_ref().unwrap().status,
+            ZipStatus::Complete
+        );
+        for l in [Lang::Ru, Lang::En] {
+            let brief = render_overview(
+                l,
+                &r,
+                None,
+                Defender::NotRun,
+                Clam::NotRun,
+                Eset::NotRun,
+                DrWeb::NotRun,
+            );
+            let full = render(
+                l,
+                &r,
+                None,
+                Defender::NotRun,
+                Clam::NotRun,
+                Eset::NotRun,
+                DrWeb::NotRun,
+            );
+            assert!(full.contains(l.t("КАТАЛОГ ZIP", "ZIP INVENTORY")));
+            assert!(!brief.contains(l.t("КАТАЛОГ ZIP", "ZIP INVENTORY")));
+        }
+    }
+    #[test]
+    fn overview_limits_historical_entries_only_not_full_export() {
+        let r = harmless_report();
+        let rep = Reputation {
+            source: Source::Imported,
+            sha256: r.sha256.clone(),
+            analyzed_unix: None,
+            timestamp_status: TimestampStatus::Missing,
+            engines: (0..5)
+                .map(|i| crate::reputation::Engine {
+                    name: format!("Vendor-{i}"),
+                    category: Category::Malicious,
+                    result: Some(format!("Trojan.Generic.Test-{i}")),
+                })
+                .collect(),
+        };
+        let brief = render_overview(
+            Lang::En,
+            &r,
+            Some(&rep),
+            Defender::AlertOrFailure,
+            Clam::NotRun,
+            Eset::NotRun,
+            DrWeb::NotRun,
+        );
+        let full = render(
+            Lang::En,
+            &r,
+            Some(&rep),
+            Defender::AlertOrFailure,
+            Clam::NotRun,
+            Eset::NotRun,
+            DrWeb::NotRun,
+        );
+        assert!(
+            brief.contains("5 malicious")
+                && brief.contains("First 3 alerts shown")
+                && brief.contains("possible detection or failure")
+        );
+        assert!(brief.contains("Vendor-0") && brief.contains("Trojan.Generic.Test-2"));
+        assert!(!brief.contains("Vendor-4"));
+        assert!(full.contains("Vendor-4") && full.contains("Trojan.Generic.Test-4"));
+        assert!(brief.contains("Imported JSON authenticity not verified"));
+        let wrong = report_with_hash(&"b".repeat(64));
+        let stale = render_overview(
+            Lang::En,
+            &wrong,
+            Some(&rep),
+            Defender::NotRun,
+            Clam::NotRun,
+            Eset::NotRun,
+            DrWeb::NotRun,
+        );
+        assert!(stale.contains("report rejected") && !stale.contains("Vendor-0"));
+    }
+    #[test]
+    fn overview_keeps_unknown_noalert_and_cleanup_distinct() {
+        let r = harmless_report();
+        let missing = render_overview(
+            Lang::En,
+            &r,
+            None,
+            Defender::NotRun,
+            Clam::Unavailable,
+            Eset::Unavailable,
+            DrWeb::NotRun,
+        );
+        assert!(missing.contains(EvidenceLevel::Insufficient.headline(Lang::En)));
+        assert!(!missing.contains("No alert; not a safety guarantee"));
+        let no_alert = render_overview(
+            Lang::En,
+            &r,
+            None,
+            Defender::NoAlert,
+            Clam::NotRun,
+            Eset::NotRun,
+            DrWeb::NotRun,
+        );
+        assert!(no_alert.contains(EvidenceLevel::NoAlerts.headline(Lang::En)));
+        assert!(no_alert.contains("not a safety guarantee"));
+        let failed = render_overview(
+            Lang::En,
+            &r,
+            None,
+            Defender::NoAlert,
+            Clam::CleanupFailed,
+            Eset::NotRun,
+            DrWeb::NotRun,
+        );
+        assert!(
+            failed.contains(EvidenceLevel::Incomplete.headline(Lang::En))
+                && failed.contains("temporary copy may remain")
+        );
+    }
+    #[test]
+    fn exact_nacre_record_priority_and_historical_counts_are_separate() {
+        let r =
+            report_with_hash("73a5aa8f7e8f8efe47b0bdeb6d567ef6298052496d392c0d618b29c8aac059ef");
+        assert_eq!(
+            assessment_level(
+                &r,
+                None,
+                Defender::NotRun,
+                Clam::NotRun,
+                Eset::NoAlert,
+                DrWeb::NotRun
+            ),
+            EvidenceLevel::KnownSample
+        );
+        for l in [Lang::Ru, Lang::En] {
+            let out = render(
+                l,
+                &r,
+                None,
+                Defender::NotRun,
+                Clam::NotRun,
+                Eset::NotRun,
+                DrWeb::NotRun,
+            );
+            assert!(out.contains("42/70") && out.contains("SalatStealer"));
+            assert!(out.contains(l.t("другой SHA-256", "a different SHA-256")));
+            assert!(out.contains(l.t("Историческая проверка", "Historical VirusTotal")));
+            assert!(out.contains(l.t("Проверка не запрошена", "Scan not requested")));
+            assert!(out.contains(l.t("не доказательство", "not proof")));
+            assert!(
+                out.find(l.t("ОЦЕНКА", "ASSESSMENT")).unwrap()
+                    < out.find(l.t("СВЕДЕНИЯ О ФАЙЛЕ", "FILE DETAILS")).unwrap()
+            );
+        }
+        let component =
+            report_with_hash("3050d84a7b1cd6e5a40ae721a87d886288b9857715d8144e94e920bbe558f204");
+        let out = render(
+            Lang::En,
+            &component,
+            None,
+            Defender::NotRun,
+            Clam::NotRun,
+            Eset::NotRun,
+            DrWeb::NotRun,
+        );
+        assert!(
+            out.contains("llmai.exe") && out.contains("38/70") && out.contains("fake ClaudeApp")
+        );
+        let mut fake_name = harmless_report();
+        fake_name.filename = "NacreVPN-Setup.exe".into();
+        assert_ne!(
+            assessment_level(
+                &fake_name,
+                None,
+                Defender::NotRun,
+                Clam::NotRun,
+                Eset::NotRun,
+                DrWeb::NotRun
+            ),
+            EvidenceLevel::KnownSample
+        );
+    }
+    #[test]
+    fn priority_distinguishes_incomplete_heuristic_and_no_alert() {
+        let mut r = harmless_report();
+        assert_eq!(
+            assessment_level(
+                &r,
+                None,
+                Defender::NotRun,
+                Clam::Unavailable,
+                Eset::Unavailable,
+                DrWeb::NotRun
+            ),
+            EvidenceLevel::Insufficient
+        );
+        assert_eq!(
+            assessment_level(
+                &r,
+                None,
+                Defender::NoAlert,
+                Clam::NotRun,
+                Eset::NotRun,
+                DrWeb::NotRun
+            ),
+            EvidenceLevel::NoAlerts
+        );
+        r.indicators.push("network");
+        assert_eq!(
+            assessment_level(
+                &r,
+                None,
+                Defender::NoAlert,
+                Clam::NotRun,
+                Eset::NotRun,
+                DrWeb::NotRun
+            ),
+            EvidenceLevel::StaticIndicators
+        );
+        assert_eq!(
+            assessment_level(
+                &r,
+                None,
+                Defender::NoAlert,
+                Clam::CleanupFailed,
+                Eset::NotRun,
+                DrWeb::NotRun
+            ),
+            EvidenceLevel::Incomplete
+        );
+        assert_eq!(
+            assessment_level(
+                &r,
+                None,
+                Defender::AlertOrFailure,
+                Clam::NotRun,
+                Eset::NotRun,
+                DrWeb::NotRun
+            ),
+            EvidenceLevel::LocalAlert
+        );
+        assert_eq!(
+            assessment_level(
+                &r,
+                None,
+                Defender::NotRun,
+                Clam::Detected,
+                Eset::NotRun,
+                DrWeb::NotRun
+            ),
+            EvidenceLevel::LocalAlert
+        );
+        assert_eq!(
+            assessment_level(
+                &r,
+                None,
+                Defender::AlertOrFailure,
+                Clam::NotRun,
+                Eset::Detected,
+                DrWeb::NotRun
+            ),
+            EvidenceLevel::LocalDetection
+        );
+    }
+    #[test]
+    fn historical_engine_names_explained_without_inventing_families() {
+        let r = harmless_report();
+        let rep = Reputation {
+            source: Source::Imported,
+            sha256: r.sha256.clone(),
+            analyzed_unix: None,
+            timestamp_status: TimestampStatus::Missing,
+            engines: vec![
+                crate::reputation::Engine {
+                    name: "Vendor A".into(),
+                    category: Category::Malicious,
+                    result: Some("Trojan:Win32/SalatStealer".into()),
+                },
+                crate::reputation::Engine {
+                    name: "Vendor B".into(),
+                    category: Category::Suspicious,
+                    result: Some("HEUR.Generic".into()),
+                },
+                crate::reputation::Engine {
+                    name: "Vendor C".into(),
+                    category: Category::Malicious,
+                    result: Some("Opaque.SomeLabel".into()),
+                },
+                crate::reputation::Engine {
+                    name: "Vendor D".into(),
+                    category: Category::Undetected,
+                    result: Some("strange-tag".into()),
+                },
+            ],
+        };
+        assert_eq!(
+            assessment_level(
+                &r,
+                Some(&rep),
+                Defender::NotRun,
+                Clam::NotRun,
+                Eset::NotRun,
+                DrWeb::NotRun
+            ),
+            EvidenceLevel::HistoricalMalicious
+        );
+        assert_eq!(
+            assessment_level(
+                &r,
+                Some(&rep),
+                Defender::AlertOrFailure,
+                Clam::NotRun,
+                Eset::NotRun,
+                DrWeb::NotRun
+            ),
+            EvidenceLevel::LocalAlert
+        );
+        let out = render(
+            Lang::En,
+            &r,
+            Some(&rep),
+            Defender::AlertOrFailure,
+            Clam::NotRun,
+            Eset::NotRun,
+            DrWeb::NotRun,
+        );
+        assert!(
+            out.contains("Trojan:Win32/SalatStealer")
+                && out.contains("label alone does not establish")
+        );
+        assert!(out.contains("HEUR.Generic") && out.contains("Generic or heuristic"));
+        assert!(
+            out.contains("Opaque.SomeLabel") && out.contains("insufficient to reliably determine")
+        );
+        assert!(
+            out.contains("not counts of distinct viruses")
+                && out.contains("code 2: possible detection or scan failure")
+        );
+        let wrong = report_with_hash("b".repeat(64).as_str());
+        assert_eq!(
+            assessment_level(
+                &wrong,
+                Some(&rep),
+                Defender::NotRun,
+                Clam::NotRun,
+                Eset::NotRun,
+                DrWeb::NotRun
+            ),
+            EvidenceLevel::Insufficient
+        );
+    }
+    #[test]
+    fn utc_display_handles_epoch_leap_year_and_upper_bound() {
+        assert_eq!(utc_timestamp(0).as_deref(), Some("1970-01-01 00:00:00 UTC"));
+        assert_eq!(
+            utc_timestamp(951782400).as_deref(),
+            Some("2000-02-29 00:00:00 UTC")
+        );
+        assert_eq!(
+            utc_timestamp(253402300799).as_deref(),
+            Some("9999-12-31 23:59:59 UTC")
+        );
+        assert_eq!(utc_timestamp(u64::MAX), None);
+    }
+    #[test]
+    fn stale_reputation_is_never_rendered_for_other_hash() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), b"not the imported file").unwrap();
+        let r = crate::analysis::inspect(file.path()).unwrap();
+        let rep = Reputation {
+            source: Source::Imported,
+            sha256: "a".repeat(64),
+            analyzed_unix: None,
+            timestamp_status: TimestampStatus::Missing,
+            engines: vec![crate::reputation::Engine {
+                name: "TEST-STALE-ENGINE".into(),
+                category: Category::Malicious,
+                result: Some("TEST-STALE-RESULT".into()),
+            }],
+        };
+        for lang in [Lang::Ru, Lang::En] {
+            let out = render(
+                lang,
+                &r,
+                Some(&rep),
+                Defender::NotRun,
+                Clam::NotRun,
+                Eset::NotRun,
+                DrWeb::NotRun,
+            );
+            assert!(!out.contains("TEST-STALE"));
+            assert!(out.contains("SHA-256"));
+            assert!(out.contains(lang.t("отчёт отклонён", "report rejected")));
+        }
+    }
+    #[test]
+    fn cleanup_failure_never_reports_scan_success() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), b"benign").unwrap();
+        let r = crate::analysis::inspect(file.path()).unwrap();
+        for lang in [Lang::Ru, Lang::En] {
+            let out = render(
+                lang,
+                &r,
+                None,
+                Defender::CleanupFailed,
+                Clam::CleanupFailed,
+                Eset::CleanupFailed,
+                DrWeb::NotRun,
+            );
+            assert_eq!(
+                out.matches(lang.t(
+                    "временная копия могла остаться",
+                    "a temporary copy may remain"
+                ))
+                .count(),
+                3
+            );
+            assert!(!out.contains(lang.t("угрозы не обнаружены", "no threats detected")));
+        }
+    }
+    #[test]
+    fn eset_status_is_separate_and_incomplete_not_success() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), b"benign").unwrap();
+        let r = crate::analysis::inspect(file.path()).unwrap();
+        for lang in [Lang::Ru, Lang::En] {
+            let out = render(
+                lang,
+                &r,
+                None,
+                Defender::NotRun,
+                Clam::Detected,
+                Eset::Incomplete,
+                DrWeb::NotRun,
+            );
+            assert!(out.lines().any(|line| line.starts_with("ESET:")
+                && line.contains(lang.t("не завершена", "incomplete"))));
+            assert!(out.lines().any(|line| line.starts_with("ClamAV:")
+                && line.contains(lang.t("срабатывание", "alert"))));
+            assert!(
+                out.lines()
+                    .any(|line| line.starts_with("Microsoft Defender:")
+                        && line.contains(lang.t("Проверка не запрошена", "Scan not requested")))
+            );
+            assert!(out.contains(lang.t("не означает", "does not mean")));
+        }
+    }
+    #[test]
+    fn both_languages_label_absence() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), b"neutral sample").unwrap();
+        let r = crate::analysis::inspect(file.path()).unwrap();
+        let ru = render(
+            Lang::Ru,
+            &r,
+            None,
+            Defender::NotRun,
+            Clam::NotRun,
+            Eset::NotRun,
+            DrWeb::NotRun,
+        );
+        let en = render(
+            Lang::En,
+            &r,
+            None,
+            Defender::NotRun,
+            Clam::NotRun,
+            Eset::NotRun,
+            DrWeb::NotRun,
+        );
+        assert!(ru.contains("Проверка не запрошена") && ru.contains("не означает"));
+        assert!(en.contains("Scan not requested") && en.contains("does not mean"));
+    }
+}

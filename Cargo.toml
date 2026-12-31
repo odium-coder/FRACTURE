@@ -1,0 +1,44 @@
+[package]
+name = "odium-fileguard"
+version = "0.5.5"
+edition = "2024"
+rust-version = "1.85"
+description = "Local Windows file triage and isolation readiness"
+license = "MIT"
+default-run = "odium-fileguard"
+
+[dependencies]
+sha2 = "0.10"
+aho-corasick = "1.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+[dev-dependencies]
+tempfile = "3"
+
+[target.'cfg(windows)'.dependencies]
+tempfile = "3"
+windows-sys = { version = "0.59", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_Graphics_Dwm",
+  "Win32_System_Com",
+  "Win32_Security",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Hypervisor",
+  "Win32_System_Services",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Registry",
+  "Win32_System_SystemInformation",
+  "Win32_System_Threading",
+  "Win32_UI_Controls_Dialogs",
+  "Win32_UI_Controls",
+  "Win32_UI_HiDpi",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

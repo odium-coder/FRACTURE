@@ -1,0 +1,3989 @@
+//! Native Win32 UI. Only the UI/OS integration modules use FFI.
+use crate::{
+    lab_win,
+    platform::{self, wide},
+};
+use odium_fileguard::{
+    analysis::{self, Report},
+    av::{self, AutoDecision, Progress},
+    lab::{self, HostEvidence},
+    locale::{self, Clam, Defender, DrWeb, Eset, EvidenceLevel, Lang},
+    reputation::{self, Reputation},
+};
+use std::{
+    cell::{Cell, RefCell},
+    io::Write,
+    path::PathBuf,
+    ptr::{null, null_mut},
+    sync::mpsc,
+    time::Instant,
+};
+use windows_sys::Win32::{
+    Foundation::*,
+    Graphics::{Dwm::DwmSetWindowAttribute, Gdi::*},
+    System::LibraryLoader::{GetModuleHandleW, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW},
+    UI::{
+        Controls::{
+            DRAWITEMSTRUCT, EM_GETFIRSTVISIBLELINE, EM_GETLINECOUNT, EM_LINESCROLL, EM_SETMARGINS,
+            EM_SETREADONLY, EM_SETSEL, ODS_DISABLED, ODS_FOCUS, ODS_SELECTED, ShowScrollBar,
+            WM_MOUSELEAVE,
+        },
+        HiDpi::{
+            DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow,
+            SetProcessDpiAwarenessContext,
+        },
+        Input::KeyboardAndMouse::{
+            EnableWindow, GetFocus, GetKeyState, IsWindowEnabled, ReleaseCapture, SetCapture,
+            SetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_CONTROL, VK_MENU, VK_RETURN,
+        },
+        Shell::{
+            DefSubclassProc, DragAcceptFiles, DragFinish, DragQueryFileW, HDROP,
+            RemoveWindowSubclass, SetWindowSubclass,
+        },
+        WindowsAndMessaging::*,
+    },
+};
+
+const PICK: usize = 101;
+const AV: usize = 102;
+const IMPORT: usize = 103;
+const LAB_CHECK: usize = 104;
+const SAVE: usize = 105;
+const LANGUAGE: usize = 106;
+const RESET: usize = 107;
+const SCAN: usize = 108;
+const DETAILS: usize = 109;
+const SETTINGS_BACK: usize = 110;
+const AUTO_AV: usize = 111;
+const ENGINE_CHECK: usize = 112;
+const CLEAR_RECENT: usize = 113;
+const ENGINE_NAMES: [&str; 4] = ["Microsoft Defender", "ClamAV", "ESET", "Dr.Web"];
+const N_ANALYSIS: usize = 201;
+const N_BEHAVIOR: usize = 202;
+const N_REPORT: usize = 203;
+const N_SETTINGS: usize = 204;
+const WID: i32 = 1200;
+const HEI: i32 = 780;
+const BG: u32 = rgb(23, 23, 23);
+const SIDEBAR: u32 = rgb(16, 16, 16);
+const SURFACE: u32 = rgb(29, 29, 29);
+const INSET: u32 = rgb(25, 25, 25);
+const CARD: u32 = rgb(38, 38, 38);
+const HOVER: u32 = rgb(46, 46, 46);
+const BORDER: u32 = rgb(48, 48, 48);
+const TEXT: u32 = rgb(239, 236, 231);
+const DIM: u32 = rgb(172, 172, 172);
+const DISABLED: u32 = rgb(115, 115, 115);
+const PRIMARY_INK: u32 = rgb(16, 16, 16);
+const REPORT_BG: u32 = SURFACE;
+const CAUTION: u32 = rgb(233, 187, 111);
+const ALERT: u32 = rgb(255, 116, 108);
+// RichEdit messages and CHARFORMATW from the Windows SDK richedit.h.
+const EM_SETBKGNDCOLOR_RICH: u32 = WM_USER + 67;
+const EM_SETCHARFORMAT_RICH: u32 = WM_USER + 68;
+const EM_EXLIMITTEXT_RICH: u32 = WM_USER + 53;
+const CFM_COLOR_RICH: u32 = 0x40000000;
+const CFM_BOLD_RICH: u32 = 1;
+const CFM_SIZE_RICH: u32 = 0x80000000;
+const CFE_BOLD_RICH: u32 = 1;
+const SCF_ALL_RICH: usize = 4;
+const SCF_SELECTION_RICH: usize = 1;
+const EM_FINDTEXTEXW_RICH: u32 = WM_USER + 124;
+const FR_DOWN_RICH: usize = 1;
+const FR_MATCHCASE_RICH: usize = 4;
+#[repr(C)]
+struct CharRange {
+    min: i32,
+    max: i32,
+}
+#[repr(C)]
+struct FindTextExW {
+    range: CharRange,
+    text: *const u16,
+    found: CharRange,
+}
+fn emphasis(color: u32, bold: bool) -> CharFormatW {
+    CharFormatW {
+        cb_size: std::mem::size_of::<CharFormatW>() as u32,
+        mask: CFM_COLOR_RICH | CFM_BOLD_RICH | CFM_SIZE_RICH,
+        effects: if bold { CFE_BOLD_RICH } else { 0 },
+        height: 225,
+        offset: 0,
+        text_color: color,
+        charset: 0,
+        family: 0,
+        face: [0; 32],
+    }
+}
+fn rich_emphasize(hwnd: HWND, phrase: &str, color: u32) {
+    rich_format(hwnd, phrase, color, 225);
+}
+fn rich_format(hwnd: HWND, phrase: &str, color: u32, height_twips: i32) {
+    if phrase.is_empty() {
+        return;
+    }
+    let phrase = wide(phrase);
+    let mut query = FindTextExW {
+        range: CharRange { min: 0, max: -1 },
+        text: phrase.as_ptr(),
+        found: CharRange { min: -1, max: -1 },
+    };
+    // The RichEdit itself returns UTF-16 character ranges; this avoids
+    // assuming how it normalized CR/LF and supplementary characters.
+    unsafe {
+        if SendMessageW(
+            hwnd,
+            EM_FINDTEXTEXW_RICH,
+            FR_DOWN_RICH | FR_MATCHCASE_RICH,
+            (&mut query as *mut FindTextExW) as isize,
+        ) >= 0
+            && query.found.min >= 0
+            && query.found.max > query.found.min
+            && query.found.max <= 1_048_576
+        {
+            SendMessageW(
+                hwnd,
+                EM_SETSEL,
+                query.found.min as usize,
+                query.found.max as isize,
+            );
+            let mut f = emphasis(color, true);
+            f.height = height_twips.clamp(225, 285);
+            SendMessageW(
+                hwnd,
+                EM_SETCHARFORMAT_RICH,
+                SCF_SELECTION_RICH,
+                (&f as *const CharFormatW) as isize,
+            );
+        }
+    }
+}
+fn evidence_color(level: EvidenceLevel) -> u32 {
+    match level {
+        EvidenceLevel::KnownSample | EvidenceLevel::LocalDetection => ALERT,
+        EvidenceLevel::LocalAlert
+        | EvidenceLevel::HistoricalMalicious
+        | EvidenceLevel::HistoricalSuspicious
+        | EvidenceLevel::StaticIndicators
+        | EvidenceLevel::Incomplete => CAUTION,
+        EvidenceLevel::NoAlerts | EvidenceLevel::Insufficient => TEXT,
+    }
+}
+#[repr(C)]
+struct CharFormatW {
+    cb_size: u32,
+    mask: u32,
+    effects: u32,
+    height: i32,
+    offset: i32,
+    text_color: u32,
+    charset: u8,
+    family: u8,
+    face: [u16; 32],
+}
+fn set_report_theme(hwnd: HWND) {
+    let fmt = emphasis(TEXT, false);
+    unsafe {
+        SendMessageW(hwnd, EM_SETREADONLY, 0, 0);
+        SendMessageW(hwnd, EM_SETBKGNDCOLOR_RICH, 0, REPORT_BG as isize);
+        SendMessageW(
+            hwnd,
+            EM_SETCHARFORMAT_RICH,
+            SCF_ALL_RICH,
+            (&fmt as *const CharFormatW) as isize,
+        );
+        SendMessageW(
+            hwnd,
+            EM_SETCHARFORMAT_RICH,
+            0,
+            (&fmt as *const CharFormatW) as isize,
+        );
+        // No themed native scrollbar to flash white; the parent draws its own track.
+        ShowScrollBar(hwnd, SB_VERT, 0);
+        ShowScrollBar(hwnd, SB_HORZ, 0);
+        SendMessageW(hwnd, EM_SETREADONLY, 1, 0);
+    }
+}
+unsafe extern "system" fn report_subclass(
+    hwnd: HWND,
+    message: u32,
+    w: WPARAM,
+    l: LPARAM,
+    _id: usize,
+    _ref: usize,
+) -> LRESULT {
+    if message == WM_KEYDOWN && w == b'A' as usize && unsafe { GetKeyState(VK_CONTROL as i32) } < 0
+    {
+        unsafe {
+            SendMessageW(hwnd, EM_SETSEL, 0, -1);
+        }
+        return 0;
+    }
+    if message == WM_MOUSEWHEEL {
+        let delta = ((w >> 16) & 0xffff) as u16 as i16 as i32;
+        if delta != 0 {
+            let lines = -delta.signum() * (delta.abs() / 120).max(1) * 3;
+            unsafe {
+                SendMessageW(hwnd, EM_LINESCROLL, 0, lines as isize);
+            }
+            return 0;
+        }
+    }
+    if message == WM_NCDESTROY {
+        unsafe {
+            RemoveWindowSubclass(hwnd, Some(report_subclass), 1);
+        }
+    }
+    unsafe { DefSubclassProc(hwnd, message, w, l) }
+}
+
+const fn rgb(r: u32, g: u32, b: u32) -> u32 {
+    r | (g << 8) | (b << 16)
+}
+
+thread_local! {
+    static STATE:RefCell<Option<App>>=const{RefCell::new(None)};
+    // Owner-drawn controls can synchronously request a paint during MoveWindow,
+    // SetWindowText, or EnableWindow. Keep immutable paint inputs available
+    // even while the parent App is temporarily being handled.
+    static PAINT: Cell<Option<ButtonPaint>> = const { Cell::new(None) };
+    static HOVER_TRACK: RefCell<Vec<HoverTransition>> = const { RefCell::new(Vec::new()) };
+}
+#[derive(Clone, Copy)]
+struct ButtonPaint {
+    dpi: u32,
+    bold: HFONT,
+    brush: HBRUSH,
+    page: Page,
+    lang: Lang,
+    has_file: bool,
+    has_report: bool,
+    show_details: bool,
+    auto_av: bool,
+    motion: NavMotion,
+}
+struct Ui {
+    icon: HICON,
+    hwnd: HWND,
+    report: HWND,
+    report_text: String,
+    scroll_track: Option<RECT>,
+    last_scroll: (i32, i32),
+    scroll_dragging: bool,
+    buttons: Vec<(usize, HWND)>,
+    brush: HBRUSH,
+    font: HFONT,
+    small: HFONT,
+    bold: HFONT,
+    title: HFONT,
+    dpi: u32,
+}
+enum Work {
+    Inspect(PathBuf, Result<Report, String>, bool),
+    Av(Defender, Clam, Eset, DrWeb),
+    AvProgress(Progress),
+    Import(Result<Reputation, String>),
+    Lab(HostEvidence),
+    Readiness([bool; 4]),
+    AutoConsentChanged,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum EngineReadiness {
+    #[default]
+    Unchecked,
+    Checking,
+    Checked([bool; 4]),
+    Interrupted,
+}
+impl EngineReadiness {
+    fn label(self, l: Lang, i: usize) -> &'static str {
+        match self {
+            Self::Unchecked => l.t("Не проверялся", "Not checked"),
+            Self::Checking => l.t("Поиск CLI…", "Looking for CLI…"),
+            Self::Checked(found) if found.get(i).copied() == Some(true) => {
+                l.t("Путь-кандидат найден", "Candidate path found")
+            }
+            Self::Checked(_) => l.t("Не найден / недоступен", "Not found / inaccessible"),
+            Self::Interrupted => l.t("Не завершено", "Incomplete"),
+        }
+    }
+    fn color(self, i: usize) -> u32 {
+        match self {
+            Self::Checked(found) if found.get(i).copied() == Some(true) => TEXT,
+            Self::Interrupted => CAUTION,
+            _ => DIM,
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RecentInspection {
+    name: String,
+    sha256: String,
+    bytes: u64,
+}
+#[derive(Default)]
+struct RecentChecks {
+    entries: Vec<RecentInspection>,
+}
+impl RecentChecks {
+    fn record(&mut self, r: &Report) {
+        // Only a sanitized basename, digest and size. No path,
+        // file content, external transfer, disk persistence or AV verdict.
+        self.record_metadata(&r.filename, &r.sha256, r.size);
+    }
+    fn record_metadata(&mut self, filename: &str, sha256: &str, bytes: u64) {
+        let entry = RecentInspection {
+            name: analysis::sanitize_display(filename, 96),
+            sha256: sha256.to_owned(),
+            bytes,
+        };
+        self.entries.retain(|old| old != &entry);
+        self.entries.insert(0, entry);
+        self.entries.truncate(5);
+    }
+}
+struct Host {
+    path: Option<PathBuf>,
+    selection_size: Option<u64>,
+    report: Option<Report>,
+    reputation: Option<Reputation>,
+    defender: Defender,
+    clam: Clam,
+    eset: Eset,
+    drweb: DrWeb,
+    av_origin: AvOrigin,
+    av_live: Option<AvLive>,
+    av_request: AvRequest,
+    lab_evidence: Option<HostEvidence>,
+    readiness: EngineReadiness,
+    recent: RecentChecks,
+    work: Option<mpsc::Receiver<Work>>,
+}
+impl Default for Host {
+    fn default() -> Self {
+        Self {
+            path: None,
+            selection_size: None,
+            report: None,
+            reputation: None,
+            defender: Defender::NotRun,
+            clam: Clam::NotRun,
+            eset: Eset::NotRun,
+            drweb: DrWeb::NotRun,
+            av_origin: AvOrigin::None,
+            av_live: None,
+            av_request: AvRequest::NotRequested,
+            lab_evidence: None,
+            readiness: EngineReadiness::Unchecked,
+            recent: RecentChecks::default(),
+            work: None,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum AvRequest {
+    NotRequested,
+    SkippedKnown,
+    SkippedConsent,
+    Requested,
+    Finished,
+    Interrupted,
+}
+impl AvRequest {
+    fn label(self, l: Lang, known: bool) -> &'static str {
+        match self {
+            Self::NotRequested if known => l.t(
+                "Антивирусная проверка не запрошена. При точном совпадении SHA-256 повторная проверка не обязательна.",
+                "Antivirus scan not requested. A further check is optional for an exact SHA-256 match.",
+            ),
+            Self::NotRequested => l.t(
+                "Антивирусная проверка не запрошена. Доступна отдельная проверка.",
+                "Antivirus scan not requested. A separate check is available.",
+            ),
+            Self::SkippedKnown => l.t(
+                "Автопроверка пропущена: точное совпадение SHA-256 с известным вредоносным образцом. Дополнительная копия не создана.",
+                "Automatic scan skipped: exact known malicious SHA-256 match. No additional copy was created.",
+            ),
+            Self::SkippedConsent => l.t(
+                "Автопроверка пропущена: сохранённое согласие изменилось или недоступно. Авто AV отключено в этом сеансе. Копия для проверки не создана.",
+                "Automatic scan skipped: saved consent changed or is unavailable. Auto AV is disabled in this session. No scan copy was created.",
+            ),
+            Self::Requested => l.t(
+                "Антивирусная проверка выполняется. Результаты движков поступают отдельно.",
+                "Antivirus scan in progress. Engine results are received separately.",
+            ),
+            Self::Finished => l.t(
+                "Результаты антивирусов получены. Безопасность файла не подтверждена.",
+                "Antivirus results received. This does not establish file safety.",
+            ),
+            Self::Interrupted => l.t(
+                "Антивирусная проверка прервана. Результаты могут быть неполными.",
+                "Antivirus scan interrupted; results may be incomplete.",
+            ),
+        }
+    }
+}
+// An explicit current-session opt-in and the captured request are BOTH
+// necessary. A missing, invalid, revoked or unreadable record fails closed.
+// This predicate never turns a local OFF state back on.
+fn automatic_permitted(captured: bool, session: bool, persisted: Option<bool>) -> bool {
+    captured && session && persisted == Some(true)
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum AvOrigin {
+    None,
+    Manual,
+    Automatic,
+}
+impl AvOrigin {
+    fn label(self, l: Lang) -> &'static str {
+        match self {
+            Self::None => l.t("не запрошена", "not requested"),
+            Self::Manual => l.t(
+                "отдельный запрос пользователя",
+                "separately requested by user",
+            ),
+            Self::Automatic => l.t(
+                "автоматический режим после анализа",
+                "configured automatic mode after inspection",
+            ),
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum AvPhase {
+    Pending,
+    Discovering,
+    Checking(usize),
+    Received(usize),
+}
+struct AvLive {
+    phase: AvPhase,
+    received: u8,
+    updated: Instant,
+}
+impl AvLive {
+    fn new() -> Self {
+        Self {
+            phase: AvPhase::Pending,
+            received: 0,
+            updated: Instant::now(),
+        }
+    }
+    fn accept(&mut self, progress: Progress) {
+        self.phase = match progress {
+            Progress::Discovering => AvPhase::Discovering,
+            Progress::CheckingDefender => AvPhase::Checking(0),
+            Progress::CheckingClam => AvPhase::Checking(1),
+            Progress::CheckingEset => AvPhase::Checking(2),
+            Progress::CheckingDrWeb => AvPhase::Checking(3),
+            Progress::DefenderDone(_) => {
+                self.received |= 1;
+                AvPhase::Received(0)
+            }
+            Progress::ClamDone(_) => {
+                self.received |= 2;
+                AvPhase::Received(1)
+            }
+            Progress::EsetDone(_) => {
+                self.received |= 4;
+                AvPhase::Received(2)
+            }
+            Progress::DrWebDone(_) => {
+                self.received |= 8;
+                AvPhase::Received(3)
+            }
+        };
+        self.updated = Instant::now();
+    }
+    fn received(&self, engine: usize) -> bool {
+        self.received & (1u8 << engine) != 0
+    }
+    fn count(&self) -> u32 {
+        self.received.count_ones()
+    }
+    fn pending_label<'a>(&self, engine: usize, l: Lang, resolved: &'a str) -> &'a str {
+        if self.received(engine) {
+            resolved
+        } else if self.phase == AvPhase::Checking(engine) {
+            l.t("проверка выполняется", "checking")
+        } else {
+            l.t("ожидает результата", "awaiting result")
+        }
+    }
+    fn label(&self, l: Lang) -> &'static str {
+        match self.phase {
+            AvPhase::Pending => l.t(
+                "Подготовка антивирусной проверки…",
+                "Preparing antivirus checks…",
+            ),
+            AvPhase::Discovering => l.t(
+                "Поиск установленных антивирусов…",
+                "Discovering installed antivirus engines…",
+            ),
+            AvPhase::Checking(0) => l.t(
+                "Microsoft Defender · проверка…",
+                "Microsoft Defender · checking…",
+            ),
+            AvPhase::Checking(1) => l.t("ClamAV · проверка…", "ClamAV · checking…"),
+            AvPhase::Checking(2) => l.t("ESET · проверка…", "ESET · checking…"),
+            AvPhase::Checking(3) => l.t("Dr.Web · проверка…", "Dr.Web · checking…"),
+            AvPhase::Received(0) => l.t(
+                "Получен статус Microsoft Defender",
+                "Microsoft Defender status received",
+            ),
+            AvPhase::Received(1) => l.t("Получен статус ClamAV", "ClamAV status received"),
+            AvPhase::Received(2) => l.t("Получен статус ESET", "ESET status received"),
+            AvPhase::Received(3) => l.t("Получен статус Dr.Web", "Dr.Web status received"),
+            _ => l.t(
+                "Идёт проверка антивирусами…",
+                "Antivirus checks in progress…",
+            ),
+        }
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Analysis,
+    Behavior,
+    Report,
+    Settings,
+}
+#[derive(Clone, Copy)]
+struct NavMotion {
+    from: Page,
+    to: Page,
+    started: Instant,
+    animated: bool,
+}
+fn nav_page(page: Page) -> Page {
+    if page == Page::Behavior {
+        Page::Settings
+    } else {
+        page
+    }
+}
+impl NavMotion {
+    fn new(page: Page) -> Self {
+        Self {
+            from: page,
+            to: page,
+            started: Instant::now(),
+            animated: false,
+        }
+    }
+    fn begin(from: Page, to: Page) -> Self {
+        Self {
+            from,
+            to,
+            started: Instant::now(),
+            animated: animation_allowed(),
+        }
+    }
+    fn fraction(&self) -> f32 {
+        if !self.animated {
+            return 1.0;
+        }
+        let t = (self.started.elapsed().as_secs_f32() / 0.2).clamp(0.0, 1.0);
+        1.0 - (1.0 - t).powi(3)
+    }
+    fn highlight(&self, page: Page) -> f32 {
+        let (from, to) = (nav_page(self.from), nav_page(self.to));
+        if from == to {
+            return if to == page { 1.0 } else { 0.0 };
+        }
+        let t = self.fraction();
+        if page == to {
+            t
+        } else if page == from {
+            1.0 - t
+        } else {
+            0.0
+        }
+    }
+}
+struct App {
+    ui: Ui,
+    l: Lang,
+    host: Host,
+    status: String,
+    page: Page,
+    show_details: bool,
+    auto_av: bool,
+    motion: NavMotion,
+}
+
+pub fn run() {
+    unsafe {
+        if SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) == 0 {
+            SetProcessDPIAware();
+        }
+    }
+    let mut lang = platform::read_language();
+    if lang.is_none() {
+        let res = msg(
+            null_mut(),
+            "Язык интерфейса и отчётов / Report and interface language",
+            "Да / Yes: Русский\nНет / No: English",
+            MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2,
+        );
+        let l = if res == IDYES { Lang::Ru } else { Lang::En };
+        let _ = platform::save_language(l);
+        lang = Some(l);
+    }
+    create(lang.unwrap_or_default())
+}
+fn msg(hwnd: HWND, title: &str, body: &str, flags: u32) -> i32 {
+    let title = wide(title);
+    let body = wide(body);
+    unsafe { MessageBoxW(hwnd, body.as_ptr(), title.as_ptr(), flags) }
+}
+fn wtext(hwnd: HWND, s: &str) {
+    let w = wide(s.replace("\r\n", "\n").replace('\n', "\r\n"));
+    unsafe {
+        SetWindowTextW(hwnd, w.as_ptr());
+    }
+}
+fn shade(hdc: HDC, rect: RECT, color: u32) {
+    unsafe {
+        let brush = CreateSolidBrush(color);
+        FillRect(hdc, &rect, brush);
+        DeleteObject(brush);
+    }
+}
+fn font(dpi: u32, h: i32, weight: i32) -> HFONT {
+    font_named(dpi, h, weight, "Segoe UI")
+}
+fn font_named(dpi: u32, h: i32, weight: i32, face: &str) -> HFONT {
+    let name = wide(face);
+    unsafe {
+        CreateFontW(
+            -scale(dpi, h),
+            0,
+            0,
+            0,
+            weight,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            5,
+            0,
+            name.as_ptr(),
+        )
+    }
+}
+fn coords(v: LPARAM) -> (i32, i32) {
+    (
+        (v & 0xffff) as u16 as i16 as i32,
+        ((v >> 16) & 0xffff) as u16 as i16 as i32,
+    )
+}
+fn scale(dpi: u32, n: i32) -> i32 {
+    (n * dpi as i32 + 48) / 96
+}
+fn draw(hdc: HDC, f: HFONT, s: &str, mut r: RECT, color: u32, flags: u32) {
+    let w = wide(s);
+    unsafe {
+        let old = SelectObject(hdc, f);
+        SetBkMode(hdc, TRANSPARENT as i32);
+        SetTextColor(hdc, color);
+        DrawTextW(
+            hdc,
+            w.as_ptr(),
+            (w.len() - 1) as i32,
+            &mut r,
+            flags | DT_NOPREFIX,
+        );
+        SelectObject(hdc, old);
+    }
+}
+// Calculate a baseline from the actual vertical black-box bounds relative
+// to the baseline. Positive top and negative bottom are GDI coordinates.
+fn centered_baseline(rect: RECT, ink_top: i32, ink_bottom: i32) -> i32 {
+    ((rect.top as i64 + rect.bottom as i64 + ink_top as i64 + ink_bottom as i64) / 2) as i32
+}
+fn draw_caption(hdc: HDC, f: HFONT, text: &str, rect: RECT, color: u32, left_aligned: bool) {
+    if rect.right <= rect.left || rect.bottom <= rect.top || text.is_empty() {
+        return;
+    }
+    unsafe {
+        let old = SelectObject(hdc, f);
+        let old_mode = SetBkMode(hdc, TRANSPARENT as i32);
+        let old_color = SetTextColor(hdc, color);
+        let room = rect.right - rect.left;
+        let measure = |units: &[u16]| -> Option<SIZE> {
+            let mut size: SIZE = std::mem::zeroed();
+            (GetTextExtentPoint32W(hdc, units.as_ptr(), units.len() as i32, &mut size) != 0)
+                .then_some(size)
+        };
+        let mut chars: Vec<char> = text.chars().collect();
+        let mut units: Vec<u16> = text.encode_utf16().collect();
+        let mut size = measure(&units);
+        // Ellipsize the visible caption only; the native accessible button text
+        // remains complete. Work in Unicode scalar boundaries, not raw bytes.
+        if size.is_some_and(|v| v.cx > room) {
+            loop {
+                if chars.pop().is_none() {
+                    break;
+                }
+                let display: String = chars.iter().chain(std::iter::once(&'…')).collect();
+                units = display.encode_utf16().collect();
+                size = measure(&units);
+                if size.is_some_and(|v| v.cx <= room) {
+                    break;
+                }
+            }
+        }
+        if let Some(size) = size.filter(|v| v.cx <= room && v.cx >= 0) {
+            if !units.is_empty() {
+                let mut tm: TEXTMETRICW = std::mem::zeroed();
+                if GetTextMetricsW(hdc, &mut tm) != 0 {
+                    // Outline metrics describe painted glyph pixels. For e.g.
+                    // Cyrillic caps vs. words with descenders, this centers the
+                    // visible ink rather than the font's line box.
+                    let one = FIXED { fract: 0, value: 1 };
+                    let zero = FIXED { fract: 0, value: 0 };
+                    let matrix = MAT2 {
+                        eM11: one,
+                        eM12: zero,
+                        eM21: zero,
+                        eM22: one,
+                    };
+                    let (mut top, mut bottom, mut found) = (i32::MIN, i32::MAX, false);
+                    for ch in &units {
+                        let mut metrics: GLYPHMETRICS = std::mem::zeroed();
+                        if GetGlyphOutlineW(
+                            hdc,
+                            u32::from(*ch),
+                            GGO_METRICS,
+                            &mut metrics,
+                            0,
+                            null_mut(),
+                            &matrix,
+                        ) != GDI_ERROR as u32
+                            && metrics.gmBlackBoxY > 0
+                            && metrics.gmBlackBoxY <= 512
+                        {
+                            let y = metrics.gmptGlyphOrigin.y;
+                            if (-512..=512).contains(&y) {
+                                top = top.max(y);
+                                bottom = bottom.min(y - metrics.gmBlackBoxY as i32);
+                                found = true;
+                            }
+                        }
+                    }
+                    if !found || top < bottom || top - bottom > 512 {
+                        top = tm.tmAscent - tm.tmInternalLeading;
+                        bottom = -tm.tmDescent;
+                    }
+                    let baseline = centered_baseline(rect, top, bottom);
+                    let x = if left_aligned {
+                        rect.left
+                    } else {
+                        rect.left + (room - size.cx) / 2
+                    };
+                    let old_align = SetTextAlign(hdc, TA_LEFT | TA_BASELINE);
+                    let drawn = old_align != GDI_ERROR as u32
+                        && ExtTextOutW(
+                            hdc,
+                            x,
+                            baseline,
+                            ETO_CLIPPED,
+                            &rect,
+                            units.as_ptr(),
+                            units.len() as u32,
+                            null(),
+                        ) != 0;
+                    if old_align != GDI_ERROR as u32 {
+                        SetTextAlign(hdc, old_align);
+                    }
+                    if !drawn {
+                        let mut bounds = rect;
+                        DrawTextW(
+                            hdc,
+                            units.as_ptr(),
+                            units.len() as i32,
+                            &mut bounds,
+                            DT_SINGLELINE
+                                | DT_VCENTER
+                                | DT_NOPREFIX
+                                | DT_END_ELLIPSIS
+                                | if left_aligned { DT_LEFT } else { DT_CENTER },
+                        );
+                    }
+                } else {
+                    let mut bounds = rect;
+                    DrawTextW(
+                        hdc,
+                        units.as_ptr(),
+                        units.len() as i32,
+                        &mut bounds,
+                        DT_SINGLELINE
+                            | DT_VCENTER
+                            | DT_NOPREFIX
+                            | if left_aligned { DT_LEFT } else { DT_CENTER },
+                    );
+                }
+            }
+        } else {
+            let units = wide(text);
+            let mut bounds = rect;
+            DrawTextW(
+                hdc,
+                units.as_ptr(),
+                (units.len() - 1) as i32,
+                &mut bounds,
+                DT_SINGLELINE
+                    | DT_VCENTER
+                    | DT_NOPREFIX
+                    | DT_END_ELLIPSIS
+                    | if left_aligned { DT_LEFT } else { DT_CENTER },
+            );
+        }
+        SetBkMode(hdc, old_mode);
+        SetTextColor(hdc, old_color);
+        SelectObject(hdc, old);
+    }
+}
+fn create(l: Lang) {
+    unsafe {
+        let instance = GetModuleHandleW(null());
+        let class = wide("FractureV055");
+        let mut wc: WNDCLASSW = std::mem::zeroed();
+        wc.hInstance = instance;
+        wc.lpfnWndProc = Some(wnd);
+        wc.lpszClassName = class.as_ptr();
+        wc.hCursor = LoadCursorW(null_mut(), IDC_ARROW);
+        wc.hIcon = LoadIconW(instance, 101usize as *const u16);
+        wc.style = CS_HREDRAW | CS_VREDRAW;
+        if RegisterClassW(&wc) == 0 {
+            return;
+        }
+        let title = wide("FRACTURE");
+        let hwnd = CreateWindowExW(
+            0,
+            class.as_ptr(),
+            title.as_ptr(),
+            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            WID,
+            HEI,
+            null_mut(),
+            null_mut(),
+            instance,
+            null(),
+        );
+        if hwnd.is_null() {
+            return;
+        }
+        // Only the app window's title-bar appearance is changed.
+        let dark = 1i32;
+        let _ = DwmSetWindowAttribute(hwnd, 20, (&dark as *const i32).cast(), 4);
+        let black = SIDEBAR;
+        let ink = TEXT;
+        let _ = DwmSetWindowAttribute(hwnd, 35, (&black as *const u32).cast(), 4);
+        let _ = DwmSetWindowAttribute(hwnd, 36, (&ink as *const u32).cast(), 4);
+        let dpi = GetDpiForWindow(hwnd).max(96);
+        let area = monitor_work_area(hwnd);
+        let (max_w, max_h) = available_window_size(hwnd);
+        let width = scale(dpi, WID).min(max_w);
+        let height = scale(dpi, HEI).min(max_h);
+        SetWindowPos(
+            hwnd,
+            null_mut(),
+            area.left + (area.right - area.left - width) / 2,
+            area.top + (area.bottom - area.top - height) / 2,
+            width,
+            height,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+        // Load only the Windows system RichEdit. Its explicit background covers
+        // the whole client, unlike legacy readonly EDIT WM_CTLCOLOR painting.
+        let rich = LoadLibraryExW(
+            wide("Msftedit.dll").as_ptr(),
+            null_mut(),
+            LOAD_LIBRARY_SEARCH_SYSTEM32,
+        );
+        if rich.is_null() {
+            DestroyWindow(hwnd);
+            return;
+        }
+        let report = CreateWindowExW(
+            0,
+            wide("RICHEDIT50W").as_ptr(),
+            null(),
+            WS_CHILD
+                | WS_VISIBLE
+                | WS_TABSTOP
+                | ES_LEFT as u32
+                | ES_MULTILINE as u32
+                | ES_AUTOVSCROLL as u32
+                | ES_READONLY as u32,
+            0,
+            0,
+            0,
+            0,
+            hwnd,
+            200usize as HMENU,
+            instance,
+            null(),
+        );
+        if report.is_null() {
+            DestroyWindow(hwnd);
+            return;
+        }
+        let ui = Ui {
+            icon: LoadImageW(
+                instance,
+                102usize as *const u16,
+                IMAGE_ICON,
+                scale(dpi, 36),
+                scale(dpi, 36),
+                0,
+            ) as HICON,
+
+            hwnd,
+            report,
+            report_text: String::new(),
+            scroll_track: None,
+            last_scroll: (-1, -1),
+            scroll_dragging: false,
+            buttons: Vec::new(),
+            brush: CreateSolidBrush(REPORT_BG),
+            font: font(dpi, 15, 400),
+            small: font(dpi, 13, 400),
+            bold: font(dpi, 15, 650),
+            title: font(dpi, 26, 700),
+            dpi,
+        };
+        SendMessageW(report, WM_SETFONT, ui.font as usize, 1);
+        SendMessageW(report, EM_EXLIMITTEXT_RICH, 0, 1_048_576);
+        let _ = SetWindowSubclass(report, Some(report_subclass), 1, 0);
+        set_report_theme(report);
+        SendMessageW(
+            report,
+            EM_SETMARGINS,
+            (EC_LEFTMARGIN | EC_RIGHTMARGIN) as usize,
+            (scale(dpi, 12) | (scale(dpi, 12) << 16)) as isize,
+        );
+        let persisted_auto = platform::read_auto_antivirus();
+        let auto_av = persisted_auto.as_ref().is_ok_and(|v| *v);
+        let initial_status = if persisted_auto.is_err() {
+            l.t(
+                "Автопроверка отключена: сохранённое согласие недоступно или некорректно.",
+                "Automatic scan disabled: saved consent is unavailable or invalid.",
+            )
+            .into()
+        } else {
+            String::new()
+        };
+        let mut app = App {
+            ui,
+            l,
+            host: Host::default(),
+            status: initial_status,
+            page: Page::Analysis,
+            show_details: false,
+            auto_av,
+            motion: NavMotion::new(Page::Analysis),
+        };
+        let ids: &[usize] = &[
+            N_ANALYSIS,
+            N_REPORT,
+            N_SETTINGS,
+            PICK,
+            SCAN,
+            AV,
+            RESET,
+            LANGUAGE,
+            DETAILS,
+            SAVE,
+            IMPORT,
+            CLEAR_RECENT,
+            AUTO_AV,
+            N_BEHAVIOR,
+            ENGINE_CHECK,
+            LAB_CHECK,
+            SETTINGS_BACK,
+        ];
+        for &id in ids {
+            let caption = wide(app.caption(id));
+            let child = CreateWindowExW(
+                0,
+                wide("BUTTON").as_ptr(),
+                caption.as_ptr(),
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW as u32,
+                0,
+                0,
+                0,
+                0,
+                hwnd,
+                id as HMENU,
+                instance,
+                null(),
+            );
+            if !child.is_null() {
+                SendMessageW(child, WM_SETFONT, app.ui.bold as usize, 1);
+                let _ = SetWindowSubclass(child, Some(button_subclass), 2, hwnd as usize);
+                app.ui.buttons.push((id, child));
+            }
+        }
+        SetWindowPos(
+            report,
+            HWND_BOTTOM,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE,
+        );
+        DragAcceptFiles(hwnd, 1);
+        app.refresh();
+        STATE.with(|s| *s.borrow_mut() = Some(app));
+        SetTimer(hwnd, 1, 150, None);
+        ShowWindow(hwnd, SW_SHOW);
+        UpdateWindow(hwnd);
+        if let Some(b) = STATE.with(|s| s.borrow().as_ref().and_then(|a| a.button(PICK))) {
+            SetFocus(b);
+        }
+        let mut m: MSG = std::mem::zeroed();
+        while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
+            // Tab/Shift+Tab work across native controls.
+            if !shortcut(hwnd, &m) && IsDialogMessageW(hwnd, &m) == 0 {
+                TranslateMessage(&m);
+                DispatchMessageW(&m);
+            }
+        }
+        PAINT.with(|p| p.set(None));
+        HOVER_TRACK.with(|v| v.borrow_mut().clear());
+        STATE.with(|s| {
+            if let Some(a) = s.borrow_mut().take() {
+                for f in [a.ui.font, a.ui.small, a.ui.bold, a.ui.title] {
+                    DeleteObject(f);
+                }
+                DeleteObject(a.ui.brush);
+                if !a.ui.icon.is_null() {
+                    DestroyIcon(a.ui.icon);
+                }
+            }
+        });
+    }
+}
+unsafe extern "system" fn wnd(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if let Some(visual) = PAINT.with(Cell::get) {
+        if message == WM_DRAWITEM && l != 0 {
+            visual.draw_button(unsafe { &*(l as *const DRAWITEMSTRUCT) });
+            return 1;
+        }
+        if matches!(message, WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT) {
+            unsafe {
+                SetTextColor(w as HDC, TEXT);
+                SetBkColor(w as HDC, REPORT_BG);
+            }
+            return visual.brush as LRESULT;
+        }
+    }
+    let state = STATE.with(|slot| slot.borrow_mut().take());
+    if let Some(mut app) = state {
+        let reply = app.handle(message, w, l);
+        STATE.with(|slot| *slot.borrow_mut() = Some(app));
+        if let Some(r) = reply {
+            return r;
+        }
+    }
+    // No mutable Rust state/borrow remains across a reentrant window message.
+    unsafe { DefWindowProcW(hwnd, message, w, l) }
+}
+impl App {
+    fn s(&self, p: i32) -> i32 {
+        scale(self.ui.dpi, p)
+    }
+    fn t<'a>(&self, a: &'a str, b: &'a str) -> &'a str {
+        self.l.t(a, b)
+    }
+    fn button(&self, id: usize) -> Option<HWND> {
+        self.ui
+            .buttons
+            .iter()
+            .find_map(|(n, b)| (*n == id).then_some(*b))
+    }
+    fn sync_paint(&self) {
+        PAINT.with(|p| {
+            p.set(Some(ButtonPaint {
+                dpi: self.ui.dpi,
+                bold: self.ui.bold,
+                brush: self.ui.brush,
+                page: self.page,
+                lang: self.l,
+                has_file: self.host.path.is_some(),
+                has_report: self.host.report.is_some(),
+                show_details: self.show_details,
+                auto_av: self.auto_av,
+                motion: self.motion,
+            }))
+        });
+    }
+    fn caption(&self, id: usize) -> &'static str {
+        if id == AUTO_AV {
+            auto_caption(self.l, self.auto_av)
+        } else if id == SCAN && self.auto_av {
+            self.t("Анализ + AV", "Inspect + AV")
+        } else {
+            caption_for(self.l, id, self.show_details)
+        }
+    }
+    fn client(&self) -> RECT {
+        let mut r: RECT = unsafe { std::mem::zeroed() };
+        unsafe {
+            GetClientRect(self.ui.hwnd, &mut r);
+        }
+        r
+    }
+    fn geometry(&self) -> Layout {
+        let c = self.client();
+        Layout::new(
+            c.right * 96 / self.ui.dpi as i32,
+            c.bottom * 96 / self.ui.dpi as i32,
+            self.page,
+        )
+    }
+    fn file_evidence(&self) -> Option<EvidenceLevel> {
+        let h = &self.host;
+        h.report.as_ref().map(|r| {
+            locale::assessment_level(
+                r,
+                h.reputation.as_ref(),
+                h.defender,
+                h.clam,
+                h.eset,
+                h.drweb,
+            )
+        })
+    }
+    fn report_header_height(&self, g: Layout) -> i32 {
+        if matches!(self.page, Page::Analysis | Page::Report) && self.host.report.is_some() {
+            if g.h >= 520 { 68 } else { 42 }
+        } else if self.page == Page::Settings {
+            g.settings_header_height()
+        } else {
+            42
+        }
+    }
+    fn av_note(&self) -> &'static str {
+        let h = &self.host;
+        h.av_request.label(
+            self.l,
+            h.report
+                .as_ref()
+                .is_some_and(|r| analysis::known_sample_id(&r.sha256).is_some()),
+        )
+    }
+    fn av_top_status(&self) -> String {
+        let h = &self.host;
+        if !matches!(h.av_request, AvRequest::Finished | AvRequest::Interrupted) {
+            return self.av_note().into();
+        }
+        let d = match h.defender {
+            Defender::NotRun => self.t("не запрошен", "not requested"),
+            Defender::Unavailable => self.t("недоступен", "unavailable"),
+            Defender::NoAlert => self.t("нет сраб.", "no alert"),
+            Defender::AlertOrFailure => self.t("сраб. или сбой", "alert or error"),
+            Defender::Error => self.t("ошибка", "error"),
+            Defender::TimedOut => self.t("тайм-аут", "timeout"),
+            Defender::CleanupFailed => self.t("копия могла остаться", "cleanup failed"),
+        };
+        let c = match h.clam {
+            Clam::NotRun => self.t("не запрошен", "not requested"),
+            Clam::Unavailable => self.t("недоступен", "unavailable"),
+            Clam::NoAlert => self.t("нет сраб.", "no alert"),
+            Clam::Detected => self.t("сраб. или лимит", "alert or limit"),
+            Clam::Error => self.t("ошибка", "error"),
+            Clam::TimedOut => self.t("тайм-аут", "timeout"),
+            Clam::CleanupFailed => self.t("копия могла остаться", "cleanup failed"),
+        };
+        let e = match h.eset {
+            Eset::NotRun => self.t("не запрошен", "not requested"),
+            Eset::Unavailable => self.t("недоступен", "unavailable"),
+            Eset::NoAlert => self.t("нет сраб.", "no alert"),
+            Eset::Detected => self.t("обнаружение", "detection"),
+            Eset::Incomplete => self.t("не завершён", "incomplete"),
+            Eset::Error => self.t("ошибка", "error"),
+            Eset::TimedOut => self.t("тайм-аут", "timeout"),
+            Eset::CleanupFailed => self.t("копия могла остаться", "cleanup failed"),
+        };
+        let w = match h.drweb {
+            DrWeb::NotRun => self.t("не запрошен", "not requested"),
+            DrWeb::Unavailable => self.t("недоступен", "unavailable"),
+            DrWeb::NoAlert => self.t("нет сраб.", "no alert"),
+            DrWeb::Detected => self.t("обнаружение", "detection"),
+            DrWeb::Incomplete => self.t("не завершён", "incomplete"),
+            DrWeb::Error => self.t("ошибка", "error"),
+            DrWeb::TimedOut => self.t("тайм-аут", "timeout"),
+            DrWeb::CleanupFailed => self.t("копия могла остаться", "cleanup failed"),
+        };
+        format!("Defender: {d} · ClamAV: {c} · ESET: {e} · Dr.Web: {w}")
+    }
+    fn layout(&mut self) {
+        self.sync_paint();
+        let g = self.geometry();
+        let (x, y, xx, yy) = (
+            g.left + 13,
+            g.report_top + self.report_header_height(g),
+            g.right - 13,
+            (g.bottom - 9).max(g.report_top + self.report_header_height(g) + 1),
+        );
+        self.ui.scroll_track = Some(self.r(xx - 15, y, xx, yy));
+        self.ui.last_scroll = (-1, -1);
+        unsafe {
+            // Absolute bounds derived from one common layout; the GDI labels
+            // and native controls cannot drift between DPI/resizing passes.
+            MoveWindow(
+                self.ui.report,
+                self.s(x),
+                self.s(y),
+                self.s((xx - x - 15).max(1)),
+                self.s((yy - y).max(1)),
+                1,
+            );
+            ShowWindow(self.ui.report, SW_SHOW);
+            for (id, b) in &self.ui.buttons {
+                if let Some((x, y, ww, hh)) = g.control(*id) {
+                    MoveWindow(*b, self.s(x), self.s(y), self.s(ww.max(1)), self.s(hh), 1);
+                    ShowWindow(*b, SW_SHOW);
+                } else {
+                    ShowWindow(*b, SW_HIDE);
+                }
+                InvalidateRect(*b, null(), 0);
+            }
+            let focus = GetFocus();
+            if !focus.is_null()
+                && focus != self.ui.report
+                && self.ui.buttons.iter().any(|(_, b)| *b == focus)
+                && (IsWindowVisible(focus) == 0 || IsWindowEnabled(focus) == 0)
+            {
+                if let Some(b) = self.button(page_id(self.page)) {
+                    SetFocus(b);
+                }
+            }
+        }
+        self.paint_now();
+    }
+    fn update_dpi(&mut self, dpi: u32, suggested: RECT) {
+        let dpi = dpi.max(96);
+        if dpi != self.ui.dpi {
+            let old = [self.ui.font, self.ui.small, self.ui.bold, self.ui.title];
+            self.ui.dpi = dpi;
+            self.ui.font = font(dpi, 15, 400);
+            self.ui.small = font(dpi, 13, 400);
+            self.ui.bold = font(dpi, 15, 650);
+            self.ui.title = font(dpi, 26, 700);
+            self.sync_paint();
+            unsafe {
+                SendMessageW(self.ui.report, WM_SETFONT, self.ui.font as usize, 1);
+                SendMessageW(
+                    self.ui.report,
+                    EM_SETMARGINS,
+                    (EC_LEFTMARGIN | EC_RIGHTMARGIN) as usize,
+                    (self.s(12) | (self.s(12) << 16)) as isize,
+                );
+                for (_, b) in &self.ui.buttons {
+                    SendMessageW(*b, WM_SETFONT, self.ui.bold as usize, 1);
+                }
+                for f in old {
+                    DeleteObject(f);
+                }
+            }
+        }
+        unsafe {
+            SetWindowPos(
+                self.ui.hwnd,
+                null_mut(),
+                suggested.left,
+                suggested.top,
+                suggested.right - suggested.left,
+                suggested.bottom - suggested.top,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+        self.layout();
+    }
+    fn paint_now(&self) {
+        unsafe {
+            InvalidateRect(self.ui.hwnd, null(), 0);
+        }
+    }
+    fn r(&self, x: i32, y: i32, xx: i32, yy: i32) -> RECT {
+        RECT {
+            left: self.s(x),
+            top: self.s(y),
+            right: self.s(xx),
+            bottom: self.s(yy),
+        }
+    }
+    fn panel(&self, dc: HDC, x: i32, y: i32, xx: i32, yy: i32, bg: u32) {
+        if xx <= x || yy <= y {
+            return;
+        }
+        unsafe {
+            let b = CreateSolidBrush(bg);
+            let p = CreatePen(PS_SOLID, self.s(1), BORDER);
+            let ob = SelectObject(dc, b);
+            let op = SelectObject(dc, p);
+            RoundRect(
+                dc,
+                self.s(x),
+                self.s(y),
+                self.s(xx),
+                self.s(yy),
+                self.s(16),
+                self.s(16),
+            );
+            SelectObject(dc, ob);
+            SelectObject(dc, op);
+            DeleteObject(b);
+            DeleteObject(p);
+        }
+    }
+
+    fn paint_engine_cards(&self, dc: HDC, g: Layout) {
+        // At compact screen sizes, the same four textual statuses remain
+        // the first lines of the selectable RichEdit. Larger settings views
+        // also get a quiet visual dashboard; discovery is not a safety badge.
+        let state = self.host.readiness;
+        for (index, name) in ENGINE_NAMES.iter().enumerate() {
+            let Some((x, y, w, h)) = g.engine_card(index) else {
+                return;
+            };
+            self.panel(dc, x, y, x + w, y + h, INSET);
+            draw(
+                dc,
+                self.ui.small,
+                name,
+                self.r(x + 9, y + 3, x + w - 8, y + 21),
+                TEXT,
+                DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS,
+            );
+            let color = state.color(index);
+            shade(dc, self.r(x + 9, y + 29, x + 13, y + 33), color);
+            draw(
+                dc,
+                self.ui.small,
+                state.label(self.l, index),
+                self.r(x + 19, y + 21, x + w - 8, y + h - 3),
+                color,
+                DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS,
+            );
+        }
+    }
+
+    fn icon(&self, dc: HDC, x: i32, y: i32, size: i32) {
+        if !self.ui.icon.is_null() {
+            unsafe {
+                DrawIconEx(
+                    dc,
+                    self.s(x),
+                    self.s(y),
+                    self.ui.icon,
+                    self.s(size),
+                    self.s(size),
+                    0,
+                    null_mut(),
+                    DI_NORMAL,
+                );
+            }
+        }
+    }
+    fn document_mark(&self, dc: HDC, x: i32, y: i32) {
+        self.panel(dc, x, y, x + 38, y + 38, CARD);
+        unsafe {
+            let pen = CreatePen(PS_SOLID, self.s(1).max(1), DIM);
+            let old = SelectObject(dc, pen);
+            let pts = [(11, 8), (22, 8), (28, 14), (28, 30), (11, 30), (11, 8)];
+            MoveToEx(dc, self.s(x + pts[0].0), self.s(y + pts[0].1), null_mut());
+            for (px, py) in pts.into_iter().skip(1) {
+                LineTo(dc, self.s(x + px), self.s(y + py));
+            }
+            MoveToEx(dc, self.s(x + 22), self.s(y + 8), null_mut());
+            LineTo(dc, self.s(x + 22), self.s(y + 14));
+            LineTo(dc, self.s(x + 28), self.s(y + 14));
+            SelectObject(dc, old);
+            DeleteObject(pen);
+        }
+    }
+    fn banner(&self, hdc: HDC) {
+        let client = self.client();
+        let g = self.geometry();
+        let (l, r, w, h) = (g.left, g.right, g.w, g.h);
+        let host = &self.host;
+        shade(hdc, client, BG);
+        // Persistent navigation rail: understated brand, three primary destinations.
+        shade(hdc, self.r(0, 0, g.sidebar, h), SIDEBAR);
+        shade(hdc, self.r(0, 0, w, 48), SIDEBAR);
+        shade(hdc, self.r(g.sidebar, 48, g.sidebar + 1, h), BORDER);
+        shade(hdc, self.r(0, 47, w, 48), BORDER);
+        self.icon(hdc, 17, 10, 28);
+        draw(
+            hdc,
+            self.ui.bold,
+            "FRACTURE",
+            self.r(55, 0, g.sidebar - 10, 48),
+            TEXT,
+            DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS,
+        );
+        if g.sidebar >= 148 {
+            draw(
+                hdc,
+                self.ui.small,
+                self.t("НАВИГАЦИЯ", "NAVIGATION"),
+                self.r(18, 60, g.sidebar - 10, 77),
+                DIM,
+                DT_SINGLELINE | DT_END_ELLIPSIS,
+            );
+        }
+        if h > 320 {
+            draw(
+                hdc,
+                self.ui.small,
+                concat!("v", env!("CARGO_PKG_VERSION")),
+                self.r(17, h - 47, g.sidebar - 12, h - 26),
+                DIM,
+                DT_SINGLELINE | DT_VCENTER,
+            );
+            draw(
+                hdc,
+                self.ui.small,
+                self.t("Локальный режим", "Local mode"),
+                self.r(17, h - 28, g.sidebar - 12, h - 7),
+                DIM,
+                DT_SINGLELINE | DT_END_ELLIPSIS | DT_VCENTER,
+            );
+        }
+        // Quiet top bar. No language, export, or diagnostic controls here.
+        draw(
+            hdc,
+            self.ui.small,
+            self.t("Локальная проверка файлов", "Local file inspection"),
+            self.r(l, 0, (r - 108).max(l + 1), 48),
+            DIM,
+            DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS,
+        );
+        if r - l >= 240 {
+            let text = if host.work.is_some() {
+                self.t("Выполняется", "Working")
+            } else {
+                self.t("Без запуска", "No execution")
+            };
+            let color = if host.work.is_some() && animation_allowed() {
+                let wave = (self.motion.started.elapsed().as_secs_f32() * std::f32::consts::TAU
+                    / 1.2)
+                    .sin();
+                blend(DIM, TEXT, (wave + 1.0) * 0.5)
+            } else {
+                DIM
+            };
+            shade(hdc, self.r(r - 103, 21, r - 97, 27), color);
+            draw(
+                hdc,
+                self.ui.small,
+                text,
+                self.r(r - 91, 0, r, 48),
+                color,
+                DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS,
+            );
+        }
+        let (title, sub, heading) = match self.page {
+            Page::Analysis => (
+                self.t("Главная", "Home"),
+                self.t(
+                    "Статический анализ файла без исполнения.",
+                    "Static inspection without file execution.",
+                ),
+                self.t("Результаты анализа", "Analysis results"),
+            ),
+            Page::Report => (
+                self.t("Отчёт", "Report"),
+                if self.show_details {
+                    self.t(
+                        "Расширенный аналитический отчёт. Экспорт в настройках.",
+                        "Extended analysis report. Export from Settings.",
+                    )
+                } else {
+                    self.t(
+                        "Аналитический отчёт. Расширенные сведения и экспорт в настройках.",
+                        "Analysis report. Extended details and export in Settings.",
+                    )
+                },
+                self.t("Аналитическая сводка", "Analysis summary"),
+            ),
+            Page::Settings => (
+                self.t("Настройки", "Settings"),
+                self.t(
+                    "Параметры интерфейса и дополнительные инструменты.",
+                    "Interface settings and additional tools.",
+                ),
+                if r - l >= 430 {
+                    self.t("Доступность движков", "Engine availability")
+                } else {
+                    self.t("Движки", "Engines")
+                },
+            ),
+            Page::Behavior => (
+                "FRACTURE Lab",
+                self.t(
+                    "Проверка возможностей ПК. Запуск образцов отключён.",
+                    "Host readiness only. Sample execution disabled.",
+                ),
+                self.t("Диагностика виртуализации", "Virtualization diagnostics"),
+            ),
+        };
+        let title_color = blend(DIM, TEXT, self.motion.fraction());
+        draw(
+            hdc,
+            self.ui.title,
+            title,
+            self.r(l, g.title_y, r, g.title_y + 32),
+            title_color,
+            DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS,
+        );
+        if !g.tiny {
+            draw(
+                hdc,
+                self.ui.small,
+                sub,
+                self.r(l, g.title_y + 35, r, g.title_y + 55),
+                DIM,
+                DT_SINGLELINE | DT_END_ELLIPSIS,
+            );
+        }
+        if self.page == Page::Analysis {
+            let y = g.body_top;
+            self.panel(hdc, l, y, r, g.report_top - 12, SURFACE);
+            let pick = g.control(PICK).unwrap_or((r - 152, y + 12, 140, 38));
+            let wide_card = r - l >= 420;
+            if wide_card {
+                self.document_mark(hdc, l + 16, y + 13);
+            }
+            let tx = l + if wide_card { 66 } else { 13 };
+            let name = host
+                .path
+                .as_ref()
+                .and_then(|p| p.file_name())
+                .map(|s| analysis::sanitize_display(&s.to_string_lossy(), 140))
+                .unwrap_or_else(|| self.t("Файл не выбран", "No file selected").into());
+            let detail = if let Some(bytes) = host.selection_size {
+                format!(
+                    "{bytes} {} · {}",
+                    self.t("байт", "bytes"),
+                    if host.report.is_some() {
+                        self.t("анализ выполнен", "inspection complete")
+                    } else {
+                        self.t("ожидает проверки", "ready to inspect")
+                    }
+                )
+            } else {
+                self.t(
+                    "Перетащите файл в окно · до 256 МиБ",
+                    "Drop a file here · up to 256 MiB",
+                )
+                .into()
+            };
+            draw(
+                hdc,
+                self.ui.bold,
+                &name,
+                self.r(tx, y + 11, pick.0 - 8, y + 32),
+                TEXT,
+                DT_SINGLELINE | DT_END_ELLIPSIS,
+            );
+            draw(
+                hdc,
+                self.ui.small,
+                &detail,
+                self.r(tx, y + 34, pick.0 - 8, y + 53),
+                DIM,
+                DT_SINGLELINE | DT_END_ELLIPSIS,
+            );
+            shade(
+                hdc,
+                self.r(l + 14, g.hero_row - 8, r - 14, g.hero_row - 7),
+                BORDER,
+            );
+        }
+        if self.page == Page::Settings {
+            self.panel(hdc, l, g.body_top, r, g.report_top - 12, SURFACE);
+            if !g.compact {
+                let groups = [
+                    (
+                        self.t("Интерфейс", "Interface"),
+                        self.t("Язык и объём отчёта", "Language and report detail"),
+                    ),
+                    (
+                        self.t("Отчёты и данные", "Reports & data"),
+                        self.t("Импорт, экспорт, журнал", "Import, export, recent checks"),
+                    ),
+                    (
+                        self.t("Проверка и диагностика", "Scanning & diagnostics"),
+                        self.t("Согласие и возможности ПК", "Consent and host diagnostics"),
+                    ),
+                ];
+                for (i, (label, detail)) in groups.into_iter().enumerate() {
+                    let y = g.body_top + 4 + i as i32 * g.settings_stride;
+                    let left_width = if r - l >= 560 {
+                        (r - l) / 2
+                    } else {
+                        r - l - 28
+                    };
+                    draw_caption(
+                        hdc,
+                        self.ui.small,
+                        label,
+                        self.r(l + 14, y, l + 14 + left_width, y + 16),
+                        TEXT,
+                        true,
+                    );
+                    if r - l >= 560 {
+                        draw(
+                            hdc,
+                            self.ui.small,
+                            detail,
+                            self.r(l + 14 + left_width, y, r - 14, y + 16),
+                            DIM,
+                            DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_END_ELLIPSIS,
+                        );
+                    }
+                }
+            }
+        }
+        self.panel(hdc, l, g.report_top, r, g.bottom, SURFACE);
+        let live = host
+            .av_live
+            .as_ref()
+            .filter(|_| matches!(self.page, Page::Analysis | Page::Report));
+        let assessment = if matches!(self.page, Page::Analysis | Page::Report) {
+            self.file_evidence()
+        } else {
+            None
+        };
+        let header_height = self.report_header_height(g);
+        let live_count = live.map(|a| a.count());
+        let header_right = if self.page == Page::Settings {
+            g.control(ENGINE_CHECK).map_or(r - 16, |b| b.0 - 9)
+        } else if live_count.is_some() && r - l >= 430 {
+            r - 126
+        } else {
+            r - 16
+        };
+        let (header, header_color) = assessment.map_or((heading, TEXT), |level| {
+            (level.headline(self.l), evidence_color(level))
+        });
+        if assessment.is_some() && header_color != TEXT {
+            shade(
+                hdc,
+                self.r(
+                    l + 1,
+                    g.report_top + 10,
+                    l + 4,
+                    g.report_top + header_height - 9,
+                ),
+                header_color,
+            );
+        }
+        draw(
+            hdc,
+            self.ui.bold,
+            header,
+            self.r(l + 16, g.report_top + 9, header_right, g.report_top + 33),
+            header_color,
+            DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS,
+        );
+        if let Some(live) = live.filter(|_| r - l >= 430) {
+            let count = format!("{} {}/4", self.t("Статусы", "Statuses"), live.count());
+            draw(
+                hdc,
+                self.ui.small,
+                &count,
+                self.r(r - 130, g.report_top + 9, r - 51, g.report_top + 33),
+                DIM,
+                DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_END_ELLIPSIS,
+            );
+            for engine in 0..4 {
+                let x = r - 46 + engine as i32 * 9;
+                let active = live.phase == AvPhase::Checking(engine) && !live.received(engine);
+                let color = if live.received(engine) {
+                    TEXT
+                } else if active {
+                    if animation_allowed() {
+                        let phase =
+                            live.updated.elapsed().as_secs_f32() * std::f32::consts::TAU / 1.2;
+                        blend(DIM, TEXT, (phase.sin() + 1.0) * 0.5)
+                    } else {
+                        DIM
+                    }
+                } else {
+                    BORDER
+                };
+                shade(
+                    hdc,
+                    self.r(x, g.report_top + 18, x + 6, g.report_top + 24),
+                    color,
+                );
+            }
+        }
+        if self.page == Page::Settings {
+            self.paint_engine_cards(hdc, g);
+        } else if header_height > 42 {
+            // A human-readable independent AV status, not a safety claim.
+            draw(
+                hdc,
+                self.ui.small,
+                &self.av_top_status(),
+                self.r(l + 16, g.report_top + 36, r - 16, g.report_top + 59),
+                DIM,
+                DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS,
+            );
+        }
+        shade(
+            hdc,
+            self.r(
+                l + 16,
+                g.report_top + header_height - 5,
+                r - 16,
+                g.report_top + header_height - 4,
+            ),
+            BORDER,
+        );
+        // Actual current activity remains visible even if a report is scrolled.
+        let status = if self.status.is_empty() {
+            self.t(
+                "FRACTURE не загружает файлы",
+                "FRACTURE does not upload files",
+            )
+        } else {
+            &self.status
+        };
+        draw(
+            hdc,
+            self.ui.small,
+            status,
+            self.r(l, h - 30, r, h - 3),
+            DIM,
+            DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS,
+        );
+    }
+    fn scroll_state(&self) -> (i32, i32, i32) {
+        let (total, first) = unsafe {
+            (
+                SendMessageW(self.ui.report, EM_GETLINECOUNT, 0, 0).max(1) as i32,
+                SendMessageW(self.ui.report, EM_GETFIRSTVISIBLELINE, 0, 0).max(0) as i32,
+            )
+        };
+        let viewport = self
+            .ui
+            .scroll_track
+            .map(|r| (r.bottom - r.top).max(1))
+            .unwrap_or(1);
+        let visible = (viewport / self.s(20).max(1)).max(1);
+        (total, first, visible)
+    }
+    fn thumb(&self, track: RECT) -> Option<RECT> {
+        let (total, first, visible) = self.scroll_state();
+        if total <= visible && first == 0 {
+            return None;
+        }
+        let h = (track.bottom - track.top - self.s(8)).max(1);
+        let n = (h as i64 * visible as i64 / total.max(1) as i64) as i32;
+        let n = n.max(self.s(22)).min(h);
+        let range = (total - visible).max(first).max(1);
+        let step = (h - n) as i64 * first.min(range) as i64 / range as i64;
+        let top = track.top + self.s(4) + step as i32;
+        Some(RECT {
+            left: track.left + self.s(4),
+            top,
+            right: track.right - self.s(3),
+            bottom: top + n,
+        })
+    }
+    fn paint_scrollbar(&self, dc: HDC) {
+        let Some(track) = self.ui.scroll_track else {
+            return;
+        };
+        shade(dc, track, REPORT_BG);
+        let groove = RECT {
+            left: track.left + self.s(3),
+            right: track.right - self.s(2),
+            top: track.top,
+            bottom: track.bottom,
+        };
+        shade(dc, groove, CARD);
+        if let Some(thumb) = self.thumb(track) {
+            shade(
+                dc,
+                thumb,
+                if self.ui.scroll_dragging {
+                    rgb(112, 112, 112)
+                } else {
+                    rgb(74, 74, 74)
+                },
+            );
+        }
+    }
+    fn refresh_scrollbar(&mut self) {
+        let Some(track) = self.ui.scroll_track else {
+            return;
+        };
+        let (total, first, _) = self.scroll_state();
+        if self.ui.last_scroll != (total, first) {
+            self.ui.last_scroll = (total, first);
+            unsafe {
+                InvalidateRect(self.ui.hwnd, &track, 0);
+            }
+        }
+    }
+    fn scroll_to_y(&mut self, y: i32) {
+        let Some(track) = self.ui.scroll_track else {
+            return;
+        };
+        let Some(thumb) = self.thumb(track) else {
+            return;
+        };
+        let (total, first, visible) = self.scroll_state();
+        let span = (track.bottom - track.top - self.s(8) - (thumb.bottom - thumb.top)).max(1);
+        let new = ((y - track.top - self.s(4) - (thumb.bottom - thumb.top) / 2).clamp(0, span)
+            as i64
+            * (total - visible).max(1) as i64
+            / span as i64) as i32;
+        unsafe {
+            SendMessageW(self.ui.report, EM_LINESCROLL, 0, (new - first) as isize);
+            InvalidateRect(self.ui.hwnd, &track, 0);
+        }
+    }
+    fn av_context(&self, g: &Host) -> String {
+        format!(
+            "{}: {}. {}",
+            self.t("Инициирование антивирусной проверки", "Antivirus request"),
+            g.av_origin.label(self.l),
+            g.av_request.label(
+                self.l,
+                g.report
+                    .as_ref()
+                    .is_some_and(|r| analysis::known_sample_id(&r.sha256).is_some())
+            )
+        )
+    }
+    fn report_contents(&self, g: &Host) -> String {
+        let Some(r) = &g.report else {
+            let heading = if g.work.is_some() {
+                self.status.as_str()
+            } else if g.path.is_some() {
+                self.t(
+                    "Файл выбран. Анализ доступен на главной странице.",
+                    "File selected. Analysis is available on Home.",
+                )
+            } else {
+                self.t(
+                    "Результаты анализа отсутствуют. Выберите файл.",
+                    "No analysis results. Select a file.",
+                )
+            };
+            let size = g
+                .selection_size
+                .map(|n| {
+                    format!(
+                        "{}: {n} {}\n",
+                        self.t("Размер", "Size"),
+                        self.t("байт", "bytes")
+                    )
+                })
+                .unwrap_or_default();
+            return format!("{heading}\n{size}\n{}", self.t(
+                "Статический анализ не предусматривает исполнения файла.\nАнтивирусная проверка выполняется отдельно по запросу либо после анализа при включённой настройке.",
+                "Static inspection does not execute the file.\nAntivirus scans are separate, requested manually or after inspection when enabled."
+            ));
+        };
+        let mut preview = String::new();
+        if let Some(live) = &g.av_live {
+            let d = live.pending_label(0, self.l, self.t("статус получен", "status received"));
+            let c = live.pending_label(1, self.l, self.t("статус получен", "status received"));
+            let e = live.pending_label(2, self.l, self.t("статус получен", "status received"));
+            let w = live.pending_label(3, self.l, self.t("статус получен", "status received"));
+            preview = format!("{} · {}: {}/4\n{}\nMicrosoft Defender: {d}\nClamAV: {c}\nESET: {e}\nDr.Web: {w}\n{}\n\n",
+                self.t("ПРЕДВАРИТЕЛЬНЫЕ РЕЗУЛЬТАТЫ", "PROVISIONAL RESULTS"),
+                self.t("Получено статусов", "Engine statuses received"), live.count(),
+                live.label(self.l),
+                self.t("Отчёт предварительный. Результаты незавершённых проверок отсутствуют. Экспорт доступен после завершения.",
+                       "The report below is provisional. Unfinished engines have no result yet. Export is available after completion."));
+        }
+        let rendered = if self.page == Page::Report && self.show_details {
+            locale::render(
+                self.l,
+                r,
+                g.reputation.as_ref(),
+                g.defender,
+                g.clam,
+                g.eset,
+                g.drweb,
+            )
+        } else {
+            locale::render_overview(
+                self.l,
+                r,
+                g.reputation.as_ref(),
+                g.defender,
+                g.clam,
+                g.eset,
+                g.drweb,
+            )
+        };
+        let context = self.av_context(g);
+        if g.av_live.is_some() || g.av_request == AvRequest::Interrupted {
+            format!("{context}\n\n{preview}{rendered}")
+        } else if matches!(
+            g.av_request,
+            AvRequest::SkippedKnown | AvRequest::SkippedConsent
+        ) {
+            // Keep the skip reason visible without implying any engine ran.
+            format!("{context}\n\n{rendered}")
+        } else {
+            format!("{rendered}\n{context}\n")
+        }
+    }
+    fn style_report(&self) {
+        // Styling is additive to the read-only report. Section names are
+        // generated by us; no markup or commands are interpreted from a sample.
+        let hw = self.ui.report;
+        unsafe {
+            SendMessageW(hw, EM_SETREADONLY, 0, 0);
+        }
+        let sections = [
+            self.t("ОЦЕНКА", "ASSESSMENT"),
+            self.t("РЕКОМЕНДАЦИИ", "RECOMMENDATIONS"),
+            self.t("СТАТИЧЕСКИЕ НАБЛЮДЕНИЯ", "STATIC OBSERVATIONS"),
+            self.t("РЕЗУЛЬТАТЫ АНТИВИРУСНОЙ ПРОВЕРКИ", "ANTIVIRUS RESULTS"),
+            self.t("СВЕДЕНИЯ О ФАЙЛЕ", "FILE DETAILS"),
+            self.t("ОГРАНИЧЕНИЯ АНАЛИЗА", "ANALYSIS LIMITATIONS"),
+            self.t("ТАБЛИЦА СЕКЦИЙ PE", "PE SECTION TABLE"),
+            self.t("КАТАЛОГ ZIP", "ZIP INVENTORY"),
+            self.t("ПРЕДВАРИТЕЛЬНЫЕ РЕЗУЛЬТАТЫ", "PROVISIONAL RESULTS"),
+            self.t("КЛАВИАТУРА", "KEYBOARD"),
+            self.t("ЛОКАЛЬНЫЙ РЕЖИМ", "LOCAL MODE"),
+            self.t("ОТЧЁТЫ", "REPORTS"),
+            self.t("ДОСТУПНОСТЬ CLI", "CLI AVAILABILITY"),
+            self.t("ПОСЛЕДНИЕ ПРОВЕРКИ", "RECENT INSPECTIONS"),
+            self.t("ПАРАМЕТРЫ", "PREFERENCES"),
+            "FRACTURE LAB",
+        ];
+        for section in sections {
+            rich_format(hw, section, TEXT, 245);
+        }
+        rich_format(
+            hw,
+            self.t("ОТЧЁТ ОБ АНАЛИЗЕ ФАЙЛА", "FILE ANALYSIS REPORT"),
+            TEXT,
+            280,
+        );
+        for label in [
+            "Microsoft Defender:",
+            "ClamAV:",
+            "ESET:",
+            "Dr.Web:",
+            "VirusTotal:",
+        ] {
+            rich_emphasize(hw, label, TEXT);
+        }
+        if matches!(self.page, Page::Analysis | Page::Report) {
+            if let Some(level) = self.file_evidence() {
+                rich_format(hw, level.headline(self.l), evidence_color(level), 250);
+            }
+            let h = &self.host;
+            if h.report
+                .as_ref()
+                .is_some_and(|r| analysis::known_sample_id(&r.sha256).is_some())
+            {
+                rich_emphasize(
+                    hw,
+                    self.t(
+                        "ТОЧНОЕ СОВПАДЕНИЕ С ИЗВЕСТНЫМ ВРЕДОНОСНЫМ ОБРАЗЦОМ",
+                        "EXACT MATCH TO A KNOWN MALICIOUS SAMPLE",
+                    ),
+                    ALERT,
+                );
+            }
+            if matches!(
+                h.defender,
+                Defender::AlertOrFailure | Defender::CleanupFailed
+            ) {
+                rich_emphasize(hw, "Microsoft Defender:", CAUTION);
+            }
+            if matches!(h.clam, Clam::Detected | Clam::CleanupFailed) {
+                rich_emphasize(hw, "ClamAV:", CAUTION);
+            }
+            if matches!(h.eset, Eset::Detected) {
+                rich_emphasize(hw, "ESET:", ALERT);
+            } else if matches!(h.eset, Eset::CleanupFailed | Eset::Incomplete) {
+                rich_emphasize(hw, "ESET:", CAUTION);
+            }
+            if matches!(h.drweb, DrWeb::Detected) {
+                rich_emphasize(hw, "Dr.Web:", ALERT);
+            } else if matches!(h.drweb, DrWeb::CleanupFailed | DrWeb::Incomplete) {
+                rich_emphasize(hw, "Dr.Web:", CAUTION);
+            }
+        }
+        unsafe {
+            SendMessageW(hw, EM_SETSEL, 0, 0);
+            SendMessageW(hw, EM_SETREADONLY, 1, 0);
+        }
+    }
+    fn settings_contents(&self, g: &Host) -> String {
+        let mut text = format!("{}\n", self.t("ДОСТУПНОСТЬ CLI", "CLI AVAILABILITY"));
+        for (index, name) in ENGINE_NAMES.iter().enumerate() {
+            let separator = if index == 1 || index == 3 {
+                "\n"
+            } else {
+                "  ·  "
+            };
+            text.push_str(&format!(
+                "{name}: {}{separator}",
+                g.readiness.label(self.l, index)
+            ));
+        }
+        text.push_str(self.t(
+            "\nСтатусы относятся к последнему поиску в этом сеансе. Ищутся файлы-кандидаты CLI по известным путям, без запуска движков. Наличие пути не подтверждает совместимость, активную защиту, лицензию, актуальность баз или работоспособность. Это не результат анализа файла. «Не найден / недоступен» не означает, что антивирус не установлен.\n",
+            "\nStatuses refer to the most recent discovery in this session. CLI candidate files are sought in known locations, without starting engines. Finding a path does not confirm compatibility, active protection, licensing, current definitions, or operation. This is not a file scan result. “Not found / inaccessible” does not mean the product is not installed.\n",
+        ));
+        text.push_str(&format!(
+            "\n{}\n",
+            self.t("ПОСЛЕДНИЕ ПРОВЕРКИ", "RECENT INSPECTIONS")
+        ));
+        if g.recent.entries.is_empty() {
+            text.push_str(self.t(
+                "В этом сеансе пока нет завершённых статических анализов.\n",
+                "No completed static inspections in this session.\n",
+            ));
+        }
+        for entry in &g.recent.entries {
+            text.push_str(&format!(
+                "• {}  ·  {} {}  ·  SHA-256 {}…\n",
+                entry.name,
+                entry.bytes,
+                self.t("байт", "bytes"),
+                entry.sha256.chars().take(12).collect::<String>()
+            ));
+        }
+        text.push_str(self.t(
+            "До пяти файлов; только статический анализ, без оценки безопасности. Журнал не сохраняется на диск и очищается при закрытии приложения.\n",
+            "Up to five files; static inspections only, not safety verdicts. The list is not saved to disk and clears on app close.\n",
+        ));
+        text.push_str(&format!(
+            "\n{}\n{} · {}\n{} · {}\n{} · {}\n\n",
+            self.t("ПАРАМЕТРЫ", "PREFERENCES"),
+            self.t("Язык", "Language"),
+            self.t("Русский", "English"),
+            self.t("Технические детали в отчёте", "Technical report details"),
+            if self.show_details {
+                self.t("показаны", "shown")
+            } else {
+                self.t("скрыты", "hidden")
+            },
+            self.t(
+                "Автоматическая антивирусная проверка",
+                "Automatic antivirus checks"
+            ),
+            if self.auto_av {
+                self.t("включена", "enabled")
+            } else {
+                self.t("отключена", "disabled")
+            },
+        ));
+        text.push_str(self.t(
+            "Автопроверка по умолчанию отключена. При согласии она выполняется после каждого инициированного пользователем анализа файла; известные вредоносные SHA-256 пропускаются. Фоновой проверки компьютера нет. Для настройки сохраняется явное локальное согласие.\n\nПоказ технических деталей действует в этом сеансе. TXT всегда сохраняет полный отчёт. Импорт VT принимает существующий JSON с совпадающим SHA-256.\n\nКЛАВИАТУРА\nCtrl+1 — главная. Ctrl+2 — отчёт. Ctrl+3 — настройки. Ctrl+4 — диагностика Lab. Ctrl+O — файл; Ctrl+Enter — анализ; Ctrl+S — полный TXT. Tab / Shift+Tab — фокус; Пробел — кнопка. Ctrl+A / Ctrl+C — выделение и копирование.\n\nЛОКАЛЬНЫЙ РЕЖИМ\nFRACTURE не загружает файлы. Defender, ClamAV, ESET и Dr.Web — отдельные программы, если установлены. FRACTURE не управляет их облачной политикой.\n\nFRACTURE LAB\nТолько диагностика возможностей компьютера. В этой версии файлы не запускаются, виртуальные машины не создаются, настройки Windows не меняются.",
+            "Automatic scans are off by default. When enabled by consent, they run after each user-initiated file inspection; known malicious SHA-256 matches are skipped. No background or host-wide scan. Explicit local consent is stored.\n\nThe technical-details switch applies to this session. TXT export always includes the full report. VT import reads existing JSON with a matching SHA-256.\n\nKEYBOARD\nCtrl+1 — Home; Ctrl+2 — Report; Ctrl+3 — Settings; Ctrl+4 — Lab. Ctrl+O — file; Ctrl+Enter — inspect; Ctrl+S — full TXT. Tab / Shift+Tab — focus; Space — button. Ctrl+A / Ctrl+C — select and copy.\n\nLOCAL MODE\nFRACTURE does not upload files. Defender, ClamAV, ESET and Dr.Web are separate installed tools. FRACTURE does not control their cloud policies.\n\nFRACTURE LAB\nHost diagnostics only. This version does not execute files, create virtual machines or change Windows settings."
+        ));
+        text
+    }
+    fn refresh_report(&mut self, preserve_scroll: bool) {
+        let g = &self.host;
+        let text = match self.page {
+            Page::Analysis | Page::Report => self.report_contents(g),
+            Page::Behavior => lab::describe(self.l, g.lab_evidence),
+            Page::Settings => self.settings_contents(g),
+        };
+        if text == self.ui.report_text {
+            return;
+        }
+        let first = if preserve_scroll {
+            unsafe { SendMessageW(self.ui.report, EM_GETFIRSTVISIBLELINE, 0, 0).max(0) as i32 }
+        } else {
+            0
+        };
+        unsafe {
+            SendMessageW(self.ui.report, WM_SETREDRAW, 0, 0);
+        }
+        wtext(self.ui.report, &text);
+        set_report_theme(self.ui.report);
+        self.style_report();
+        unsafe {
+            if preserve_scroll {
+                let now = SendMessageW(self.ui.report, EM_GETFIRSTVISIBLELINE, 0, 0).max(0) as i32;
+                SendMessageW(self.ui.report, EM_LINESCROLL, 0, (first - now) as isize);
+            }
+            SendMessageW(self.ui.report, WM_SETREDRAW, 1, 0);
+            InvalidateRect(self.ui.report, null(), 0);
+        }
+        self.ui.report_text = text;
+    }
+    fn invalidate_live(&self) {
+        let g = self.geometry();
+        let footer = self.r(g.left, g.h - 30, g.right, g.h);
+        unsafe {
+            InvalidateRect(self.ui.hwnd, &footer, 0);
+        }
+        if matches!(self.page, Page::Analysis | Page::Report) {
+            let header = self.r(
+                g.left,
+                g.report_top,
+                g.right,
+                g.report_top + self.report_header_height(g),
+            );
+            unsafe {
+                InvalidateRect(self.ui.hwnd, &header, 0);
+            }
+        }
+    }
+    fn refresh(&mut self) {
+        self.sync_paint();
+        self.refresh_report(false);
+        let g = &self.host;
+        for (id, b) in &self.ui.buttons {
+            let active = if matches!(
+                *id,
+                N_ANALYSIS | N_BEHAVIOR | N_REPORT | N_SETTINGS | SETTINGS_BACK
+            ) {
+                true
+            } else if g.work.is_some() {
+                false
+            } else {
+                match *id {
+                    PICK | LANGUAGE | DETAILS | LAB_CHECK | AUTO_AV | ENGINE_CHECK => true,
+                    CLEAR_RECENT => !g.recent.entries.is_empty(),
+                    SCAN | RESET => g.path.is_some(),
+                    _ => g.report.is_some(),
+                }
+            };
+            wtext(*b, self.caption(*id));
+            unsafe {
+                EnableWindow(*b, i32::from(active));
+                InvalidateRect(*b, null(), 0);
+            }
+        }
+        self.layout();
+    }
+    fn run_work<F: FnOnce(&mpsc::Sender<Work>) -> Work + Send + 'static>(
+        &mut self,
+        info: &str,
+        f: F,
+    ) {
+        let h = &mut self.host;
+        let (tx, rx) = mpsc::channel();
+        h.work = Some(rx);
+        match std::thread::Builder::new()
+            .name("fileguard-worker".into())
+            .spawn(move || {
+                let result = f(&tx);
+                let _ = tx.send(result);
+            }) {
+            Ok(_) => self.status = info.into(),
+            Err(_) => {
+                h.work = None;
+                if h.av_request == AvRequest::Requested {
+                    h.av_request = AvRequest::Interrupted;
+                }
+                h.av_live = None;
+                if h.readiness == EngineReadiness::Checking {
+                    h.readiness = EngineReadiness::Interrupted;
+                }
+                self.status = self
+                    .t("Не удалось начать проверку.", "Could not start the task.")
+                    .into();
+            }
+        }
+        self.refresh();
+    }
+    fn select_path(&mut self, p: PathBuf) {
+        let g = &mut self.host;
+        if g.work.is_some() {
+            return;
+        }
+        let l = self.l;
+        let hwnd = self.ui.hwnd;
+        let size = match analysis::open_input(&p).and_then(|f| f.metadata()) {
+            Ok(md) => md.len(),
+            Err(e) => {
+                msg(
+                    hwnd,
+                    "FRACTURE",
+                    &format!(
+                        "{}\n\n{}",
+                        l.t(
+                            "Файл отклонён. Предыдущий выбор (если был) сохранён. Выбери обычный локальный файл до 256 МиБ.",
+                            "File rejected. Any previous selection has been kept. Select a regular local file up to 256 MiB."
+                        ),
+                        analysis::sanitize_display(&e.to_string(), 220)
+                    ),
+                    MB_OK | MB_ICONWARNING,
+                );
+                return;
+            }
+        };
+        g.path = Some(p);
+        g.selection_size = Some(size);
+        g.report = None;
+        g.reputation = None;
+        g.defender = Defender::NotRun;
+        g.clam = Clam::NotRun;
+        g.eset = Eset::NotRun;
+        g.drweb = DrWeb::NotRun;
+        g.av_origin = AvOrigin::None;
+        g.av_request = AvRequest::NotRequested;
+        self.status = l
+            .t(
+                "Файл выбран · содержимое ещё не сканировалось",
+                "File selected · contents not scanned yet",
+            )
+            .into();
+        if self.page != Page::Analysis {
+            self.navigate(Page::Analysis);
+        } else {
+            self.refresh();
+        }
+    }
+    fn dropped(&mut self, handle: HDROP) {
+        if self.host.work.is_some() {
+            unsafe {
+                DragFinish(handle);
+            }
+            return;
+        }
+        let count = unsafe { DragQueryFileW(handle, u32::MAX, null_mut(), 0) };
+        let path = if count == 1 {
+            let size = unsafe { DragQueryFileW(handle, 0, null_mut(), 0) };
+            if size > 0 && size <= 32767 {
+                let mut w = vec![0u16; size as usize + 1];
+                let got = unsafe { DragQueryFileW(handle, 0, w.as_mut_ptr(), w.len() as u32) };
+                (got == size).then(|| PathBuf::from(platform::from_wide(&w)))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        unsafe {
+            DragFinish(handle);
+        }
+        if let Some(p) = path {
+            self.select_path(p);
+        } else {
+            self.status = self
+                .t(
+                    "Допускается выбор одного обычного файла.",
+                    "Select exactly one regular file.",
+                )
+                .into();
+            self.paint_now();
+        }
+    }
+    fn navigate(&mut self, next: Page) {
+        if self.page == next {
+            return;
+        }
+        self.motion = NavMotion::begin(self.page, next);
+        self.page = next;
+        if self.motion.animated {
+            unsafe {
+                if SetTimer(self.ui.hwnd, 3, 16, None) == 0 {
+                    self.motion.animated = false;
+                }
+            }
+        }
+        self.refresh();
+    }
+    fn invalidate_nav(&self) {
+        let g = self.geometry();
+        unsafe {
+            for id in [N_ANALYSIS, N_REPORT, N_SETTINGS] {
+                if let Some(b) = self.button(id) {
+                    InvalidateRect(b, null(), 0);
+                }
+            }
+            let title = self.r(g.left, g.title_y, g.right, g.title_y + 34);
+            InvalidateRect(self.ui.hwnd, &title, 0);
+        }
+    }
+    fn revalidate_auto(&mut self, captured: bool) -> bool {
+        if !captured || !self.auto_av {
+            return false;
+        }
+        let allowed =
+            automatic_permitted(captured, self.auto_av, platform::read_auto_antivirus().ok());
+        // A revoked/unreadable consent record disables this session. Never
+        // write a record here and never restore a local OFF state.
+        if !allowed {
+            self.auto_av = false;
+        }
+        allowed
+    }
+    fn start_av_work(&mut self, p: PathBuf, r: Report, origin: AvOrigin, captured_auto: bool) {
+        if self.host.work.is_some() {
+            return;
+        }
+        if origin == AvOrigin::Automatic {
+            if !self.revalidate_auto(captured_auto) {
+                self.auto_av = false;
+                self.host.av_origin = AvOrigin::Automatic;
+                self.host.av_request = AvRequest::SkippedConsent;
+                self.status = self.host.av_request.label(self.l, false).into();
+                self.refresh();
+                return;
+            }
+            if av::automatic_decision(true, &r.sha256) != AutoDecision::Scan {
+                self.host.av_origin = AvOrigin::Automatic;
+                self.host.av_request = if analysis::known_sample_id(&r.sha256).is_some() {
+                    AvRequest::SkippedKnown
+                } else {
+                    AvRequest::NotRequested
+                };
+                self.status = self.host.av_request.label(self.l, false).into();
+                self.refresh();
+                return;
+            }
+        }
+        let session_auto = self.auto_av;
+        let h = &mut self.host;
+        h.defender = Defender::NotRun;
+        h.clam = Clam::NotRun;
+        h.eset = Eset::NotRun;
+        h.drweb = DrWeb::NotRun;
+        h.av_origin = origin;
+        h.av_live = Some(AvLive::new());
+        h.av_request = AvRequest::Requested;
+        let info = if origin == AvOrigin::Automatic {
+            self.l.t(
+                "Подготовка автоматической антивирусной проверки…",
+                "Preparing automatic antivirus checks…",
+            )
+        } else {
+            self.l.t(
+                "Подготовка антивирусной проверки…",
+                "Preparing antivirus checks…",
+            )
+        };
+        self.run_work(info, move |tx| {
+            // The worker might have been scheduled after another instance
+            // revoked consent. Check again before the actual AV call, which
+            // would otherwise create a verified copy. Already authorized
+            // active calls can finish without being interrupted.
+            if origin == AvOrigin::Automatic
+                && !automatic_permitted(
+                    captured_auto,
+                    session_auto,
+                    platform::read_auto_antivirus().ok(),
+                )
+            {
+                return Work::AutoConsentChanged;
+            }
+            let (d, c, e, w) = platform::scan_av(&p, &r, |event| {
+                let _ = tx.send(Work::AvProgress(event));
+            });
+            Work::Av(d, c, e, w)
+        });
+    }
+    fn host_command(&mut self, id: usize) {
+        let l = self.l;
+        let t = |a: &'static str, b: &'static str| l.t(a, b);
+        let hw = self.ui.hwnd;
+        let page = match id {
+            N_ANALYSIS => Some(Page::Analysis),
+            N_BEHAVIOR => Some(Page::Behavior),
+            N_REPORT => Some(Page::Report),
+            N_SETTINGS | SETTINGS_BACK => Some(Page::Settings),
+            _ => None,
+        };
+        if let Some(page) = page {
+            self.navigate(page);
+            return;
+        }
+        let h = &mut self.host;
+        if h.work.is_some() {
+            return;
+        }
+        match id {
+            PICK => {
+                if let Some(p) = platform::choose_file(hw, false, false, l) {
+                    self.select_path(p);
+                }
+            }
+            SCAN => {
+                if let Some(p) = h.path.clone() {
+                    // Results describe the current scan, never previous evidence from a changed file.
+                    h.report = None;
+                    h.reputation = None;
+                    h.defender = Defender::NotRun;
+                    h.clam = Clam::NotRun;
+                    h.eset = Eset::NotRun;
+                    h.drweb = DrWeb::NotRun;
+                    h.av_origin = AvOrigin::None;
+                    h.av_request = AvRequest::NotRequested;
+                    let automatic = self.auto_av;
+                    self.run_work(
+                        t(
+                            "Выполняется локальный статический анализ…",
+                            "Local static analysis in progress…",
+                        ),
+                        move |_| {
+                            let r = analysis::inspect(&p).map_err(|e| e.to_string());
+                            Work::Inspect(p, r, automatic)
+                        },
+                    );
+                }
+            }
+            AV => {
+                if let (Some(p), Some(r)) = (h.path.clone(), h.report.clone()) {
+                    let known_warning = if analysis::known_sample_id(&r.sha256).is_some() {
+                        t(
+                            "Установлено точное совпадение SHA-256 с известным вредоносным образцом. Не открывайте файл. Дополнительная проверка на этом компьютере не обязательна и, как правило, не требуется.\n\n",
+                            "SHA-256 is an exact match to a known malicious sample. Do not open the file. A further host scan is optional and usually unnecessary.\n\n",
+                        )
+                    } else {
+                        ""
+                    };
+                    let question = format!(
+                        "{known_warning}{}",
+                        t(
+                            "Выполнить отдельную проверку временной копии установленными Defender, ClamAV, ESET и Dr.Web? Исходный файл не передаётся движкам. Их облачные компоненты могут обращаться к сети. FRACTURE не отправляет файлы самостоятельно. При ошибке очистки временная копия может сохраниться; не открывайте её.",
+                            "Scan a verified temporary copy with installed Defender, ClamAV, ESET and Dr.Web? The original is not passed to engines. Their own cloud policies may use the network. FRACTURE itself uploads nothing. If cleanup fails, a temporary copy may remain; do not open it."
+                        )
+                    );
+                    if msg(
+                        hw,
+                        "FRACTURE",
+                        &question,
+                        MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
+                    ) == IDYES
+                    {
+                        self.start_av_work(p, r, AvOrigin::Manual, false);
+                    }
+                }
+            }
+            IMPORT => {
+                if let Some(r) = h.report.as_ref() {
+                    let hash = r.sha256.clone();
+                    if let Some(p) = platform::choose_file(hw, false, true, l) {
+                        h.reputation = None;
+                        self.run_work(
+                            t(
+                                "Проверка JSON по SHA-256…",
+                                "Checking JSON against SHA-256…",
+                            ),
+                            move |_| {
+                                Work::Import(
+                                    reputation::load_report(&p, &hash).map_err(|e| e.to_string()),
+                                )
+                            },
+                        );
+                    }
+                }
+            }
+            ENGINE_CHECK => {
+                // Read-only installed-path discovery. No sample, process,
+                // antivirus call, cloud operation or implicit scan consent.
+                h.readiness = EngineReadiness::Checking;
+                self.run_work(
+                    t("Поиск совместимых CLI…", "Looking for compatible CLIs…"),
+                    |_| Work::Readiness(platform::engine_readiness()),
+                );
+            }
+            CLEAR_RECENT => {
+                h.recent.entries.clear();
+                self.status = t("Журнал сеанса очищен.", "Session list cleared.").into();
+                self.refresh();
+            }
+            LAB_CHECK => {
+                // Read-only query independent of the selected sample.
+                h.lab_evidence = None;
+                self.run_work(
+                    t(
+                        "Выполняется диагностика виртуализации…",
+                        "Checking virtualization…",
+                    ),
+                    |_| Work::Lab(lab_win::check_host()),
+                );
+            }
+            SAVE => {
+                if let Some(r) = h.report.as_ref() {
+                    if let Some(out) = platform::choose_file(hw, true, false, l) {
+                        let report = locale::render(
+                            l,
+                            r,
+                            h.reputation.as_ref(),
+                            h.defender,
+                            h.clam,
+                            h.eset,
+                            h.drweb,
+                        );
+                        let context = format!(
+                            "{}: {}. {}",
+                            t("Инициирование антивирусной проверки", "Antivirus request"),
+                            h.av_origin.label(l),
+                            h.av_request
+                                .label(l, analysis::known_sample_id(&r.sha256).is_some())
+                        );
+                        let report = format!("{report}\n{context}\n");
+                        let wrote = platform::create_report(&out).and_then(|mut f| {
+                            f.write_all(report.as_bytes())?;
+                            f.flush()?;
+                            f.sync_all()
+                        });
+                        if wrote.is_err() {
+                            msg(
+                                hw,
+                                "FRACTURE",
+                                t(
+                                    "Экспорт не выполнен. Укажите новое имя файла в локальной папке. Перезапись существующего файла не выполняется.",
+                                    "Report not saved. Choose a new name in a local folder. Existing files are never overwritten.",
+                                ),
+                                MB_OK | MB_ICONWARNING,
+                            );
+                        } else {
+                            self.status = t("Отчёт экспортирован.", "Report exported.").into();
+                            self.paint_now();
+                        }
+                    }
+                }
+            }
+            AUTO_AV => {
+                let enable = !self.auto_av;
+                if enable
+                    && msg(
+                        hw,
+                        "FRACTURE",
+                        t(
+                            "Включить автоматическую антивирусную проверку после каждого успешного анализа файла, инициированного пользователем?\n\nДля установленных Defender, ClamAV, ESET и Dr.Web могут создаваться проверенные временные копии. Собственные облачные компоненты антивирусов могут обращаться к сети и передавать данные согласно их настройкам; FRACTURE не управляет ими и сама файлы не загружает. При ошибке очистки временная копия может сохраниться. Не открывайте её.\n\nТочные известные вредоносные SHA-256 пропускаются. Фонового или полного сканирования компьютера и запуска файла не будет. Согласие сохраняется локально; отключить можно в настройках.",
+                            "Enable automatic antivirus checks after each successful file inspection initiated by the user?\n\nVerified temporary copies may be created for installed Defender, ClamAV, ESET and Dr.Web. Vendor cloud components may use the network or transfer data under their own policies; FRACTURE does not control them and uploads nothing itself. If cleanup fails, a temporary copy may remain; do not open it.\n\nExact known malicious SHA-256 matches are skipped. There is no background or whole-computer scan and no sample execution. Consent is stored locally and can be disabled in Settings.",
+                        ),
+                        MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
+                    ) != IDYES
+                {
+                    return;
+                }
+                // Fail closed for this session even when the persistence attempt fails.
+                self.auto_av = false;
+                match platform::save_auto_antivirus(enable) {
+                    Ok(()) => {
+                        self.auto_av = enable;
+                        self.status = if enable {
+                            t(
+                                "Автопроверка включена. Согласие сохранено.",
+                                "Automatic checks enabled. Consent saved.",
+                            )
+                        } else {
+                            t("Автопроверка отключена.", "Automatic checks disabled.")
+                        }
+                        .into();
+                    }
+                    Err(_) => {
+                        self.status=t("Автопроверка отключена для текущего сеанса. Сохранение настройки не подтверждено.","Automatic checks disabled for this session. Setting persistence is unconfirmed.").into();
+                        msg(
+                            hw,
+                            "FRACTURE",
+                            t(
+                                "Сохранение согласия не подтверждено. В этом сеансе автопроверка отключена. При следующем запуске проверьте состояние настройки: ранее сохранённое значение могло остаться.",
+                                "Consent persistence was not confirmed. Automatic checks are disabled in this session. Verify the setting on next launch: a previous saved value may remain.",
+                            ),
+                            MB_OK | MB_ICONWARNING,
+                        );
+                    }
+                }
+                self.refresh();
+            }
+            DETAILS => {
+                self.show_details = !self.show_details;
+                self.status = if self.show_details {
+                    t(
+                        "Активирован расширенный аналитический отчёт.",
+                        "Technical report details enabled.",
+                    )
+                } else {
+                    t(
+                        "Активирован краткий аналитический отчёт.",
+                        "Compact report overview enabled.",
+                    )
+                }
+                .into();
+                self.refresh();
+            }
+            LANGUAGE => {
+                self.l = if l == Lang::Ru { Lang::En } else { Lang::Ru };
+                if platform::save_language(self.l).is_err() {
+                    self.status = self
+                        .t(
+                            "Язык изменён для текущего сеанса. Сохранение параметров недоступно.",
+                            "Language changed for this session. Settings unavailable.",
+                        )
+                        .into();
+                } else {
+                    self.status.clear();
+                }
+                self.refresh();
+            }
+            RESET => {
+                h.path = None;
+                h.selection_size = None;
+                h.report = None;
+                h.reputation = None;
+                h.defender = Defender::NotRun;
+                h.clam = Clam::NotRun;
+                h.eset = Eset::NotRun;
+                h.drweb = DrWeb::NotRun;
+                h.av_origin = AvOrigin::None;
+                h.av_request = AvRequest::NotRequested;
+                self.status.clear();
+                self.refresh();
+            }
+            _ => {}
+        }
+    }
+    fn receive_av_progress(&mut self, event: Progress) {
+        let h = &mut self.host;
+        let Some(live) = h.av_live.as_mut() else {
+            return;
+        };
+        match event {
+            Progress::DefenderDone(result) => h.defender = result,
+            Progress::ClamDone(result) => h.clam = result,
+            Progress::EsetDone(result) => h.eset = result,
+            Progress::DrWebDone(result) => h.drweb = result,
+            _ => {}
+        }
+        live.accept(event);
+        self.status = live.label(self.l).into();
+    }
+    fn tick(&mut self) {
+        if self.host.work.is_none() {
+            return;
+        }
+        let mut latest_progress = false;
+        let mut terminal = None;
+        // At most a few AV milestones per engine; drain them without issuing
+        // layouts or a full control refresh for each event.
+        for _ in 0..16 {
+            let received = self.host.work.as_ref().map(|rx| rx.try_recv());
+            match received {
+                Some(Ok(Work::AvProgress(event))) => {
+                    self.receive_av_progress(event);
+                    latest_progress = true;
+                }
+                Some(Ok(result)) => {
+                    terminal = Some(Some(result));
+                    break;
+                }
+                Some(Err(mpsc::TryRecvError::Empty)) => break,
+                Some(Err(mpsc::TryRecvError::Disconnected)) | None => {
+                    terminal = Some(None);
+                    break;
+                }
+            }
+        }
+        let Some(work) = terminal else {
+            if latest_progress {
+                self.refresh_report(true);
+                self.invalidate_live();
+            }
+            return;
+        };
+        // A different window may revoke consent during static inspection.
+        // Re-read before queuing any automatic task, including the known-hash
+        // skip path. Current or captured OFF can never enable an automatic scan.
+        let auto_requested = matches!(&work, Some(Work::Inspect(_, Ok(_), true)));
+        let auto_allowed = auto_requested && self.revalidate_auto(true);
+        let h = &mut self.host;
+        h.work = None;
+        if h.av_request == AvRequest::Requested && !matches!(&work, Some(Work::Av(..))) {
+            h.av_request = AvRequest::Interrupted;
+        }
+        h.av_live = None;
+        if h.readiness == EngineReadiness::Checking && !matches!(&work, Some(Work::Readiness(_))) {
+            h.readiness = EngineReadiness::Interrupted;
+        }
+        let mut detail = None;
+        let mut next_auto = None;
+        let l = self.l;
+        let t = |a: &'static str, b: &'static str| l.t(a, b);
+        self.status = match work {
+            Some(Work::Inspect(p, Ok(r), requested_auto)) => {
+                let decision = av::automatic_decision(requested_auto && auto_allowed, &r.sha256);
+                if decision == AutoDecision::Scan {
+                    next_auto = Some((p.clone(), r.clone(), requested_auto));
+                }
+                h.path = Some(p);
+                h.selection_size = Some(r.size);
+                h.recent.record(&r);
+                h.report = Some(r);
+                h.reputation = None;
+                h.defender = Defender::NotRun;
+                h.clam = Clam::NotRun;
+                h.eset = Eset::NotRun;
+                h.drweb = DrWeb::NotRun;
+                h.av_origin = AvOrigin::None;
+                h.av_request = AvRequest::NotRequested;
+                if requested_auto && !auto_allowed {
+                    // The request captured ON before static analysis, but
+                    // current authorization is no longer affirmative.
+                    self.auto_av = false;
+                    h.av_origin = AvOrigin::Automatic;
+                    h.av_request = AvRequest::SkippedConsent;
+                    h.av_request.label(l, false)
+                } else if decision == AutoDecision::SkipKnown {
+                    h.av_origin = AvOrigin::Automatic;
+                    h.av_request = AvRequest::SkippedKnown;
+                    t(
+                        "Автопроверка пропущена: известный вредоносный SHA-256. Копия не создана.",
+                        "Automatic check skipped: known malicious SHA-256. No copy created.",
+                    )
+                } else {
+                    t(
+                        "Локальный анализ завершён · образец не запускался",
+                        "Local analysis complete · sample not executed",
+                    )
+                }
+            }
+            Some(Work::Inspect(_, Err(e), _)) => {
+                detail = Some(e);
+                t("Не удалось прочитать файл.", "Could not read the file.")
+            }
+            Some(Work::Av(d, c, e, w)) => {
+                h.defender = d;
+                h.clam = c;
+                h.eset = e;
+                h.drweb = w;
+                h.av_request = AvRequest::Finished;
+                t(
+                    "Антивирусная проверка завершена. Результаты движков представлены отдельно.",
+                    "Antivirus checks completed. Individual engine results are available.",
+                )
+            }
+            Some(Work::Import(Ok(r))) => {
+                h.reputation = Some(r);
+                t(
+                    "Внешний отчёт импортирован · SHA-256 совпадает",
+                    "External report imported · SHA-256 matches",
+                )
+            }
+            Some(Work::Import(Err(e))) => {
+                detail = Some(e);
+                t(
+                    "Импорт отклонён. Требуется JSON VirusTotal с соответствующим SHA-256.",
+                    "Report rejected. Use the VT file JSON for this SHA-256.",
+                )
+            }
+            Some(Work::AutoConsentChanged) => {
+                self.auto_av = false;
+                h.av_origin = AvOrigin::Automatic;
+                h.av_request = AvRequest::SkippedConsent;
+                h.av_request.label(l, false)
+            }
+            Some(Work::Readiness(found)) => {
+                h.readiness = EngineReadiness::Checked(found);
+                t(
+                    "Поиск CLI завершён. Это не проверка файла или активной защиты.",
+                    "CLI discovery finished. This is not a file scan or protection check.",
+                )
+            }
+            Some(Work::Lab(evidence)) => {
+                h.lab_evidence = Some(evidence);
+                t(
+                    "Проверка компьютера завершена. Запуск файлов отключён.",
+                    "Host check finished. File execution is disabled.",
+                )
+            }
+            None | Some(Work::AvProgress(_)) => t(
+                "Задача прервана. Полученные результаты могут быть неполными.",
+                "Task interrupted. Received results may be incomplete.",
+            ),
+        }
+        .into();
+        if let Some((p, r, captured)) = next_auto {
+            self.start_av_work(p, r, AvOrigin::Automatic, captured);
+            return;
+        }
+        self.refresh_report(true);
+        self.refresh();
+        if let Some(d) = detail {
+            msg(
+                self.ui.hwnd,
+                "FRACTURE",
+                &format!("{}\n\n{}", self.status, analysis::sanitize_display(&d, 240)),
+                MB_OK | MB_ICONWARNING,
+            );
+        }
+    }
+    fn handle(&mut self, m: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
+        let hwnd = self.ui.hwnd;
+        match m {
+            WM_ERASEBKGND => Some(1),
+            WM_SIZE => {
+                if w != SIZE_MINIMIZED as usize {
+                    self.layout();
+                }
+                Some(0)
+            }
+            WM_GETMINMAXINFO => {
+                if l != 0 {
+                    unsafe {
+                        let p = &mut *(l as *mut MINMAXINFO);
+                        let (w, h) = available_window_size(hwnd);
+                        p.ptMinTrackSize.x = self.s(600).min(w);
+                        p.ptMinTrackSize.y = self.s(435).min(h);
+                    }
+                }
+                Some(0)
+            }
+            WM_DPICHANGED if l != 0 => {
+                self.update_dpi((w & 0xffff) as u32, unsafe { *(l as *const RECT) });
+                Some(0)
+            }
+            WM_PAINT => {
+                unsafe {
+                    let mut ps: PAINTSTRUCT = std::mem::zeroed();
+                    let dc = BeginPaint(hwnd, &mut ps);
+                    let c = self.client();
+                    let mem = CreateCompatibleDC(dc);
+                    let bitmap = if !mem.is_null() && c.right > 0 && c.bottom > 0 {
+                        CreateCompatibleBitmap(dc, c.right, c.bottom)
+                    } else {
+                        null_mut()
+                    };
+                    if !bitmap.is_null() {
+                        let old = SelectObject(mem, bitmap);
+                        self.banner(mem);
+                        self.paint_scrollbar(mem);
+                        BitBlt(dc, 0, 0, c.right, c.bottom, mem, 0, 0, SRCCOPY);
+                        SelectObject(mem, old);
+                        DeleteObject(bitmap);
+                    } else {
+                        self.banner(dc);
+                        self.paint_scrollbar(dc);
+                    }
+                    if !mem.is_null() {
+                        DeleteDC(mem);
+                    }
+                    EndPaint(hwnd, &ps);
+                }
+                Some(0)
+            }
+
+            WM_LBUTTONDOWN => {
+                let (x, y) = coords(l);
+                if self
+                    .ui
+                    .scroll_track
+                    .is_some_and(|r| x >= r.left && x < r.right && y >= r.top && y < r.bottom)
+                {
+                    self.ui.scroll_dragging = true;
+                    unsafe {
+                        SetCapture(hwnd);
+                    }
+                    self.scroll_to_y(y);
+                    return Some(0);
+                }
+                None
+            }
+            WM_MOUSEMOVE if self.ui.scroll_dragging => {
+                self.scroll_to_y(coords(l).1);
+                Some(0)
+            }
+            WM_LBUTTONUP if self.ui.scroll_dragging => {
+                self.ui.scroll_dragging = false;
+                unsafe {
+                    ReleaseCapture();
+                }
+                Some(0)
+            }
+            WM_CAPTURECHANGED => {
+                self.ui.scroll_dragging = false;
+                None
+            }
+            WM_MOUSEWHEEL => {
+                let delta = ((w >> 16) & 0xffff) as u16 as i16 as i32;
+                if self.ui.scroll_track.is_some() && delta != 0 {
+                    unsafe {
+                        SendMessageW(
+                            self.ui.report,
+                            EM_LINESCROLL,
+                            0,
+                            (-delta.signum() * (delta.abs() / 120).max(1) * 3) as isize,
+                        );
+                    }
+                    self.refresh_scrollbar();
+                    return Some(0);
+                }
+                None
+            }
+            WM_DROPFILES => {
+                self.dropped(w as HDROP);
+                Some(0)
+            }
+            WM_COMMAND => {
+                let id = w & 0xffff;
+                if ((w >> 16) & 0xffff) == 0 && l != 0 {
+                    self.host_command(id);
+                }
+                Some(0)
+            }
+            WM_TIMER => {
+                if w == 1 {
+                    self.tick();
+                    self.refresh_scrollbar();
+                    if self
+                        .host
+                        .av_live
+                        .as_ref()
+                        .is_some_and(|a| matches!(a.phase, AvPhase::Checking(_)))
+                        && matches!(self.page, Page::Analysis | Page::Report)
+                        && animation_allowed()
+                    {
+                        self.invalidate_live();
+                    }
+                    if self.host.work.is_some() && animation_allowed() {
+                        let g = self.geometry();
+                        let bar = self.r(g.left, 0, g.right, 48);
+                        unsafe {
+                            InvalidateRect(hwnd, &bar, 0);
+                        }
+                    }
+                } else if w == 2 {
+                    tick_hover(hwnd);
+                } else if w == 3 {
+                    if !animation_allowed() || self.motion.fraction() >= 0.999 {
+                        self.motion.animated = false;
+                        self.sync_paint();
+                        unsafe {
+                            KillTimer(hwnd, 3);
+                        }
+                    }
+                    self.invalidate_nav();
+                }
+                Some(0)
+            }
+            WM_CLOSE => {
+                if self.host.work.is_some() {
+                    msg(
+                        hwnd,
+                        "FRACTURE",
+                        self.t(
+                            "Дождись завершения локальной проверки.",
+                            "Wait for the local task to finish.",
+                        ),
+                        MB_OK | MB_ICONINFORMATION,
+                    );
+                    return Some(0);
+                }
+                unsafe {
+                    DestroyWindow(hwnd);
+                    PostQuitMessage(0);
+                }
+                Some(0)
+            }
+            WM_DESTROY => {
+                unsafe {
+                    PostQuitMessage(0);
+                }
+                Some(0)
+            }
+            _ => None,
+        }
+    }
+}
+
+impl ButtonPaint {
+    fn s(&self, p: i32) -> i32 {
+        scale(self.dpi, p)
+    }
+    fn nav_weight(&self, id: usize) -> f32 {
+        let page = match id {
+            N_ANALYSIS => Page::Analysis,
+            N_REPORT => Page::Report,
+            N_SETTINGS => Page::Settings,
+            _ => return 0.0,
+        };
+        self.motion.highlight(page)
+    }
+    fn nav_icon(&self, dc: HDC, id: usize, x: i32, y: i32, color: u32) {
+        unsafe {
+            let pen = CreatePen(PS_SOLID, self.s(1).max(1), color);
+            let oldp = SelectObject(dc, pen);
+            let oldb = SelectObject(dc, GetStockObject(NULL_BRUSH));
+            let line = |pts: &[(i32, i32)]| {
+                if let Some(&(a, b)) = pts.first() {
+                    MoveToEx(dc, x + self.s(a), y + self.s(b), null_mut());
+                }
+                for &(a, b) in pts.iter().skip(1) {
+                    LineTo(dc, x + self.s(a), y + self.s(b));
+                }
+            };
+            match id {
+                N_ANALYSIS => {
+                    for (a, b) in [(0, 0), (9, 0), (0, 9), (9, 9)] {
+                        Rectangle(
+                            dc,
+                            x + self.s(a),
+                            y + self.s(b),
+                            x + self.s(a + 7),
+                            y + self.s(b + 7),
+                        );
+                    }
+                }
+                N_BEHAVIOR => {
+                    for (a, top, bottom) in
+                        [(0, 6, 10), (4, 3, 13), (8, 0, 16), (12, 5, 11), (16, 2, 14)]
+                    {
+                        line(&[(a, top), (a, bottom)]);
+                    }
+                }
+                N_REPORT => {
+                    line(&[(2, 0), (11, 0), (15, 4), (15, 16), (2, 16), (2, 0)]);
+                    line(&[(11, 0), (11, 4), (15, 4)]);
+                    line(&[(5, 8), (12, 8)]);
+                    line(&[(5, 12), (12, 12)]);
+                }
+                N_SETTINGS => {
+                    Ellipse(
+                        dc,
+                        x + self.s(1),
+                        y + self.s(1),
+                        x + self.s(15),
+                        y + self.s(15),
+                    );
+                    Ellipse(
+                        dc,
+                        x + self.s(6),
+                        y + self.s(6),
+                        x + self.s(10),
+                        y + self.s(10),
+                    );
+                    for (a, b, c, d) in
+                        [(8, 0, 8, -2), (8, 16, 8, 18), (0, 8, -2, 8), (16, 8, 18, 8)]
+                    {
+                        line(&[(a, b), (c, d)]);
+                    }
+                }
+                _ => {}
+            }
+            SelectObject(dc, oldp);
+            SelectObject(dc, oldb);
+            DeleteObject(pen);
+        }
+    }
+    fn draw_button(&self, p: &DRAWITEMSTRUCT) {
+        let id = p.CtlID as usize;
+        let mut r = p.rcItem;
+        let disabled = p.itemState & ODS_DISABLED != 0;
+        let pressed = p.itemState & ODS_SELECTED != 0;
+        let focus = p.itemState & ODS_FOCUS != 0;
+        let nav = matches!(id, N_ANALYSIS | N_REPORT | N_SETTINGS);
+        let weight = if nav { self.nav_weight(id) } else { 0.0 };
+        let selected = weight > 0.001;
+        let backdrop = if nav {
+            SIDEBAR
+        } else if self.page == Page::Report || self.page == Page::Behavior {
+            BG
+        } else {
+            SURFACE
+        };
+        shade(p.hDC, r, backdrop);
+        let primary = (id == PICK && !self.has_file)
+            || (id == SCAN && self.has_file && !self.has_report)
+            || matches!(id, LAB_CHECK);
+        // AV is always an optional secondary action. Export is in Settings.
+        let edge = if focus {
+            TEXT
+        } else if nav {
+            blend(SIDEBAR, BORDER, weight)
+        } else {
+            BORDER
+        };
+        let hover = if disabled || pressed {
+            0.0
+        } else {
+            hover_value(p.hwndItem)
+        };
+        let fill = if disabled {
+            INSET
+        } else if primary {
+            if pressed {
+                rgb(204, 202, 198)
+            } else {
+                blend(TEXT, rgb(255, 255, 255), hover)
+            }
+        } else if pressed {
+            HOVER
+        } else if nav {
+            blend(blend(SIDEBAR, HOVER, weight), HOVER, hover * 0.55)
+        } else {
+            blend(CARD, HOVER, hover)
+        };
+        unsafe {
+            let brush = CreateSolidBrush(fill);
+            let pen = CreatePen(PS_SOLID, self.s(if focus { 2 } else { 1 }).max(1), edge);
+            let ob = SelectObject(p.hDC, brush);
+            let op = SelectObject(p.hDC, pen);
+            RoundRect(
+                p.hDC,
+                r.left,
+                r.top,
+                r.right,
+                r.bottom,
+                self.s(12),
+                self.s(12),
+            );
+            SelectObject(p.hDC, ob);
+            SelectObject(p.hDC, op);
+            DeleteObject(brush);
+            DeleteObject(pen);
+        }
+        if focus && primary && !disabled {
+            let mut inner = p.rcItem;
+            let gap = self.s(4);
+            inner.left += gap;
+            inner.top += gap;
+            inner.right -= gap;
+            inner.bottom -= gap;
+            unsafe {
+                DrawFocusRect(p.hDC, &inner);
+            }
+        }
+        if selected {
+            shade(
+                p.hDC,
+                RECT {
+                    left: r.left + 1,
+                    top: r.top + self.s(7),
+                    right: r.left + self.s(4),
+                    bottom: r.bottom - self.s(7),
+                },
+                blend(SIDEBAR, TEXT, weight),
+            );
+        }
+        let control_width = r.right - r.left;
+        let nav_with_icon = nav && control_width >= self.s(110);
+        if nav_with_icon {
+            self.nav_icon(
+                p.hDC,
+                id,
+                r.left + self.s(15),
+                r.top + ((r.bottom - r.top) - self.s(16)) / 2,
+                blend(DIM, TEXT, weight),
+            );
+            r.left += self.s(42);
+            r.right -= self.s(9);
+        } else {
+            let margin = if control_width < self.s(92) {
+                self.s(4)
+            } else {
+                self.s(9)
+            };
+            r.left += margin;
+            r.right -= margin;
+        }
+        r.top += self.s(2);
+        r.bottom -= self.s(2);
+        let caption = if id == AUTO_AV {
+            auto_caption(self.lang, self.auto_av)
+        } else if id == SCAN && self.auto_av {
+            self.lang.t("Анализ + AV", "Inspect + AV")
+        } else if !nav
+            && (control_width < self.s(124)
+                || (matches!(id, ENGINE_CHECK | CLEAR_RECENT) && control_width < self.s(184)))
+        {
+            compact_caption_for(self.lang, id, self.show_details)
+        } else {
+            caption_for(self.lang, id, self.show_details)
+        };
+        draw_caption(
+            p.hDC,
+            self.bold,
+            caption,
+            r,
+            if disabled {
+                DISABLED
+            } else if primary {
+                PRIMARY_INK
+            } else if nav {
+                blend(DIM, TEXT, weight)
+            } else {
+                TEXT
+            },
+            nav_with_icon,
+        );
+    }
+}
+
+fn auto_caption(l: Lang, enabled: bool) -> &'static str {
+    if enabled {
+        l.t("Авто AV: вкл.", "Auto AV: on")
+    } else {
+        l.t("Авто AV: выкл.", "Auto AV: off")
+    }
+}
+fn caption_for(l: Lang, id: usize, details: bool) -> &'static str {
+    match id {
+        PICK => l.t("Выбрать файл…", "Choose file…"),
+        SCAN => l.t("Анализ файла", "Inspect file"),
+        N_ANALYSIS => l.t("Главная", "Home"),
+        N_BEHAVIOR => l.t("Открыть Lab", "Open Lab"),
+        N_REPORT => l.t("Отчёт", "Report"),
+        N_SETTINGS => l.t("Настройки", "Settings"),
+        AV => l.t("Антивирусы", "Antivirus"),
+        LAB_CHECK => l.t("Проверить компьютер", "Check host"),
+        ENGINE_CHECK => l.t("Проверить наличие CLI", "Check installed CLIs"),
+        CLEAR_RECENT => l.t("Очистить журнал", "Clear recent list"),
+        IMPORT => l.t("Импорт VT…", "Import VT…"),
+        SAVE => l.t("Экспорт TXT…", "Export TXT…"),
+        LANGUAGE => l.t("Русский → EN", "English → RU"),
+        DETAILS => {
+            if details {
+                l.t("Детали: включены", "Details: enabled")
+            } else {
+                l.t("Детали: скрыты", "Details: hidden")
+            }
+        }
+        SETTINGS_BACK => l.t("Назад", "Back"),
+        RESET => l.t("Сброс", "Clear"),
+        _ => "",
+    }
+}
+fn compact_caption_for(l: Lang, id: usize, details: bool) -> &'static str {
+    match id {
+        PICK => l.t("Выбрать…", "Choose…"),
+        SCAN => l.t("Анализ", "Inspect"),
+        LANGUAGE => l.t("RU → EN", "EN → RU"),
+        SAVE => l.t("TXT…", "TXT…"),
+        IMPORT => l.t("Импорт VT…", "VT import…"),
+        LAB_CHECK => l.t("Диагностика", "Diagnostics"),
+        ENGINE_CHECK => l.t("Поиск CLI", "Check CLIs"),
+        CLEAR_RECENT => l.t("Очистить", "Clear list"),
+        DETAILS => {
+            if details {
+                l.t("Детали: да", "Details: on")
+            } else {
+                l.t("Детали: нет", "Details: off")
+            }
+        }
+        _ => caption_for(l, id, details),
+    }
+}
+fn page_id(p: Page) -> usize {
+    match p {
+        Page::Analysis => N_ANALYSIS,
+        Page::Behavior => N_SETTINGS,
+        Page::Report => N_REPORT,
+        Page::Settings => N_SETTINGS,
+    }
+}
+fn monitor_work_area(hwnd: HWND) -> RECT {
+    unsafe {
+        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        let mut info: MONITORINFO = std::mem::zeroed();
+        info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        if !monitor.is_null() && GetMonitorInfoW(monitor, &mut info) != 0 {
+            info.rcWork
+        } else {
+            RECT {
+                left: 0,
+                top: 0,
+                right: GetSystemMetrics(SM_CXSCREEN),
+                bottom: GetSystemMetrics(SM_CYSCREEN),
+            }
+        }
+    }
+}
+fn available_window_size(hwnd: HWND) -> (i32, i32) {
+    let area = monitor_work_area(hwnd);
+    (
+        (area.right - area.left - 8).max(1),
+        (area.bottom - area.top - 8).max(1),
+    )
+}
+fn shortcut(hwnd: HWND, m: &MSG) -> bool {
+    // Match only our window and children; dialogs use their native keys.
+    if m.message != WM_KEYDOWN || (m.hwnd != hwnd && unsafe { IsChild(hwnd, m.hwnd) } == 0) {
+        return false;
+    }
+    let (ctrl, alt) = unsafe {
+        (
+            GetKeyState(VK_CONTROL as i32) < 0,
+            GetKeyState(VK_MENU as i32) < 0,
+        )
+    };
+    if alt {
+        return false;
+    }
+    let id = if ctrl {
+        match m.wParam as u16 {
+            0x4F => Some(PICK),
+            0x53 => Some(SAVE),
+            VK_RETURN => Some(SCAN),
+            0x31 => Some(N_ANALYSIS),
+            0x32 => Some(N_REPORT),
+            0x33 => Some(N_SETTINGS),
+            0x34 => Some(N_BEHAVIOR),
+            _ => None,
+        }
+    } else if m.wParam as u16 == VK_RETURN {
+        STATE.with(|s| {
+            s.borrow().as_ref().and_then(|a| {
+                a.ui.buttons
+                    .iter()
+                    .find_map(|(id, b)| (*b == m.hwnd).then_some(*id))
+            })
+        })
+    } else {
+        None
+    };
+    let Some(id) = id else {
+        return false;
+    };
+    // Do not trigger repeated picker/scan/save if a key is held down.
+    if (m.lParam as usize & (1 << 30)) != 0 {
+        return true;
+    }
+    let child = STATE.with(|s| s.borrow().as_ref().and_then(|a| a.button(id)));
+    if let Some(child) = child {
+        if unsafe { IsWindowEnabled(child) } != 0 {
+            unsafe {
+                SendMessageW(hwnd, WM_COMMAND, id, child as isize);
+            }
+        }
+    }
+    true
+}
+#[derive(Clone, Copy)]
+struct Layout {
+    w: i32,
+    h: i32,
+    sidebar: i32,
+    left: i32,
+    right: i32,
+    title_y: i32,
+    body_top: i32,
+    report_top: i32,
+    bottom: i32,
+    compact: bool,
+    tiny: bool,
+    hero_row: i32,
+    settings_stride: i32,
+    page: Page,
+}
+impl Layout {
+    fn new(w: i32, h: i32, page: Page) -> Self {
+        let compact = h < 560;
+        let tiny = h < 440;
+        let sidebar = if w >= 1050 {
+            234
+        } else if w >= 820 {
+            198
+        } else if w >= 620 {
+            162
+        } else if w >= 510 {
+            146
+        } else {
+            120
+        };
+        let margin = if w >= 850 { 24 } else { 14 };
+        let left = sidebar + margin;
+        let right = (w - margin).max(left + 1);
+        let title_y = if h < 350 {
+            50
+        } else if tiny {
+            56
+        } else {
+            68
+        };
+        let body_top = if h < 350 {
+            85
+        } else if tiny {
+            98
+        } else if compact {
+            126
+        } else {
+            144
+        };
+        let hero_row = body_top + if tiny { 61 } else { 70 };
+        let settings_stride = if h < 350 {
+            34
+        } else if tiny {
+            38
+        } else if compact {
+            44
+        } else {
+            57
+        };
+        let report_top = body_top
+            + match page {
+                Page::Analysis => {
+                    if tiny {
+                        108
+                    } else {
+                        128
+                    }
+                }
+                Page::Report => 0,
+                Page::Settings => settings_stride * 3 + 16,
+                Page::Behavior => 50,
+            };
+        let bottom = h - 36;
+        Self {
+            w,
+            h,
+            sidebar,
+            left,
+            right,
+            title_y,
+            body_top,
+            report_top,
+            bottom,
+            compact,
+            tiny,
+            hero_row,
+            settings_stride,
+            page,
+        }
+    }
+    fn engine_columns(&self) -> i32 {
+        let content = self.right - self.left;
+        let remaining = self.bottom - self.report_top;
+        if self.page != Page::Settings || remaining < 210 || content < 525 {
+            0
+        } else if content >= 800 {
+            4
+        } else if remaining >= 275 {
+            2
+        } else {
+            0
+        }
+    }
+    fn settings_header_height(&self) -> i32 {
+        match self.engine_columns() {
+            4 => 94,
+            2 => 142,
+            _ => 42,
+        }
+    }
+    fn engine_card(&self, i: usize) -> Option<(i32, i32, i32, i32)> {
+        let columns = self.engine_columns();
+        if columns == 0 || i >= ENGINE_NAMES.len() {
+            return None;
+        }
+        let w = ((self.right - self.left - 28 - (columns - 1) * 8) / columns).max(1);
+        Some((
+            self.left + 14 + (i as i32 % columns) * (w + 8),
+            self.report_top + 42 + (i as i32 / columns) * 48,
+            w,
+            42,
+        ))
+    }
+    fn control(&self, id: usize) -> Option<(i32, i32, i32, i32)> {
+        let (l, r, y) = (self.left, self.right, self.body_top);
+        let content = r - l;
+        let nav_x = 10;
+        let nav_w = (self.sidebar - 20).max(1);
+        let nav_h = 42;
+        let nav_y = 82;
+        let bounds = match id {
+            N_ANALYSIS => (nav_x, nav_y, nav_w, nav_h),
+            N_REPORT => (nav_x, nav_y + 50, nav_w, nav_h),
+            N_SETTINGS => (nav_x, nav_y + 100, nav_w, nav_h),
+            PICK if self.page == Page::Analysis => {
+                let width = (content / 3).clamp(104, 156);
+                (r - 14 - width, y + 10, width, 42)
+            }
+            SCAN | AV | RESET if self.page == Page::Analysis => {
+                let inner = content - 28;
+                let gap = 8;
+                let clear = (inner / 4).clamp(58, 92);
+                let width = ((inner - clear - 2 * gap) / 2).clamp(1, 188);
+                let hh = if self.tiny { 31 } else { 38 };
+                match id {
+                    SCAN => (l + 14, self.hero_row, width, hh),
+                    AV => (l + 14 + width + gap, self.hero_row, width, hh),
+                    _ => (r - 14 - clear, self.hero_row, clear, hh),
+                }
+            }
+            ENGINE_CHECK if self.page == Page::Settings => {
+                let width = (content * 2 / 5).clamp(92, 174);
+                (r - 13 - width, self.report_top + 5, width, 33)
+            }
+            LANGUAGE | DETAILS | SAVE | IMPORT | CLEAR_RECENT | N_BEHAVIOR | AUTO_AV
+                if self.page == Page::Settings =>
+            {
+                let (row, slot, columns) = match id {
+                    LANGUAGE => (0, 0, 2),
+                    DETAILS => (0, 1, 2),
+                    SAVE => (1, 0, 3),
+                    IMPORT => (1, 1, 3),
+                    CLEAR_RECENT => (1, 2, 3),
+                    AUTO_AV => (2, 0, 2),
+                    _ => (2, 1, 2),
+                };
+                let col = ((content - 28).min(920) - (columns - 1) * 10).max(columns) / columns;
+                let dy = if self.compact { 4 } else { 21 };
+                let hh = if self.tiny {
+                    30
+                } else if self.compact {
+                    34
+                } else {
+                    34
+                };
+                (
+                    l + 14 + slot * (col + 10),
+                    y + row * self.settings_stride + dy,
+                    col,
+                    hh,
+                )
+            }
+            LAB_CHECK | SETTINGS_BACK if self.page == Page::Behavior => {
+                let width = ((content - 10) / 2).clamp(1, 200);
+                (
+                    if id == LAB_CHECK { l } else { l + width + 10 },
+                    y,
+                    width,
+                    40,
+                )
+            }
+            _ => return None,
+        };
+        Some(bounds)
+    }
+}
+
+// Animated hover only: no simulated scan progress, no continuous animations.
+// The idle timer is stopped when every transition has reached its target.
+struct HoverTransition {
+    hwnd: HWND,
+    start: f32,
+    target: f32,
+    since: Instant,
+}
+impl HoverTransition {
+    fn value(&self) -> f32 {
+        let t = (self.since.elapsed().as_secs_f32() / 0.14).clamp(0.0, 1.0);
+        self.start + (self.target - self.start) * t * (2.0 - t)
+    }
+    fn finished(&self) -> bool {
+        (self.value() - self.target).abs() < 0.002
+    }
+}
+fn hover_value(hwnd: HWND) -> f32 {
+    HOVER_TRACK.with(|v| {
+        v.borrow()
+            .iter()
+            .find(|e| e.hwnd == hwnd)
+            .map_or(0.0, |e| e.value())
+    })
+}
+fn animation_allowed() -> bool {
+    let mut allowed: BOOL = 0;
+    unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            (&mut allowed as *mut BOOL).cast(),
+            0,
+        ) != 0
+            && allowed != 0
+    }
+}
+fn move_hover(hwnd: HWND, parent: HWND, on: bool) {
+    let target = if on { 1.0 } else { 0.0 };
+    let already = HOVER_TRACK.with(|v| {
+        let v = v.borrow();
+        v.iter()
+            .find(|e| e.hwnd == hwnd)
+            .map_or(!on, |e| e.target == target)
+    });
+    if already {
+        return;
+    }
+    let enabled = animation_allowed();
+    let changed = HOVER_TRACK.with(|v| {
+        let mut v = v.borrow_mut();
+        let start = v.iter().find(|e| e.hwnd == hwnd).map_or(0.0, |e| e.value());
+        if v.iter().any(|e| e.hwnd == hwnd && e.target == target)
+            || (start == target && target == 0.0)
+        {
+            return false;
+        }
+        v.retain(|e| e.hwnd != hwnd);
+        if enabled || on {
+            v.push(HoverTransition {
+                hwnd,
+                start: if enabled { start } else { target },
+                target,
+                since: Instant::now(),
+            });
+        }
+        true
+    });
+    if changed {
+        unsafe {
+            if enabled && SetTimer(parent, 2, 16, None) == 0 {
+                HOVER_TRACK.with(|v| {
+                    for e in v.borrow_mut().iter_mut() {
+                        e.start = e.target;
+                    }
+                });
+            }
+            InvalidateRect(hwnd, null(), 0);
+        }
+    }
+}
+fn tick_hover(parent: HWND) {
+    let animate = animation_allowed();
+    let (children, active) = HOVER_TRACK.with(|v| {
+        let mut v = v.borrow_mut();
+        let mut children = Vec::new();
+        let mut active = false;
+        for e in v.iter_mut() {
+            if !animate {
+                e.start = e.target;
+            }
+            children.push(e.hwnd);
+            active |= !e.finished();
+        }
+        v.retain(|e| !(e.finished() && e.target == 0.0));
+        (children, active)
+    });
+    unsafe {
+        for child in children {
+            InvalidateRect(child, null(), 0);
+        }
+        if !active {
+            KillTimer(parent, 2);
+        }
+    }
+}
+fn blend(a: u32, b: u32, t: f32) -> u32 {
+    let channel = |shift: u32| {
+        let from = ((a >> shift) & 0xff) as f32;
+        let to = ((b >> shift) & 0xff) as f32;
+        (from + (to - from) * t).round() as u32
+    };
+    rgb(channel(0), channel(8), channel(16))
+}
+unsafe extern "system" fn button_subclass(
+    hwnd: HWND,
+    m: u32,
+    w: WPARAM,
+    l: LPARAM,
+    _: usize,
+    parent: usize,
+) -> LRESULT {
+    match m {
+        WM_MOUSEMOVE => {
+            let mut track = TRACKMOUSEEVENT {
+                cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_LEAVE,
+                hwndTrack: hwnd,
+                dwHoverTime: 0,
+            };
+            if unsafe { TrackMouseEvent(&mut track) } != 0 {
+                move_hover(hwnd, parent as HWND, true);
+            }
+        }
+        WM_MOUSELEAVE => move_hover(hwnd, parent as HWND, false),
+        WM_ENABLE | WM_SHOWWINDOW if w == 0 => move_hover(hwnd, parent as HWND, false),
+        WM_NCDESTROY => {
+            HOVER_TRACK.with(|v| v.borrow_mut().retain(|e| e.hwnd != hwnd));
+            unsafe {
+                RemoveWindowSubclass(hwnd, Some(button_subclass), 2);
+            }
+        }
+        _ => {}
+    }
+    unsafe { DefSubclassProc(hwnd, m, w, l) }
+}
+
+#[cfg(test)]
+mod live_progress_tests {
+    use super::*;
+
+    #[test]
+    fn glyph_ink_baseline_centers_inside_frame_at_common_dpi() {
+        for dpi in [96_u32, 120, 144, 192] {
+            let h = scale(dpi, 38);
+            let top = scale(dpi, 11);
+            let bottom = -scale(dpi, 3);
+            let bounds = RECT {
+                left: 0,
+                right: scale(dpi, 140),
+                top: 0,
+                bottom: h,
+            };
+            let baseline = centered_baseline(bounds, top, bottom);
+            let ink_y_top = baseline - top;
+            let ink_y_bottom = baseline - bottom;
+            assert!((ink_y_top - (h - ink_y_bottom)).abs() <= 1);
+            assert!(ink_y_top >= 0 && ink_y_bottom <= h);
+        }
+    }
+    #[test]
+    fn navigation_has_three_destinations_and_reduced_motion_is_immediate() {
+        let still = NavMotion {
+            from: Page::Analysis,
+            to: Page::Behavior,
+            started: Instant::now(),
+            animated: false,
+        };
+        assert_eq!(still.highlight(Page::Analysis), 0.0);
+        assert_eq!(still.highlight(Page::Settings), 1.0);
+        assert_eq!(still.highlight(Page::Report), 0.0);
+        assert_eq!(nav_page(Page::Behavior) as u8, Page::Settings as u8);
+        let settled = NavMotion {
+            from: Page::Settings,
+            to: Page::Report,
+            started: Instant::now() - std::time::Duration::from_millis(230),
+            animated: true,
+        };
+        assert_eq!(settled.highlight(Page::Settings), 0.0);
+        assert_eq!(settled.highlight(Page::Report), 1.0);
+    }
+    #[test]
+    fn auto_control_and_lab_have_separate_settings_slots() {
+        for (w, h) in [(720, 480), (1366, 768), (584, 396), (480, 340)] {
+            let g = Layout::new(w, h, Page::Settings);
+            let (x, y, width, height) = g.control(AUTO_AV).unwrap();
+            let (other, oy, _, oh) = g.control(N_BEHAVIOR).unwrap();
+            assert!(x + width <= other && y == oy && height == oh);
+            assert!(y + height < g.report_top);
+        }
+        assert!(
+            AvRequest::SkippedKnown
+                .label(Lang::En, true)
+                .contains("No additional copy")
+        );
+        assert!(auto_caption(Lang::En, false).ends_with("off"));
+    }
+    #[test]
+    fn readiness_distinguishes_discovery_from_scan_outcomes() {
+        let labels = [Lang::Ru, Lang::En];
+        for language in labels {
+            for i in 0..4 {
+                let initial = EngineReadiness::Unchecked.label(language, i);
+                let search = EngineReadiness::Checking.label(language, i);
+                let found = EngineReadiness::Checked([true; 4]).label(language, i);
+                let missing = EngineReadiness::Checked([false; 4]).label(language, i);
+                let interrupted = EngineReadiness::Interrupted.label(language, i);
+                let unique = [initial, search, found, missing, interrupted]
+                    .into_iter()
+                    .collect::<std::collections::BTreeSet<_>>();
+                assert_eq!(unique.len(), 5);
+            }
+        }
+        let state = EngineReadiness::Checked([true, false, true, false]);
+        assert_eq!(state.label(Lang::En, 0), "Candidate path found");
+        assert_eq!(state.label(Lang::En, 1), "Not found / inaccessible");
+        assert_eq!(state.label(Lang::En, 2), "Candidate path found");
+        assert_eq!(state.label(Lang::En, 3), "Not found / inaccessible");
+        assert_eq!(EngineReadiness::default(), EngineReadiness::Unchecked);
+    }
+
+    #[test]
+    fn settings_controls_and_engine_cards_have_nonoverlapping_layouts() {
+        let overlap = |a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)| {
+            a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3
+        };
+        let ids = [
+            LANGUAGE,
+            DETAILS,
+            SAVE,
+            IMPORT,
+            CLEAR_RECENT,
+            AUTO_AV,
+            N_BEHAVIOR,
+            ENGINE_CHECK,
+        ];
+        for (w, h) in [
+            (480, 340),
+            (584, 396),
+            (640, 460),
+            (720, 480),
+            (900, 600),
+            (1152, 720),
+            (1366, 768),
+            (1920, 1080),
+        ] {
+            let g = Layout::new(w, h, Page::Settings);
+            for (index, id) in ids.iter().enumerate() {
+                let rect = g.control(*id).expect("settings control missing");
+                assert!(rect.0 >= g.left && rect.0 + rect.2 <= g.right);
+                let bottom = if *id == ENGINE_CHECK {
+                    g.report_top + 42
+                } else {
+                    g.report_top
+                };
+                assert!(rect.1 + rect.3 <= bottom);
+                for other in &ids[index + 1..] {
+                    assert!(!overlap(rect, g.control(*other).unwrap()));
+                }
+            }
+            let cards: Vec<_> = (0..4).filter_map(|i| g.engine_card(i)).collect();
+            assert!(cards.is_empty() || cards.len() == 4);
+            assert!(g.report_top + g.settings_header_height() < g.bottom);
+            for (index, rect) in cards.iter().enumerate() {
+                assert!(rect.0 >= g.left && rect.0 + rect.2 <= g.right);
+                assert!(rect.1 >= g.report_top + 42);
+                assert!(rect.1 + rect.3 + 4 < g.report_top + g.settings_header_height());
+                assert!(rect.2 >= 180);
+                for other in &cards[index + 1..] {
+                    assert!(!overlap(*rect, *other));
+                }
+            }
+            for page in [Page::Analysis, Page::Report, Page::Behavior] {
+                let other = Layout::new(w, h, page);
+                assert!(other.control(ENGINE_CHECK).is_none());
+                assert!(other.control(CLEAR_RECENT).is_none());
+                assert!(other.engine_card(0).is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn recent_session_list_is_bounded_and_deduplicates_completed_inspections() {
+        let mut history = RecentChecks::default();
+        assert!(history.entries.is_empty());
+        for n in 0..7 {
+            history.record_metadata(&format!("file-{n}.txt"), &format!("{n:064x}"), n);
+        }
+        assert_eq!(history.entries.len(), 5);
+        assert_eq!(history.entries[0].name, "file-6.txt");
+        assert_eq!(history.entries[4].name, "file-2.txt");
+        history.record_metadata("file-3.txt", &format!("{:064x}", 3), 3);
+        assert_eq!(history.entries.len(), 5);
+        assert_eq!(history.entries[0].name, "file-3.txt");
+        assert_eq!(
+            history
+                .entries
+                .iter()
+                .filter(|e| e.name == "file-3.txt")
+                .count(),
+            1
+        );
+        history.entries.clear();
+        assert!(history.entries.is_empty());
+    }
+
+    #[test]
+    fn automatic_start_fails_closed_for_cross_instance_revocation() {
+        for captured in [false, true] {
+            for session in [false, true] {
+                for persisted in [None, Some(false), Some(true)] {
+                    assert_eq!(
+                        automatic_permitted(captured, session, persisted),
+                        captured && session && persisted == Some(true),
+                    );
+                }
+            }
+        }
+        // A captured ON in A cannot start after B saves OFF, and a local
+        // OFF cannot start just because another instance later saves ON.
+        assert!(!automatic_permitted(true, true, Some(false)));
+        assert!(!automatic_permitted(true, true, None));
+        assert!(!automatic_permitted(false, true, Some(true)));
+        assert!(!automatic_permitted(true, false, Some(true)));
+        assert!(
+            AvRequest::SkippedConsent
+                .label(Lang::En, false)
+                .contains("No scan copy")
+        );
+        assert!(
+            AvRequest::SkippedConsent
+                .label(Lang::Ru, false)
+                .contains("отключено")
+        );
+    }
+    #[test]
+    fn request_states_do_not_imply_a_scan_or_safety() {
+        assert!(
+            AvRequest::NotRequested
+                .label(Lang::En, false)
+                .contains("not requested")
+        );
+        assert!(
+            AvRequest::NotRequested
+                .label(Lang::En, true)
+                .contains("optional")
+        );
+        assert!(
+            AvRequest::Requested
+                .label(Lang::En, false)
+                .contains("in progress")
+        );
+        assert!(
+            AvRequest::Interrupted
+                .label(Lang::En, false)
+                .contains("incomplete")
+        );
+        assert!(
+            AvRequest::Finished
+                .label(Lang::En, false)
+                .contains("does not establish file safety")
+        );
+    }
+    #[test]
+    fn progress_uses_four_distinct_real_outcomes_and_never_claims_pending_results() {
+        let mut live = AvLive::new();
+        assert_eq!(live.count(), 0);
+        live.accept(Progress::Discovering);
+        live.accept(Progress::CheckingDefender);
+        assert_eq!(live.pending_label(0, Lang::En, "resolved"), "checking");
+        assert_eq!(
+            live.pending_label(1, Lang::En, "resolved"),
+            "awaiting result"
+        );
+        live.accept(Progress::DefenderDone(Defender::Unavailable));
+        assert_eq!(live.count(), 1);
+        assert_eq!(
+            live.pending_label(0, Lang::En, "unavailable"),
+            "unavailable"
+        );
+        live.accept(Progress::DefenderDone(Defender::Unavailable));
+        assert_eq!(live.count(), 1);
+        live.accept(Progress::CheckingClam);
+        assert_eq!(
+            live.pending_label(1, Lang::Ru, "не запускался"),
+            "проверка выполняется"
+        );
+        live.accept(Progress::ClamDone(Clam::TimedOut));
+        assert_eq!(live.count(), 2);
+        assert_eq!(live.pending_label(1, Lang::En, "timed out"), "timed out");
+        live.accept(Progress::CheckingEset);
+        assert_eq!(live.count(), 2);
+        live.accept(Progress::EsetDone(Eset::Incomplete));
+        assert_eq!(live.count(), 3);
+        assert_eq!(live.pending_label(2, Lang::En, "incomplete"), "incomplete");
+        assert_eq!(
+            live.pending_label(3, Lang::En, "resolved"),
+            "awaiting result"
+        );
+        live.accept(Progress::CheckingDrWeb);
+        assert_eq!(live.pending_label(3, Lang::En, "resolved"), "checking");
+        live.accept(Progress::DrWebDone(DrWeb::Unavailable));
+        assert_eq!(live.count(), 4);
+        assert_eq!(
+            live.pending_label(3, Lang::En, "unavailable"),
+            "unavailable"
+        );
+    }
+}

@@ -1,0 +1,315 @@
+//! Best-effort observer. All reads are inside the guest, no exporting.
+use crate::platform::{from_wide, wide};
+use odium_fileguard::{analysis::sanitize_display, locale::Lang};
+use std::{
+    collections::BTreeMap,
+    fs,
+    os::windows::fs::MetadataExt,
+    path::{Path, PathBuf},
+    ptr::{null, null_mut},
+    time::{Instant, SystemTime},
+};
+use windows_sys::Win32::{
+    Foundation::{CloseHandle, ERROR_SUCCESS, INVALID_HANDLE_VALUE},
+    System::{
+        Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+            TH32CS_SNAPPROCESS,
+        },
+        Registry::{
+            HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, RegCloseKey, RegEnumValueW, RegOpenKeyExW,
+        },
+    },
+};
+const MAX_EVENTS: usize = 500;
+const MAX_FILES: usize = 1000;
+const MAX_REGISTRY: u32 = 128;
+const MAX_SECONDS: u64 = 120;
+
+#[derive(Default)]
+struct Snap {
+    proc: BTreeMap<u32, (u32, String)>,
+    files: BTreeMap<String, (u64, Option<SystemTime>)>,
+    reg: BTreeMap<String, (u32, Vec<u8>)>,
+    gaps: bool,
+}
+fn proc_snapshot(out: &mut Snap) {
+    unsafe {
+        let h = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if h == INVALID_HANDLE_VALUE {
+            out.gaps = true;
+            return;
+        }
+        let mut p: PROCESSENTRY32W = std::mem::zeroed();
+        p.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut ok = Process32FirstW(h, &mut p);
+        if ok == 0 {
+            out.gaps = true;
+        }
+        while ok != 0 && out.proc.len() < 2048 {
+            out.proc.insert(
+                p.th32ProcessID,
+                (
+                    p.th32ParentProcessID,
+                    sanitize_display(&from_wide(&p.szExeFile).to_string_lossy(), 100),
+                ),
+            );
+            ok = Process32NextW(h, &mut p);
+        }
+        if ok != 0 {
+            out.gaps = true;
+        }
+        CloseHandle(h);
+    }
+}
+fn files(root: &Path, at: &Path, group: &str, depth: u8, budget: &mut usize, out: &mut Snap) {
+    if depth > 2 || *budget >= MAX_FILES {
+        out.gaps = true;
+        return;
+    }
+    // Refuse directory reparse points, including junctions.
+    if !fs::symlink_metadata(at).is_ok_and(|m| m.is_dir() && m.file_attributes() & 0x400 == 0) {
+        return;
+    }
+    let entries = match fs::read_dir(at) {
+        Ok(d) => d,
+        Err(_) => {
+            out.gaps = true;
+            return;
+        }
+    };
+    for e in entries {
+        if *budget >= MAX_FILES {
+            out.gaps = true;
+            break;
+        }
+        *budget += 1;
+        let Ok(e) = e else {
+            out.gaps = true;
+            continue;
+        };
+        let p = e.path();
+        let Ok(m) = fs::symlink_metadata(&p) else {
+            continue;
+        };
+        if m.file_attributes() & 0x400 != 0 {
+            continue;
+        }
+        if m.is_file() {
+            if let Ok(s) = p.strip_prefix(root) {
+                let key = format!("{}\\{}", group, sanitize_display(&s.to_string_lossy(), 165));
+                out.files.insert(key, (m.len(), m.modified().ok()));
+            }
+        } else if m.is_dir() {
+            files(root, &p, group, depth + 1, budget, out);
+        }
+    }
+}
+fn registry(out: &mut Snap) {
+    for (short, key_name) in [
+        ("HKCU Run", r"Software\Microsoft\Windows\CurrentVersion\Run"),
+        (
+            "HKCU RunOnce",
+            r"Software\Microsoft\Windows\CurrentVersion\RunOnce",
+        ),
+    ] {
+        let mut h: HKEY = null_mut();
+        let k = wide(key_name);
+        let code =
+            unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, k.as_ptr(), 0, KEY_QUERY_VALUE, &mut h) };
+        if code == 2 {
+            continue;
+        }
+        if code != ERROR_SUCCESS {
+            out.gaps = true;
+            continue;
+        }
+        for i in 0..MAX_REGISTRY {
+            let mut n = [0u16; 512];
+            let mut nlen = n.len() as u32;
+            let mut bytes = [0u8; 2048];
+            let mut blen = bytes.len() as u32;
+            let mut ty = 0;
+            let code = unsafe {
+                RegEnumValueW(
+                    h,
+                    i,
+                    n.as_mut_ptr(),
+                    &mut nlen,
+                    null(),
+                    &mut ty,
+                    bytes.as_mut_ptr(),
+                    &mut blen,
+                )
+            };
+            if code == 259 {
+                break;
+            }
+            if code != ERROR_SUCCESS || nlen > n.len() as u32 || blen > bytes.len() as u32 {
+                out.gaps = true;
+                continue;
+            }
+            let value = String::from_utf16_lossy(&n[..nlen as usize]);
+            out.reg.insert(
+                format!("{short} / {}", sanitize_display(&value, 100)),
+                (ty, bytes[..blen as usize].to_vec()),
+            );
+            if i == MAX_REGISTRY - 1 {
+                out.gaps = true;
+            }
+        }
+        unsafe {
+            RegCloseKey(h);
+        }
+    }
+}
+fn snapshot() -> Snap {
+    let mut s = Snap::default();
+    proc_snapshot(&mut s);
+    let temp = std::env::temp_dir();
+    let mut count = 0;
+    files(&temp, &temp, "Temp", 0, &mut count, &mut s);
+    if let Some(profile) = std::env::var_os("USERPROFILE") {
+        let p = PathBuf::from(profile).join("Desktop");
+        let mut count = 0;
+        files(&p, &p, "Desktop", 0, &mut count, &mut s);
+    }
+    registry(&mut s);
+    s
+}
+
+pub struct Observer {
+    started: Instant,
+    prev: Snap,
+    lines: Vec<String>,
+    gaps: bool,
+    dropped: usize,
+    pub stopped: bool,
+}
+impl Observer {
+    pub fn start() -> Self {
+        let prev = snapshot();
+        Self {
+            started: Instant::now(),
+            gaps: prev.gaps,
+            prev,
+            lines: Vec::new(),
+            dropped: 0,
+            stopped: false,
+        }
+    }
+    fn push(&mut self, elapsed: u64, what: &str, item: &str) {
+        if self.lines.len() == MAX_EVENTS {
+            self.dropped += 1;
+            return;
+        }
+        self.lines
+            .push(format!("+{elapsed:03}s  {what:<16} {item}"));
+    }
+    pub fn tick(&mut self, l: Lang) {
+        if self.stopped {
+            return;
+        }
+        let elapsed = self.started.elapsed().as_secs();
+        let next = snapshot();
+        self.gaps |= next.gaps;
+        let mut changes = Vec::new();
+        for (pid, (parent, n)) in &next.proc {
+            if self.prev.proc.get(pid) != Some(&(*parent, n.clone())) {
+                changes.push((
+                    l.t("Процесс +", "Process +"),
+                    format!("{n}  PID {pid}  PPID {parent}"),
+                ));
+            }
+        }
+        for (pid, (_, n)) in &self.prev.proc {
+            if !next.proc.contains_key(pid) {
+                changes.push((l.t("Процесс −", "Process −"), format!("{n}  PID {pid}")));
+            }
+        }
+        compare(
+            &self.prev.files,
+            &next.files,
+            &mut changes,
+            [
+                l.t("Файл +", "File +"),
+                l.t("Файл изменён", "File changed"),
+                l.t("Файл −", "File −"),
+            ],
+        );
+        compare(
+            &self.prev.reg,
+            &next.reg,
+            &mut changes,
+            [
+                l.t("Реестр +", "Registry +"),
+                l.t("Реестр изменён", "Registry changed"),
+                l.t("Реестр −", "Registry −"),
+            ],
+        );
+        for (what, item) in changes {
+            self.push(elapsed, what, &item);
+        }
+        self.prev = next;
+        self.stopped = elapsed >= MAX_SECONDS;
+    }
+    pub fn report(&self, l: Lang) -> String {
+        let elapsed = self.started.elapsed().as_secs().min(MAX_SECONDS);
+        let mut s = format!(
+            "{}\n{}\n\n",
+            l.t("ПОВЕДЕНИЕ В ГОСТЕВОЙ СИСТЕМЕ", "GUEST BEHAVIOR OBSERVATION"),
+            if self.stopped {
+                l.t("Наблюдение завершено.", "Observation finished.")
+                    .to_owned()
+            } else {
+                format!(
+                    "{} {elapsed}/{MAX_SECONDS} s",
+                    l.t("Наблюдение", "Observing")
+                )
+            }
+        );
+        s.push_str(l.t("Снимки процессов, файлов Temp/Desktop и ключей HKCU Run / RunOnce. Системные события тоже видны. Источник изменения не доказан. Короткие действия между снимками и другие пути могут быть пропущены.\n\n",
+            "Snapshots of processes, Temp/Desktop file metadata and HKCU Run / RunOnce. Background system activity is included. Attribution is not verified. Short-lived activity and other locations can be missed.\n\n"));
+        if self.gaps {
+            s.push_str(l.t(
+                "Некоторые пути недоступны или достигнут лимит снимка.\n",
+                "Some paths were unavailable or a snapshot limit was reached.\n",
+            ));
+        }
+        if self.dropped > 0 {
+            s.push_str(&format!(
+                "{} {}\n",
+                l.t("Событий сверх лимита:", "Events over the limit:"),
+                self.dropped
+            ));
+        }
+        if self.lines.is_empty() {
+            s.push_str(l.t(
+                "Пока видимых изменений нет. Это не вердикт.",
+                "No observable changes yet. This is not a verdict.",
+            ));
+        } else {
+            s.push_str(&self.lines.join("\n"));
+        }
+        s
+    }
+}
+fn compare<T: PartialEq>(
+    a: &BTreeMap<String, T>,
+    b: &BTreeMap<String, T>,
+    out: &mut Vec<(&'static str, String)>,
+    titles: [&'static str; 3],
+) {
+    for (k, v) in b {
+        match a.get(k) {
+            None => out.push((titles[0], k.clone())),
+            Some(old) if old != v => out.push((titles[1], k.clone())),
+            _ => (),
+        }
+    }
+    for k in a.keys() {
+        if !b.contains_key(k) {
+            out.push((titles[2], k.clone()));
+        }
+    }
+}

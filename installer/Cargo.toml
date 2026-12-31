@@ -1,0 +1,30 @@
+[package]
+name = "fracture-setup"
+version = "0.5.5"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+description = "Original native offline FRACTURE installer"
+[dependencies]
+sha2 = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+[build-dependencies]
+sha2 = "0.10"
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+"Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm",
+"Win32_System_Com", "Win32_System_LibraryLoader", "Win32_System_Registry",
+"Win32_System_SystemInformation", "Win32_System_Threading", "Win32_Storage_FileSystem",
+"Win32_UI_HiDpi", "Win32_UI_Controls", "Win32_UI_Shell", "Win32_UI_Input_KeyboardAndMouse",
+"Win32_UI_WindowsAndMessaging", "Win32_UI_Shell_Common", "Win32_Security", "Win32_Security_Authorization", "Win32_Globalization"
+] }
+windows = { version = "0.58", features = [
+"Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_Storage_FileSystem",
+"Win32_UI_Shell_Common"
+] }
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
