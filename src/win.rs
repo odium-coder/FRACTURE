@@ -1694,7 +1694,7 @@ fn draw_caption(hdc: HDC, f: HFONT, text: &str, rect: RECT, color: u32, left_ali
 fn create(l: Lang) {
     unsafe {
         let instance = GetModuleHandleW(null());
-        let class = wide("FractureDesktopPreview2");
+        let class = wide("FractureDesktopPreview3");
         let mut wc: WNDCLASSW = std::mem::zeroed();
         wc.hInstance = instance;
         wc.lpfnWndProc = Some(wnd);
