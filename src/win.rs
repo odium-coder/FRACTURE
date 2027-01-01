@@ -1,4 +1,6 @@
 //! Native Win32 UI. Only the UI/OS integration modules use FFI.
+#[path = "win_guest_demo.rs"]
+mod guest_demo;
 #[allow(dead_code)]
 #[path = "../research/ingress_protocol_model.rs"]
 mod protocol_model;
@@ -67,7 +69,7 @@ const ENGINE_CHECK: usize = 112;
 const CLEAR_RECENT: usize = 113;
 const VT_LOOKUP: usize = 114;
 const BATCH_PICK: usize = 115;
-// These three controls deliberately have no execution/transfer/report backend.
+// LAB_START opens only the built-in demo; transfer and Windows guest report stay blocked.
 const LAB_START: usize = 116;
 const LAB_TRANSFER: usize = 117;
 const LAB_REPORT: usize = 118;
@@ -703,7 +705,7 @@ enum LabNotice {
 }
 const LAB_CARD_COUNT: usize = 5;
 fn guest_control(id: usize) -> bool {
-    matches!(id, LAB_START | LAB_TRANSFER | LAB_REPORT)
+    matches!(id, LAB_TRANSFER | LAB_REPORT)
 }
 fn lab_notice_text(l: Lang, notice: LabNotice) -> &'static str {
     match notice {
@@ -712,8 +714,8 @@ fn lab_notice_text(l: Lang, notice: LabNotice) -> &'static str {
             "Guest transfer is blocked. Open Home for static file inspection.",
         ),
         LabNotice::GuestActionBlocked => l.t(
-            "Действие недоступно: проверенной гостевой системы и канала обмена нет.",
-            "Action blocked: no verified guest or transfer channel is available.",
+            "Действие недоступно: изолированной Windows и проверенного канала обмена нет.",
+            "Action blocked: no isolated Windows guest or verified transfer channel is available.",
         ),
         LabNotice::UseStaticTabs => l.t(
             "Действие с обычным файлом доступно на «Главная» или «Отчёт», не в мини-системе.",
@@ -724,21 +726,21 @@ fn lab_notice_text(l: Lang, notice: LabNotice) -> &'static str {
 fn lab_block_reason(l: Lang, state: LabCheckState, evidence: Option<HostEvidence>) -> String {
     match state {
         LabCheckState::Unchecked => l.t(
-            "Проверка хоста ещё не запрошена. Проверенной гостевой ОС нет.",
-            "Host check not requested. No verified guest OS is available.",
+            "Проверка хоста ещё не запрошена. Проверенной изолированной Windows нет.",
+            "Host check not requested. No verified isolated Windows guest is available.",
         ).into(),
         LabCheckState::Checking => l.t(
-            "Выполняется чтение возможностей Windows. Гостевая ОС не запускается.",
-            "Reading Windows capabilities. No guest OS is being started.",
+            "Выполняется чтение возможностей Windows. Изолированная Windows не запускается.",
+            "Reading Windows capabilities. No isolated Windows guest is being started.",
         ).into(),
         LabCheckState::Interrupted => l.t(
-            "Проверка хоста не завершена. Гостевая среда остаётся заблокированной.",
-            "Host check incomplete. The guest environment remains blocked.",
+            "Проверка хоста не завершена. Изолированная Windows остаётся заблокированной.",
+            "Host check incomplete. The isolated Windows guest remains blocked.",
         ).into(),
         LabCheckState::Completed => match evidence.map(|e| e.whp) {
             Some(lab::Whp::CapabilityQueryFailed(hr)) if hr as u32 == 0x80070005 => l.t(
-                "WHP: Windows отказала в доступе (0x80070005). Проверенной гостевой ОС нет.",
-                "WHP: Windows denied access (0x80070005). No verified guest OS is available.",
+                "WHP: Windows отказала в доступе (0x80070005). Проверенной изолированной Windows нет.",
+                "WHP: Windows denied access (0x80070005). No verified isolated Windows guest is available.",
             ).into(),
             Some(lab::Whp::HypervisorReported) => l.t(
                 "Windows сообщает о гипервизоре. Это не подтверждение гостевой системы или её изоляции.",
@@ -747,30 +749,30 @@ fn lab_block_reason(l: Lang, state: LabCheckState, evidence: Option<HostEvidence
             Some(lab::Whp::CapabilityQueryFailed(hr)) => format!(
                 "{} (0x{:08X}). {}",
                 l.t("WHP: запрос не удался", "WHP: query failed"), hr as u32,
-                l.t("Запуск гостя заблокирован.","Guest launch is blocked.")
+                l.t("Запуск изолированной Windows заблокирован.","Isolated Windows launch is blocked.")
             ),
             Some(_) => l.t(
-                "Проверка хоста завершена. Отдельная проверенная гостевая ОС и обмен отсутствуют.",
-                "Host check completed. A verified guest OS and transfer boundary are missing.",
+                "Проверка хоста завершена. Изолированная Windows и проверенный обмен отсутствуют.",
+                "Host check completed. A verified isolated Windows guest and transfer boundary are missing.",
             ).into(),
             None => l.t(
-                "Результат хоста отсутствует. Запуск гостя заблокирован.",
-                "Host evidence missing. Guest launch is blocked.",
+                "Результат хоста отсутствует. Запуск изолированной Windows заблокирован.",
+                "Host evidence missing. Isolated Windows launch is blocked.",
             ).into(),
         }
     }
 }
 fn lab_card_text(l: Lang, i: usize) -> (&'static str, &'static str) {
     match i {
-        0 => (l.t("Сеанс", "Session"), l.t("Не запущен", "Not started")),
+        0 => (l.t("Windows", "Windows"), l.t("Недоступна", "Unavailable")),
         1 => (l.t("Файл", "File"), l.t("Не передан", "Not transferred")),
         2 => (l.t("Передача", "Ingress"), l.t("Закрыта", "Blocked")),
         3 => (
-            l.t("Журнал гостя", "Guest log"),
+            l.t("Журнал Windows", "Windows log"),
             l.t("Нет событий", "No events"),
         ),
         _ => (
-            l.t("Отчёт гостя", "Guest report"),
+            l.t("Отчёт Windows", "Windows report"),
             l.t("Недоступен", "Unavailable"),
         ),
     }
@@ -785,12 +787,17 @@ fn lab_workspace_contents(
     let t = |ru, en| l.t(ru, en);
     let mut s = format!(
         "{}\n{}\n",
-        t("СЕАНС ГОСТЯ", "GUEST SESSION"),
-        lab_block_reason(l, state, evidence)
+        t("МИНИ-СИСТЕМА · ВСТРОЕННОЕ ДЕМО", "MINI-SYSTEM · BUILT-IN DEMO"),
+        t("«Mini OS (демо)» запускает фиксированный x86-образ в программном интерпретаторе, с настоящим гостевым экраном и журналом собственных действий. Только встроенный инертный образец; это не Windows, не антивирус и не проверенная песочница.",
+          "Mini OS (demo) runs a fixed x86 guest image in a software interpreter, with its actual display and journal of its own actions. Inert embedded fixture only; not Windows, antivirus or a verified sandbox.")
     );
+    s.push_str("\n\n");
+    s.push_str(t("ИЗОЛИРОВАННАЯ WINDOWS (НЕДОСТУПНА)\n", "ISOLATED WINDOWS (UNAVAILABLE)\n"));
+    s.push_str(&lab_block_reason(l, state, evidence));
+    s.push_str("\n");
     s.push_str(t(
-        "Отдельная загрузочная среда Windows, проверенная граница изоляции и контроль завершения сеанса отсутствуют. Запуск гостевой ОС и файлов недоступен.\n\nФАЙЛ И ПЕРЕДАЧА\nФайл не передан. Канал приёма закрыт; файл, выбранный для статического анализа, не считается файлом гостя. Общие папки, буфер и сеть гостя не создавались.\n\nЖУРНАЛ ГОСТЯ\nСобытия гостя не получены: работающей гостевой системы и наблюдателя нет. Журнал будет доступен только при наличии подтверждённых событий гостя.\n\nОТЧЁТ ГОСТЯ\nПоведенческих наблюдений нет. Обнаружение, отсутствие угроз или итог изоляции не установлены. Сохранение гостевого отчёта недоступно.\n\n",
-        "A separate bootable Windows environment, verified isolation boundary and session teardown control are missing. Guest OS and file execution are unavailable.\n\nFILE AND INGRESS\nNo file has been transferred. Inbound transfer is closed; a file selected for static inspection is not a guest file. No guest shared folders, clipboard or network were created.\n\nGUEST LOG\nNo guest events have been received: no running guest or observer exists. The log requires observed guest events.\n\nGUEST REPORT\nNo behavioral observations exist. Detection, absence of threats and isolation outcome are unestablished. Guest report export is unavailable.\n\n"
+        "Отдельная загрузочная среда Windows, проверенная граница изоляции и контроль завершения сеанса отсутствуют. Запуск изолированной Windows и внешних файлов недоступен.\n\nФАЙЛ И ПЕРЕДАЧА\nФайл не передан. Канал приёма закрыт; файл, выбранный для статического анализа, не считается файлом гостя. Общие папки, буфер и сеть гостя не создавались.\n\nЖУРНАЛ ГОСТЯ\nСобытия изолированной Windows не получены: работающей гостевой системы и наблюдателя нет. Журнал встроенного демо отображается только в его отдельном окне.\n\nОТЧЁТ ГОСТЯ\nПоведенческих наблюдений нет. Обнаружение, отсутствие угроз или итог изоляции не установлены. Сохранение гостевого отчёта недоступно.\n\n",
+        "A separate bootable Windows environment, verified isolation boundary and session teardown control are missing. Isolated Windows and external file execution are unavailable.\n\nFILE AND INGRESS\nNo file has been transferred. Inbound transfer is closed; a file selected for static inspection is not a guest file. No guest shared folders, clipboard or network were created.\n\nGUEST LOG\nNo isolated Windows guest events have been received: no running Windows guest or observer exists. The built-in demo journal is displayed in its own window.\n\nGUEST REPORT\nNo behavioral observations exist. Detection, absence of threats and isolation outcome are unestablished. Guest report export is unavailable.\n\n"
     ));
     s.push_str(t(
         "САМОТЕСТ ПРОТОКОЛА (НЕ VM)\n",
@@ -806,8 +813,8 @@ fn lab_workspace_contents(
             "Test not requested. Select Protocol test (not VM).\n",
         )),
         LabCheckState::Checking => s.push_str(t(
-            "Идёт самотест модели. Гость остаётся отключён.\n",
-            "Model self-test in progress. The guest remains offline.\n",
+            "Идёт самотест модели. Изолированная Windows остаётся недоступной.\n",
+            "Model self-test in progress. Isolated Windows remains unavailable.\n",
         )),
         LabCheckState::Interrupted => s.push_str(t(
             "Тест не завершён. Результата нет.\n",
@@ -1600,7 +1607,7 @@ fn create(l: Lang) {
         if RegisterClassW(&wc) == 0 {
             return;
         }
-        let title = wide("FRACTURE — Lab Preview 1");
+        let title = wide("FRACTURE — Mini OS Preview");
         let hwnd = CreateWindowExW(
             0,
             class.as_ptr(),
@@ -1796,6 +1803,9 @@ fn create(l: Lang) {
         let mut m: MSG = std::mem::zeroed();
         while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
             // Tab/Shift+Tab work across native controls.
+            if guest_demo::dispatch(&m) {
+                continue;
+            }
             if !shortcut(hwnd, &m) && IsDialogMessageW(hwnd, &m) == 0 {
                 TranslateMessage(&m);
                 DispatchMessageW(&m);
@@ -2178,9 +2188,9 @@ impl App {
             dc,
             self.ui.bold,
             if compact {
-                self.t("Гость отключён", "Guest offline")
+                self.t("Mini OS · демо", "Mini OS demo")
             } else {
-                self.t("Гостевой экран · отключён", "Guest display · offline")
+                self.t("Mini OS · встроенное демо", "Mini OS · built-in demo")
             },
             self.r(l + 23, y + 8, check.0 - 9, y + 32),
             TEXT,
@@ -2192,8 +2202,10 @@ impl App {
                 "Another task is active; wait until it finishes.",
             )
             .to_owned()
-        } else {
+        } else if self.host.lab_check == LabCheckState::Checking {
             lab_block_reason(self.l, self.host.lab_check, self.host.lab_evidence)
+        } else {
+            self.t("Собственный гостевой экран; только встроенный образец.", "Actual guest display; embedded fixture only.").into()
         };
         draw(
             dc,
@@ -2293,7 +2305,11 @@ impl App {
         );
         if r - l >= 240 {
             let text = if self.page == Page::Behavior {
-                self.t("Гость: выкл.", "Guest offline")
+                if guest_demo::is_open() {
+                    self.t("Демо открыто", "Demo open")
+                } else {
+                    self.t("Демо доступно", "Demo available")
+                }
             } else if host.work.is_some() {
                 self.t("Выполняется", "Working")
             } else {
@@ -2362,10 +2378,10 @@ impl App {
             Page::Behavior => (
                 self.t("Мини-система", "Mini-system"),
                 self.t(
-                    "Гость отключён. Доступны диагностика хоста и отдельный учебный самотест.",
-                    "Guest offline. Host diagnostics and a separate training self-test are available.",
+                    "Запустите встроенную Mini OS. Изолированная Windows и запуск внешних файлов недоступны.",
+                    "Launch the built-in Mini OS. Isolated Windows and external file execution are unavailable.",
                 ),
-                self.t("Состояние гостя", "Guest status"),
+                self.t("Изолированная среда", "Isolation status"),
             ),
         };
         let title_color = blend(DIM, TEXT, self.motion.fraction());
@@ -2614,20 +2630,20 @@ impl App {
                     } {
                         LabCheckState::Checking => self
                             .t(
-                                "Самотест модели выполняется; гость отключён.",
-                                "Model self-test running; guest offline.",
+                                "Самотест модели выполняется; изолированная Windows недоступна.",
+                                "Model self-test running; isolated Windows unavailable.",
                             )
                             .into(),
                         LabCheckState::Completed => self
                             .t(
-                                "Самотест выполнен. Это не проверка VM; гость отключён.",
-                                "Model self-test completed. Not a VM check; guest offline.",
+                                "Самотест выполнен. Это не проверка VM; изолированная Windows недоступна.",
+                                "Model self-test completed. Not a VM check; isolated Windows unavailable.",
                             )
                             .into(),
                         LabCheckState::Interrupted => self
                             .t(
-                                "Самотест прерван; гость отключён.",
-                                "Model self-test interrupted; guest offline.",
+                                "Самотест прерван; изолированная Windows недоступна.",
+                                "Model self-test interrupted; isolated Windows unavailable.",
                             )
                             .into(),
                         LabCheckState::Unchecked => {
@@ -2861,7 +2877,8 @@ impl App {
             SendMessageW(hw, EM_SETREADONLY, 0, 0);
         }
         let sections = [
-            self.t("СЕАНС ГОСТЯ", "GUEST SESSION"),
+            self.t("МИНИ-СИСТЕМА · ВСТРОЕННОЕ ДЕМО", "MINI-SYSTEM · BUILT-IN DEMO"),
+            self.t("ИЗОЛИРОВАННАЯ WINDOWS (НЕДОСТУПНА)", "ISOLATED WINDOWS (UNAVAILABLE)"),
             self.t("ФАЙЛ И ПЕРЕДАЧА", "FILE AND INGRESS"),
             self.t("ЖУРНАЛ ГОСТЯ", "GUEST LOG"),
             self.t(
@@ -3031,8 +3048,8 @@ impl App {
             },
         ));
         text.push_str(self.t(
-            "Автопроверка по умолчанию отключена. При согласии она выполняется после каждого инициированного пользователем анализа файла; известные вредоносные SHA-256 пропускаются. Фоновой проверки компьютера нет. Для настройки сохраняется явное локальное согласие.\n\nПоказ технических деталей действует в этом сеансе. TXT всегда сохраняет полный отчёт. Импорт VT принимает существующий JSON с совпадающим SHA-256. Необязательный запрос VT — однократный личный некоммерческий HTTPS-запрос истории по SHA-256; ключ вводится скрыто и не сохраняется.\n\nКЛАВИАТУРА\nCtrl+1 — главная. Ctrl+2 — отчёт. Ctrl+3 — настройки. Ctrl+4 — мини-система (диагностика хоста). Ctrl+O — файл; Ctrl+Enter — анализ; Ctrl+S — полный TXT. Tab / Shift+Tab — фокус; Пробел — кнопка. Ctrl+A / Ctrl+C — выделение и копирование.\n\nЛОКАЛЬНЫЙ РЕЖИМ\nFRACTURE не загружает файлы. Defender, ClamAV, ESET и Dr.Web — отдельные программы, если установлены. FRACTURE не управляет их облачной политикой.\n\nМИНИ-СИСТЕМА\nОтдельная вкладка слева. Сейчас доступна диагностика хоста; гостевая ОС, запуск файлов и передача заблокированы.",
-            "Automatic scans are off by default. When enabled by consent, they run after each user-initiated file inspection; known malicious SHA-256 matches are skipped. No background or host-wide scan. Explicit local consent is stored.\n\nThe technical-details switch applies to this session. TXT export always includes the full report. VT import reads existing JSON with a matching SHA-256. Optional VT lookup is a one-shot personal non-commercial HTTPS historical query by SHA-256; the key is entered masked and not saved.\n\nKEYBOARD\nCtrl+1 — Home; Ctrl+2 — Report; Ctrl+3 — Settings; Ctrl+4 — Mini-system (host diagnostics). Ctrl+O — file; Ctrl+Enter — inspect; Ctrl+S — full TXT. Tab / Shift+Tab — focus; Space — button. Ctrl+A / Ctrl+C — select and copy.\n\nLOCAL MODE\nFRACTURE does not upload files. Defender, ClamAV, ESET and Dr.Web are separate installed tools. FRACTURE does not control their cloud policies.\n\nMINI-SYSTEM\nA separate tab on the sidebar. Host diagnostics are available; the guest OS, file execution and transfer are blocked."
+            "Автопроверка по умолчанию отключена. При согласии она выполняется после каждого инициированного пользователем анализа файла; известные вредоносные SHA-256 пропускаются. Фоновой проверки компьютера нет. Для настройки сохраняется явное локальное согласие.\n\nПоказ технических деталей действует в этом сеансе. TXT всегда сохраняет полный отчёт. Импорт VT принимает существующий JSON с совпадающим SHA-256. Необязательный запрос VT — однократный личный некоммерческий HTTPS-запрос истории по SHA-256; ключ вводится скрыто и не сохраняется.\n\nКЛАВИАТУРА\nCtrl+1 — главная. Ctrl+2 — отчёт. Ctrl+3 — настройки. Ctrl+4 — мини-система (демо и диагностика). Ctrl+O — файл; Ctrl+Enter — анализ; Ctrl+S — полный TXT. Tab / Shift+Tab — фокус; Пробел — кнопка. Ctrl+A / Ctrl+C — выделение и копирование.\n\nЛОКАЛЬНЫЙ РЕЖИМ\nFRACTURE не загружает файлы. Defender, ClamAV, ESET и Dr.Web — отдельные программы, если установлены. FRACTURE не управляет их облачной политикой.\n\nМИНИ-СИСТЕМА\nОтдельная вкладка слева. Доступны встроенная Mini OS и диагностика хоста; изолированная Windows, запуск внешних файлов и передача заблокированы.",
+            "Automatic scans are off by default. When enabled by consent, they run after each user-initiated file inspection; known malicious SHA-256 matches are skipped. No background or host-wide scan. Explicit local consent is stored.\n\nThe technical-details switch applies to this session. TXT export always includes the full report. VT import reads existing JSON with a matching SHA-256. Optional VT lookup is a one-shot personal non-commercial HTTPS historical query by SHA-256; the key is entered masked and not saved.\n\nKEYBOARD\nCtrl+1 — Home; Ctrl+2 — Report; Ctrl+3 — Settings; Ctrl+4 — Mini-system (demo and host diagnostics). Ctrl+O — file; Ctrl+Enter — inspect; Ctrl+S — full TXT. Tab / Shift+Tab — focus; Space — button. Ctrl+A / Ctrl+C — select and copy.\n\nLOCAL MODE\nFRACTURE does not upload files. Defender, ClamAV, ESET and Dr.Web are separate installed tools. FRACTURE does not control their cloud policies.\n\nMINI-SYSTEM\nA separate tab on the sidebar. Built-in Mini OS demonstration and host diagnostics are available; isolated Windows, external file execution and transfer are blocked."
         ));
         text
     }
@@ -3097,7 +3114,7 @@ impl App {
         let g = &self.host;
         for (id, b) in &self.ui.buttons {
             let active = if guest_control(*id) {
-                false // No guest lifecycle, ingress or guest-output channel exists.
+                false // No external ingress or isolated Windows report channel exists.
             } else if matches!(*id, N_ANALYSIS | N_BEHAVIOR | N_REPORT | N_SETTINGS) {
                 true
             } else if g.work.is_some() {
@@ -3107,7 +3124,7 @@ impl App {
                         .is_some_and(|b| b.running && !b.stop_requested)
             } else {
                 match *id {
-                    PICK | BATCH_PICK | LANGUAGE | LAB_CHECK | LAB_PROTOCOL_TEST | AUTO_AV
+                    PICK | BATCH_PICK | LANGUAGE | LAB_CHECK | LAB_START | LAB_PROTOCOL_TEST | AUTO_AV
                     | ENGINE_CHECK => true,
                     DETAILS => g.batch.is_none(),
                     SAVE => g.report.is_some() || g.batch.as_ref().is_some_and(|b| !b.running),
@@ -3588,6 +3605,15 @@ impl App {
                 h.recent.entries.clear();
                 self.status = t("Журнал сеанса очищен.", "Session list cleared.").into();
                 self.refresh();
+            }
+            LAB_START => {
+                if self.page != Page::Behavior { return; }
+                match guest_demo::open(hw, l) {
+                    Ok(()) => { self.host.lab_notice=None; self.paint_now(); }
+                    Err(error) => {
+                        msg(hw, "FRACTURE Mini OS", &format!("{}\n\n{}", t("Встроенное демо не запустилось. Запуск внешних файлов недоступен.", "Built-in demo failed to start. External file execution remains unavailable."), error), MB_OK | MB_ICONWARNING);
+                    }
+                }
             }
             LAB_PROTOCOL_TEST => {
                 if self.page != Page::Behavior {
@@ -4352,7 +4378,7 @@ impl ButtonPaint {
         shade(p.hDC, r, backdrop);
         let primary = (id == PICK && !self.has_file)
             || (id == SCAN && self.has_file && !self.has_report)
-            || matches!(id, LAB_CHECK);
+            || matches!(id, LAB_START);
         // AV is always an optional secondary action. Export is in Settings.
         let edge = if focus {
             TEXT
@@ -4468,7 +4494,8 @@ impl ButtonPaint {
                         | LAB_TRANSFER
                         | LAB_REPORT
                 ) && control_width < self.s(184))
-                || (id == LAB_CHECK && control_width < self.s(170)))
+                || (id == LAB_CHECK && control_width < self.s(170))
+                || (id == LAB_START && control_width < self.s(228)))
         {
             compact_caption_for(self.lang, id, self.show_details)
         } else {
@@ -4510,9 +4537,9 @@ fn caption_for(l: Lang, id: usize, details: bool) -> &'static str {
         N_REPORT => l.t("Отчёт", "Report"),
         N_SETTINGS => l.t("Настройки", "Settings"),
         AV => l.t("Антивирусы", "Antivirus"),
-        LAB_CHECK => l.t("Проверка хоста", "Check host"),
+        LAB_CHECK => l.t("Диагностика хоста", "Check host"),
         LAB_PROTOCOL_TEST => l.t("Тест протокола (не VM)", "Protocol test (not VM)"),
-        LAB_START => l.t("Запустить гостевую ОС", "Start guest OS"),
+        LAB_START => l.t("Запустить Mini OS (демо)", "Start Mini OS demo"),
         LAB_TRANSFER => l.t("Передать файл", "Transfer file"),
         LAB_REPORT => l.t("Сохранить отчёт гостя", "Export guest report"),
         ENGINE_CHECK => l.t("Проверить наличие CLI", "Check installed CLIs"),
@@ -4544,7 +4571,7 @@ fn compact_caption_for(l: Lang, id: usize, details: bool) -> &'static str {
         VT_LOOKUP => l.t("Запрос VT…", "VT lookup…"),
         LAB_CHECK => l.t("Диагностика", "Diagnostics"),
         LAB_PROTOCOL_TEST => l.t("Тест (не VM)", "Test (not VM)"),
-        LAB_START => l.t("Запуск", "Start guest"),
+        LAB_START => l.t("Mini OS (демо)", "Mini OS demo"),
         LAB_TRANSFER => l.t("Передача", "Transfer"),
         LAB_REPORT => l.t("Отчёт", "Guest report"),
         ENGINE_CHECK => l.t("Поиск CLI", "Check CLIs"),
@@ -5212,11 +5239,11 @@ mod live_progress_tests {
             }
         }
         assert!(
-            [LAB_START, LAB_TRANSFER, LAB_REPORT]
+            [LAB_TRANSFER, LAB_REPORT]
                 .into_iter()
                 .all(guest_control)
         );
-        assert!(!guest_control(LAB_CHECK) && !guest_control(LAB_PROTOCOL_TEST));
+        assert!(!guest_control(LAB_START) && !guest_control(LAB_CHECK) && !guest_control(LAB_PROTOCOL_TEST));
     }
     #[test]
     fn every_host_evidence_state_stays_fail_closed() {
@@ -5251,7 +5278,7 @@ mod live_progress_tests {
                 None,
             );
             assert!(report.contains("No file has been transferred"));
-            assert!(report.contains("No guest events have been received"));
+            assert!(report.contains("No isolated Windows guest events have been received"));
             assert!(report.contains("No behavioral observations exist"));
             assert!(report.contains("HOST DIAGNOSTICS (NOT GUEST LOG)"));
         }
@@ -5276,7 +5303,7 @@ mod live_progress_tests {
         assert!(report.contains("PROTOCOL SELF-TEST (NOT A VM)"));
         assert!(report.contains("Training marker 0042 observed. NOT malware"));
         assert!(report.contains("Timestamps are logical"));
-        assert!(report.contains("No guest events have been received"));
+        assert!(report.contains("No isolated Windows guest events have been received"));
         assert!(report.contains("No file has been transferred"));
         assert!(report.contains(
             "Actual VM, OS, virtual disk disposal and external file execution were not tested."

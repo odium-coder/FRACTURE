@@ -1,9 +1,9 @@
 {
   "scope": "Limited exact registry name/version metadata check; not comprehensive cargo-audit or security certification",
   "official_snapshot_url": "https://github.com/RustSec/advisory-db/archive/refs/heads/main.tar.gz",
-  "snapshot_sha256": "d5bef23e78c880ac1495e360954db831dfdae4d85e71caca4a2a420772a5bf34",
+  "snapshot_sha256": "22aff8997d67c6e360b4850af6c9908b840d29b0af5d7c6623d589a88fa6db84",
   "lock_sha256": {
-    "Cargo.lock": "3f5a784647c8522e6df4683e5eab394ed7ef467e6aacb213519dfc07580c6fc6",
+    "Cargo.lock": "733287f90109977e7afcd66f57c2fe38b46d9268eef525476c2c7a71d192426b",
     "installer/Cargo.lock": "1207db68420571992d339306953032d486264cada86ad291829aeefc2debc9f6"
   },
   "distinct_lock_versions": 54,

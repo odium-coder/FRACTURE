@@ -1,0 +1,17 @@
+{
+  "app_unit_tests": 100,
+  "fixed_guest_tests": 9,
+  "cli_cases_passed": 496,
+  "synthetic_32MiB_seconds": 0.292,
+  "sample_execution": false,
+  "exact_256MiB_limit_verified": true,
+  "note": "Native Linux CLI only; Windows verification separate.",
+  "mini_self_test_frames_en": 5,
+  "mini_self_test_frames_ru": 5,
+  "mini_self_test_overwrite_refused": true,
+  "guest_images_reproduced": true,
+  "pe_x64_aslr_dep_asinvoker": true,
+  "actual_windows_gui_verified": false,
+  "external_guest_file_execution": false,
+  "app_sha256": "c1df5cca9161032bf5ac9c9789b5914953718fec2128299d440e5b5d7fcea79a"
+}

@@ -1,0 +1,412 @@
+{
+  "common": [
+    {
+      "row": 0,
+      "col": 2,
+      "attr": 11,
+      "text": "FRACTURE  /  LAB"
+    },
+    {
+      "row": 0,
+      "col": 60,
+      "attr": 15,
+      "text": "MINI OS / BUILD 01"
+    },
+    {
+      "row": 1,
+      "col": 2,
+      "attr": 8,
+      "text": "FIXTURE-ONLY TRAINING GUEST"
+    },
+    {
+      "row": 2,
+      "col": 2,
+      "attr": 15,
+      "text": "[1] Overview   [2] Fixture   [3] Events   [4] About"
+    },
+    {
+      "row": 3,
+      "col": 2,
+      "attr": 8,
+      "text": "----------------------------------------------------------------------------"
+    },
+    {
+      "row": 22,
+      "col": 2,
+      "attr": 8,
+      "text": "----------------------------------------------------------------------------"
+    },
+    {
+      "row": 23,
+      "col": 2,
+      "attr": 15,
+      "text": "[1-4] Pages   [G] Graphics   [T] Text   [Q] Halt"
+    },
+    {
+      "row": 24,
+      "col": 2,
+      "attr": 8,
+      "text": "EMBEDDED FIXTURES ONLY  /  NO WIN32 COMPATIBILITY"
+    }
+  ],
+  "overview": [
+    {
+      "row": 4,
+      "col": 2,
+      "attr": 11,
+      "text": "SESSION / OVERVIEW"
+    },
+    {
+      "row": 5,
+      "col": 2,
+      "attr": 7,
+      "text": "Guest reached its own console. Embedded fixture only."
+    },
+    {
+      "row": 7,
+      "col": 2,
+      "attr": 11,
+      "text": "SESSION"
+    },
+    {
+      "row": 7,
+      "col": 42,
+      "attr": 11,
+      "text": "INPUT POLICY"
+    },
+    {
+      "row": 8,
+      "col": 2,
+      "attr": 10,
+      "text": "ACTIVE / BOOTED"
+    },
+    {
+      "row": 8,
+      "col": 42,
+      "attr": 15,
+      "text": "EMBEDDED DATA ONLY"
+    },
+    {
+      "row": 9,
+      "col": 2,
+      "attr": 7,
+      "text": "BIOS x86, 16-bit shell"
+    },
+    {
+      "row": 9,
+      "col": 42,
+      "attr": 7,
+      "text": "External files: blocked"
+    },
+    {
+      "row": 11,
+      "col": 2,
+      "attr": 11,
+      "text": "WORKSPACE"
+    },
+    {
+      "row": 12,
+      "col": 2,
+      "attr": 7,
+      "text": "[2]  Open fixture     Read embedded bytes and inspect marker."
+    },
+    {
+      "row": 13,
+      "col": 2,
+      "attr": 7,
+      "text": "[3]  Event log        View observed guest actions."
+    },
+    {
+      "row": 14,
+      "col": 2,
+      "attr": 7,
+      "text": "[4]  System limits    Read restrictions and guest details."
+    },
+    {
+      "row": 16,
+      "col": 2,
+      "attr": 11,
+      "text": "RESTRICTED WORKSPACE"
+    },
+    {
+      "row": 17,
+      "col": 2,
+      "attr": 7,
+      "text": "No external executable loader. No network or host filesystem."
+    },
+    {
+      "row": 18,
+      "col": 2,
+      "attr": 7,
+      "text": "Guest actions are not evidence of malware behavior."
+    },
+    {
+      "row": 20,
+      "col": 2,
+      "attr": 14,
+      "text": "A booted guest screen does not prove host isolation."
+    }
+  ],
+  "fixture": [
+    {
+      "row": 4,
+      "col": 2,
+      "attr": 11,
+      "text": "WORKSPACE / FIXTURE"
+    },
+    {
+      "row": 5,
+      "col": 2,
+      "attr": 7,
+      "text": "Only immutable embedded bytes are inspected."
+    },
+    {
+      "row": 7,
+      "col": 2,
+      "attr": 11,
+      "text": "NAME"
+    },
+    {
+      "row": 8,
+      "col": 2,
+      "attr": 15,
+      "text": "lab-fixture-0001.txt"
+    },
+    {
+      "row": 10,
+      "col": 2,
+      "attr": 11,
+      "text": "CONTENTS (16 ASCII BYTES)"
+    },
+    {
+      "row": 11,
+      "col": 2,
+      "attr": 15,
+      "text": "LAB-FIXTURE-0001"
+    },
+    {
+      "row": 13,
+      "col": 2,
+      "attr": 11,
+      "text": "CHECK"
+    },
+    {
+      "row": 14,
+      "col": 2,
+      "attr": 7,
+      "text": "16-byte additive checksum / expected 0x0411"
+    },
+    {
+      "row": 18,
+      "col": 2,
+      "attr": 7,
+      "text": "No files transferred. No program executed from this fixture."
+    },
+    {
+      "row": 20,
+      "col": 2,
+      "attr": 8,
+      "text": "Press 2 to repeat, 3 to see the recorded event."
+    }
+  ],
+  "fixture_ok": [
+    {
+      "row": 16,
+      "col": 2,
+      "attr": 10,
+      "text": "MATCH   /   EMBEDDED DATA CHECK PASSED"
+    },
+    {
+      "row": 17,
+      "col": 2,
+      "attr": 14,
+      "text": "This is a harmless integrity check, not an antivirus verdict."
+    }
+  ],
+  "fixture_bad": [
+    {
+      "row": 16,
+      "col": 2,
+      "attr": 12,
+      "text": "MISMATCH   /   EMBEDDED DATA CHECK FAILED"
+    },
+    {
+      "row": 17,
+      "col": 2,
+      "attr": 14,
+      "text": "No external data accepted; do not draw security conclusions."
+    }
+  ],
+  "log": [
+    {
+      "row": 4,
+      "col": 2,
+      "attr": 11,
+      "text": "SESSION / EVENT JOURNAL"
+    },
+    {
+      "row": 5,
+      "col": 2,
+      "attr": 7,
+      "text": "Last nine menu/fixture events from this running guest."
+    },
+    {
+      "row": 6,
+      "col": 2,
+      "attr": 11,
+      "text": "  TYPE      OBSERVED GUEST ACTION"
+    },
+    {
+      "row": 18,
+      "col": 2,
+      "attr": 7,
+      "text": "Events cover only this fixed guest; not host or sample activity."
+    },
+    {
+      "row": 20,
+      "col": 2,
+      "attr": 8,
+      "text": "Press 3 to refresh. Q clears local session state and halts."
+    }
+  ],
+  "log_truncated": [
+    {
+      "row": 17,
+      "col": 2,
+      "attr": 14,
+      "text": "Earlier events omitted: fixed nine-record journal."
+    }
+  ],
+  "log_invalid": [
+    {
+      "row": 17,
+      "col": 2,
+      "attr": 12,
+      "text": "Invalid journal length: events not displayed."
+    }
+  ],
+  "about": [
+    {
+      "row": 4,
+      "col": 2,
+      "attr": 11,
+      "text": "SYSTEM / ABOUT"
+    },
+    {
+      "row": 6,
+      "col": 2,
+      "attr": 7,
+      "text": "FRACTURE Mini OS  |  Original BIOS x86 real-mode guest"
+    },
+    {
+      "row": 8,
+      "col": 2,
+      "attr": 11,
+      "text": "EXECUTION"
+    },
+    {
+      "row": 9,
+      "col": 2,
+      "attr": 7,
+      "text": "This is not Windows and cannot run Win32 programs."
+    },
+    {
+      "row": 10,
+      "col": 2,
+      "attr": 7,
+      "text": "Only the immutable embedded fixture can be inspected here."
+    },
+    {
+      "row": 12,
+      "col": 2,
+      "attr": 11,
+      "text": "BOUNDARIES"
+    },
+    {
+      "row": 13,
+      "col": 2,
+      "attr": 7,
+      "text": "No arbitrary executable loading, host folders or network API."
+    },
+    {
+      "row": 14,
+      "col": 2,
+      "attr": 7,
+      "text": "Display and keyboard use BIOS services."
+    },
+    {
+      "row": 16,
+      "col": 2,
+      "attr": 11,
+      "text": "EVIDENCE"
+    },
+    {
+      "row": 17,
+      "col": 2,
+      "attr": 7,
+      "text": "Events describe guest actions, not external malware behavior."
+    },
+    {
+      "row": 18,
+      "col": 2,
+      "attr": 7,
+      "text": "A visible boot screen does not verify the host isolation boundary."
+    },
+    {
+      "row": 20,
+      "col": 2,
+      "attr": 8,
+      "text": "Use 1 to return to Overview."
+    }
+  ],
+  "halt": [
+    {
+      "row": 3,
+      "col": 2,
+      "attr": 11,
+      "text": "FRACTURE  /  LAB"
+    },
+    {
+      "row": 5,
+      "col": 2,
+      "attr": 8,
+      "text": "----------------------------------------------------------------------------"
+    },
+    {
+      "row": 8,
+      "col": 2,
+      "attr": 14,
+      "text": "SESSION HALTED"
+    },
+    {
+      "row": 10,
+      "col": 2,
+      "attr": 7,
+      "text": "Guest event journal and status cleared."
+    },
+    {
+      "row": 11,
+      "col": 2,
+      "attr": 7,
+      "text": "The guest has disabled interrupts and stopped its CPU loop."
+    },
+    {
+      "row": 14,
+      "col": 2,
+      "attr": 7,
+      "text": "Close the emulator to release the VM instance."
+    },
+    {
+      "row": 16,
+      "col": 2,
+      "attr": 14,
+      "text": "This does not certify physical memory erasure or host isolation."
+    },
+    {
+      "row": 20,
+      "col": 2,
+      "attr": 8,
+      "text": "No additional keyboard actions are accepted."
+    }
+  ]
+}

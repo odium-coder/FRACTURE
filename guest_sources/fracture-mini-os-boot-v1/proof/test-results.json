@@ -1,0 +1,16 @@
+{
+  "image_sha256": "48d266f70142fc9a5e12f6a8d65d323f9f5bac90c07352cb4fa07a4736657412",
+  "checks": [
+    "Boot to actual guest VGA menu",
+    "Unsupported key does not affect screen",
+    "Embedded fixture check and display",
+    "Actual boot/fixture/menu event journal",
+    "About and scope restrictions",
+    "Journal bounded to nine; truncation explicit",
+    "Halt clears local session and displays limitations",
+    "No input after halt; all 12 local mutable state bytes cleared",
+    "VM process exited",
+    "Immutable source image digest unchanged",
+    "Controlled corrupted padding rejected at real boot"
+  ]
+}

@@ -1,0 +1,5 @@
+# FRACTURE Mini OS – optional original VGA desktop
+
+Separate development variant, based on the fixed fixture-only BIOS guest. The initial 80x25 console remains functional. G requests VGA Mode 13h, 320x200 packed framebuffer; the actual BIOS mode is checked and unsupported mode returns to text. T restores VGA text and preserves page/session/log state. Keys 1–4 navigate; Q clears logical session state, shows the halt screen, and stops the guest. The graphic shell draws its own display in the guest, using original bitmap glyphs, fixed validated drawing commands, real embedded fixture bytes, real checksum state and actual bounded guest event codes. It is not Windows, has no Win32 support, no external program loader, no network or host filesystem, and the visible guest does not attest a host isolation boundary.
+
+Build with GNU as/ld and Python 3: python3 tools/build.py. Output is a local fixed raw BIOS image; the version here is a development prototype, not a release or installer. It neither loads nor executes user files. Text fallback remains primary. Actual boot validation uses a read-only image in QEMU, with networking/host sharing disabled.

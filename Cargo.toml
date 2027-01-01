@@ -1,6 +1,6 @@
 [package]
 name = "odium-fileguard"
-version = "0.6.2+lab.preview.1"
+version = "0.6.3-mini.preview.1"
 edition = "2024"
 rust-version = "1.85"
 description = "Local Windows file triage and isolation readiness"
@@ -8,6 +8,7 @@ license = "MIT"
 default-run = "odium-fileguard"
 
 [dependencies]
+fracture-fixed-guest-runtime = { path="guest_runtime" }
 iced-x86 = { version = "=1.21.0", default-features = false, features = ["std", "decoder", "instr_info"] }
 sha2 = "0.10"
 aho-corasick = "1.1"

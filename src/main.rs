@@ -4,6 +4,7 @@ use odium_fileguard::{
     locale::{self, Clam, Defender, DrWeb, Eset, Lang},
 };
 use std::{ffi::OsStr, io, path::Path};
+mod mini_demo_cli;
 
 #[cfg(windows)]
 mod lab_win;
@@ -71,7 +72,7 @@ fn static_json(path: &Path, out: &Path) -> io::Result<()> {
     let doc = serde_json::json!({
         "schema_version": 1,
         "application": "FRACTURE",
-        "application_version": "0.6.2 Lab Preview 1",
+        "application_version": "0.6.3 Mini OS Preview",
         "analysis_mode": "static_only",
         "execution": "not_performed",
         "external_scanners": "not_requested",
@@ -142,7 +143,7 @@ fn verify_hash(path: &Path, expected: &str, out: &Path, l: Lang) -> io::Result<b
         analysis::sanitize_display(&path.file_name().unwrap_or_default().to_string_lossy(), 160);
     let report=format!("{} · FRACTURE {}\n{}: {}\n{}: {}\n{}: {}\n{}: {}\n\n{}\n{}",
         l.t("ПРОВЕРКА ЦЕЛОСТНОСТИ SHA-256", "SHA-256 INTEGRITY CHECK"),
-        "0.6.2 Lab Preview 1",l.t("Файл","File"),filename,
+        "0.6.3 Mini OS Preview",l.t("Файл","File"),filename,
         l.t("Байт","Bytes"), total,l.t("Ожидаемый SHA-256","Expected SHA-256"),expected,
         l.t("Фактический SHA-256","Actual SHA-256"),actual,
         if matched {l.t("Хеши совпали.","Hashes match.")} else {l.t("Хеши НЕ совпали. Не запускайте этот файл.","Hashes DO NOT match. Do not run this file.")},
@@ -307,7 +308,7 @@ fn multiple_report(paths: &[std::ffi::OsString], out: &Path, l: Lang) -> io::Res
     let report = format!(
         "{} · FRACTURE {}\n{}: {} / {}\n{}: {}\n{}: {}\n\n{}\n{}",
         l.t("ПАКЕТНЫЙ СТАТИЧЕСКИЙ АНАЛИЗ", "BATCH STATIC ANALYSIS"),
-        "0.6.2 Lab Preview 1",
+        "0.6.3 Mini OS Preview",
         l.t("Файлов проверено", "Files inspected"), completed, paths.len(),
         l.t("Не проверено", "Not inspected"), paths.len()-completed,
         l.t("Точных совпадений SHA-256", "Exact SHA-256 matches"), exact,
@@ -342,7 +343,7 @@ fn self_check(out: &Path, l: Lang) -> io::Result<()> {
     }
     let report = format!(
         "{} · FRACTURE {}\n\n{}\n{}\n{}\n\n{}",
-        l.t("САМОПРОВЕРКА", "SELF-CHECK"), "0.6.2 Lab Preview 1",
+        l.t("САМОПРОВЕРКА", "SELF-CHECK"), "0.6.3 Mini OS Preview",
         l.t("Контрольный вектор SHA-256: совпал", "SHA-256 test vector: passed"),
         l.t("Проверка четырёх исторических записей и отсутствия совпадения с безвредным вектором: пройдена",
             "Lookup of four historical record identities and absence of a benign vector match: passed"),
@@ -366,7 +367,7 @@ fn engine_report_text(l: Lang, evidence: Option<[bool; 4]>) -> String {
             "ДИАГНОСТИКА АНТИВИРУСНЫХ ДВИЖКОВ",
             "ANTIVIRUS ENGINE DISCOVERY"
         ),
-        "0.6.2 Lab Preview 1"
+        "0.6.3 Mini OS Preview"
     );
     let _ = writeln!(s, "{}", l.t(
         "Объём: поиск возможных CLI в фиксированных каталогах Windows и проверка PE-заголовка; сканирование не выполнялось.",
@@ -434,7 +435,7 @@ fn engine_trust_report(out: &Path, l: Lang) -> io::Result<()> {
             "ПОДЛИННОСТЬ УСТАНОВЛЕННЫХ CLI",
             "INSTALLED CLI PUBLISHER TRUST"
         ),
-        "0.6.2 Lab Preview 1"
+        "0.6.3 Mini OS Preview"
     );
     if states.is_none() {
         text.push_str(l.t(
@@ -481,7 +482,7 @@ fn lab_report(out: &Path, l: Lang) -> io::Result<()> {
     let mut text = format!(
         "{} · FRACTURE {}\n\n",
         l.t("ДИАГНОСТИКА ЛАБОРАТОРИИ", "LAB READINESS DIAGNOSTICS"),
-        "0.6.2 Lab Preview 1"
+        "0.6.3 Mini OS Preview"
     );
     #[cfg(not(windows))]
     text.push_str(l.t(
@@ -506,7 +507,7 @@ fn catalog_search(query: &str, out: &Path, l: Lang) -> io::Result<()> {
         )
     })?;
     let mut s=format!("{} · FRACTURE {}\n{}: {}\n{}: {}\n{}: {} / {}\n\n{}\n",
-        l.t("СПРАВОЧНИК ИЗВЕСТНЫХ УГРОЗ","LOCAL THREAT CATALOG"),"0.6.2 Lab Preview 1",
+        l.t("СПРАВОЧНИК ИЗВЕСТНЫХ УГРОЗ","LOCAL THREAT CATALOG"),"0.6.3 Mini OS Preview",
         l.t("Версия базы","Catalog version"),db.version(),l.t("Запрос","Query"),query,
         l.t("Показано публичных записей","Public records displayed"),rows.len(),count,
         l.t("Поиск по локальному каталогу. Файл не анализировался. Наименование семейства и совпадение по строке не являются детектом.",
@@ -580,6 +581,13 @@ fn main() {
                 std::process::exit(2);
             }
         }
+    }
+    if args.len() == 3 && args[0] == "--mini-demo-self-test" {
+        let result=args[2].to_str().and_then(Lang::parse)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput,"Use en or ru"))
+            .and_then(|l|mini_demo_cli::check(Path::new(&args[1]),l));
+        if let Err(e)=result { eprintln!("{e}"); std::process::exit(2); }
+        return;
     }
     if args.len() == 3 && args[0] == "--self-test" {
         let result = args[2]
@@ -715,7 +723,7 @@ fn main() {
     }
     if args.len() == 1 && args[0] == OsStr::new("--help") {
         println!(
-            "FRACTURE: --inspect <input> <new-output.txt> <en|ru>\nFRACTURE: --inspect-json <input> <new-output.json>\nFRACTURE: --verify-hash <input> <expected-sha256> <new-output.txt> <en|ru>\nFRACTURE: --inspect-av <input> <new-output.txt> <en|ru> --consent-vendor-policy\nFRACTURE: --engines <new-output.txt> <en|ru>\nFRACTURE: --engine-trust <new-output.txt> <en|ru>\nFRACTURE: --lab-status <new-output.txt> <en|ru>\nFRACTURE: --signatures <new-output.txt> <en|ru>\nFRACTURE: --catalog-search <family-or-sha256> <new-output.txt> <en|ru>\nFRACTURE: --self-test <new-output.txt> <en|ru>\nFRACTURE: --inspect-many <new-output.txt> <en|ru> <file1> [file2 ... file8]"
+            "FRACTURE: --inspect <input> <new-output.txt> <en|ru>\nFRACTURE: --inspect-json <input> <new-output.json>\nFRACTURE: --verify-hash <input> <expected-sha256> <new-output.txt> <en|ru>\nFRACTURE: --inspect-av <input> <new-output.txt> <en|ru> --consent-vendor-policy\nFRACTURE: --engines <new-output.txt> <en|ru>\nFRACTURE: --engine-trust <new-output.txt> <en|ru>\nFRACTURE: --lab-status <new-output.txt> <en|ru>\nFRACTURE: --signatures <new-output.txt> <en|ru>\nFRACTURE: --catalog-search <family-or-sha256> <new-output.txt> <en|ru>\nFRACTURE: --self-test <new-output.txt> <en|ru>\nFRACTURE: --mini-demo-self-test <new-output.txt> <en|ru>\nFRACTURE: --inspect-many <new-output.txt> <en|ru> <file1> [file2 ... file8]"
         );
         return;
     }

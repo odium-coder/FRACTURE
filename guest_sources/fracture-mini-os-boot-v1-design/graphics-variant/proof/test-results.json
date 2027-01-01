@@ -1,0 +1,17 @@
+{
+  "image_sha256": "6288962653f742d6011ed39da5614ae731ada25d46c8665b4c2b17226d07ab1e",
+  "checks": [
+    "Original text boot and visible G/T keyboard actions",
+    "Actual 320x200 overview from guest framebuffer",
+    "Unsupported input leaves framebuffer unchanged",
+    "Actual immutable fixture and real checksum match",
+    "Actual bounded guest log in graphics",
+    "Original graphic about and explicit restrictions",
+    "Mode switch preserves page and returns to graphics",
+    "Mode switch preserves actual log without fabricated events",
+    "Nine-record bounded log, truncation explicitly displayed",
+    "Halt clears twelve actual mutable session bytes and ignores input",
+    "QEMU process exited and read-only image digest unchanged"
+  ],
+  "mode": "real QEMU guest, not proof of host isolation"
+}

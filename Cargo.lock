@@ -78,6 +78,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
+name = "fracture-fixed-guest-runtime"
+version = "0.1.0"
+dependencies = [
+ "iced-x86",
+ "sha2",
+]
+
+[[package]]
 name = "generic-array"
 version = "0.14.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -139,9 +147,10 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "odium-fileguard"
-version = "0.6.2+lab.preview.1"
+version = "0.6.3-mini.preview.1"
 dependencies = [
  "aho-corasick",
+ "fracture-fixed-guest-runtime",
  "iced-x86",
  "serde",
  "serde_json",

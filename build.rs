@@ -6,6 +6,7 @@ fn main() {
     println!("cargo:rerun-if-changed=assets/fracture.ico");
     println!("cargo:rerun-if-changed=assets/fracture-mark-black.ico");
     println!("cargo:rerun-if-changed=assets/fracture.rc");
+    println!("cargo:rerun-if-changed=assets/app.manifest");
     let out =
         std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("fracture-resource.o");
     let windres = std::env::var_os("RC").unwrap_or_else(|| "x86_64-w64-mingw32-windres".into());
