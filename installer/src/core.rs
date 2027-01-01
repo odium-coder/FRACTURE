@@ -7,13 +7,13 @@ use std::{
     io::{self, Read, Write},
     path::{Path, PathBuf},
 };
-pub const VERSION: &str = "0.6.2.5 BugFix";
-pub const INSTALL_FOLDER: &str = "FRACTURE-v0625";
-pub const DISPLAY_NAME: &str = "FRACTURE v0.6.2.5 BugFix";
-pub const SHORTCUT: &str = "FRACTURE v0.6.2.5 BugFix.lnk";
-pub const RECOVERY_LOG: &str = "FRACTURE-v0625-recovery.log";
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const INSTALL_FOLDER: &str = "FRACTURE-v063-ui-preview3";
+pub const DISPLAY_NAME: &str = concat!("FRACTURE v",env!("CARGO_PKG_VERSION"));
+pub const SHORTCUT: &str = concat!("FRACTURE v",env!("CARGO_PKG_VERSION"),".lnk");
+pub const RECOVERY_LOG: &str = "FRACTURE-v063-ui-preview3-recovery.log";
 pub const THIS_KEY: &str =
-    r"Software\Microsoft\Windows\CurrentVersion\Uninstall\OdiumFRACTURE-v0625";
+    r"Software\Microsoft\Windows\CurrentVersion\Uninstall\OdiumFRACTURE-v063-ui-preview3";
 pub const SERIES062_KEY: &str =
     r"Software\Microsoft\Windows\CurrentVersion\Uninstall\OdiumFRACTURE-v062";
 pub const SERIES061_KEY: &str =
@@ -39,7 +39,7 @@ pub const SERIES04_KEY: &str =
 pub const SERIES03_KEY: &str =
     r"Software\Microsoft\Windows\CurrentVersion\Uninstall\OdiumFRACTURE-v03";
 pub const LEGACY_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\OdiumFRACTURE";
-const PRODUCT_FOLDERS: [&str; 16] = [
+const PRODUCT_FOLDERS: [&str; 17] = [
     "FRACTURE",
     "FRACTURE-v03",
     "FRACTURE-v04",
@@ -54,11 +54,15 @@ const PRODUCT_FOLDERS: [&str; 16] = [
     "FRACTURE-v061",
     "FRACTURE-v062",
     "FRACTURE-v0625",
+    "FRACTURE-v063-ui-preview3",
     "FRACTURE-v02",
     "FRACTURE-v01",
 ];
 pub fn is_product_folder(s: &str) -> bool {
     PRODUCT_FOLDERS.iter().any(|n| s.eq_ignore_ascii_case(n))
+}
+fn protected_product_ancestor(s:&str)->bool {
+    is_product_folder(s) || s.to_ascii_lowercase().starts_with("fracture-v063-")
 }
 pub fn version_matches_key(key: &str, version: &str) -> bool {
     match key {
@@ -263,7 +267,7 @@ pub fn valid_local_path(s: &str) -> bool {
 pub fn valid_destination(s: &str) -> bool {
     valid_local_path(s) && s.len() > 3 && s.rsplit('\\').next().is_some_and(is_product_folder)
 }
-/// 0.6.2.5 BugFix never installs into or inside a previous release directory.
+/// This preview never installs into or inside a previous release directory.
 pub fn valid_install_destination(s: &str) -> bool {
     if !valid_local_path(s) || s.len() <= 3 || s.encode_utf16().count() > 210 {
         return false;
@@ -272,7 +276,7 @@ pub fn valid_install_destination(s: &str) -> bool {
     parts
         .next()
         .is_some_and(|v| v.eq_ignore_ascii_case(INSTALL_FOLDER))
-        && !parts.any(|p| is_product_folder(p) || p.contains('~'))
+        && !parts.any(|p| protected_product_ancestor(p) || p.contains('~'))
 }
 pub fn uninstall_command(location: &str) -> Option<String> {
     valid_install_destination(location)
@@ -304,7 +308,7 @@ pub fn valid_previous_destination(s: &str, key: &str) -> bool {
         SERIES062_KEY => leaf.eq_ignore_ascii_case("FRACTURE-v062"),
         _ => false,
     };
-    expected && !parts.any(|p| is_product_folder(p) || p.contains('~'))
+    expected && !parts.any(|p| protected_product_ancestor(p) || p.contains('~'))
 }
 /// Confirmed milestones only; 'staging' begins work, not proof of completion.
 /// Win32 UI sizes are measured in physical pixels. On small work areas the
@@ -870,23 +874,37 @@ mod tests {
     }
     #[test]
     fn uninstall_command_is_exact_and_version_scoped() {
-        let selected = r"D:\My Apps\fracture-V0625";
+        let selected = r"D:\My Apps\fracture-V063-ui-preview3";
         assert_eq!(
             uninstall_command(selected).unwrap(),
-            r#""D:\My Apps\fracture-V0625\Uninstall.exe" --uninstall"#
+            r#""D:\My Apps\fracture-V063-ui-preview3\Uninstall.exe" --uninstall"#
         );
         assert!(uninstall_command(r"D:\Apps\FRACTURE-v061").is_none());
         assert!(uninstall_command(r"D:\Apps\FRACTURE-v060").is_none());
-        assert!(uninstall_command(r"D:\Apps\FRACTURE-v060\FRACTURE-v0625").is_none());
-        assert!(uninstall_command(r#"D:\bad"token\FRACTURE-v0625"#).is_none());
+        assert!(uninstall_command(r"D:\Apps\FRACTURE-v060\FRACTURE-v063-ui-preview3").is_none());
+        assert!(uninstall_command(r#"D:\bad"token\FRACTURE-v063-ui-preview3"#).is_none());
+    }
+
+    #[test]
+    fn ui_preview_never_targets_previous_bugfix_or_other_preview_dirs() {
+        let old = r"D:\Apps\FRACTURE-v0625";
+        assert!(is_product_folder("FRACTURE-v0625"));
+        assert!(!valid_install_destination(old));
+        assert!(uninstall_command(old).is_none());
+        assert!(!valid_install_destination(r"D:\Apps\FRACTURE-v0625\FRACTURE-v063-ui-preview3"));
+        assert!(!valid_install_destination(r"D:\Apps\FRACTURE-v063-update-preview2\FRACTURE-v063-ui-preview3"));
+        let previous=r"Software\Microsoft\Windows\CurrentVersion\Uninstall\OdiumFRACTURE-v0625";
+        assert_ne!(THIS_KEY,previous);
+        assert!(!previous_release_supported(previous,"0.6.2.5 BugFix"));
+        assert!(prior_uninstall_command(previous,"0.6.2.5 BugFix",old).is_none());
     }
     #[test]
     fn release_identities_are_disjoint() {
-        assert_eq!(VERSION, "0.6.2.5 BugFix");
-        assert_eq!(DISPLAY_NAME, "FRACTURE v0.6.2.5 BugFix");
-        assert_eq!(INSTALL_FOLDER, "FRACTURE-v0625");
-        assert_eq!(SHORTCUT, "FRACTURE v0.6.2.5 BugFix.lnk");
-        assert_eq!(RECOVERY_LOG, "FRACTURE-v0625-recovery.log");
+        assert_eq!(VERSION, "0.6.3-ui.preview.3");
+        assert_eq!(DISPLAY_NAME, "FRACTURE v0.6.3-ui.preview.3");
+        assert_eq!(INSTALL_FOLDER, "FRACTURE-v063-ui-preview3");
+        assert_eq!(SHORTCUT, "FRACTURE v0.6.3-ui.preview.3.lnk");
+        assert_eq!(RECOVERY_LOG, "FRACTURE-v063-ui-preview3-recovery.log");
         for old in [
             LEGACY_KEY,
             SERIES03_KEY,
@@ -940,6 +958,7 @@ mod tests {
         assert!(!version_matches_key(THIS_KEY, "0.6.0"));
         assert!(!version_matches_key(THIS_KEY, "0.6.1"));
         assert!(!version_matches_key(THIS_KEY, "0.6.2"));
+        assert!(!version_matches_key(THIS_KEY, "0.6.2.5 BugFix"));
         // Latest two previous releases are never cleanup targets, even if exact hashes match.
         assert!(!legacy_removal_allowed(SERIES04_KEY, "0.4.0"));
         assert!(!legacy_removal_allowed(SERIES05_KEY, "0.5.0"));
@@ -956,10 +975,10 @@ mod tests {
         assert!(legacy_removal_allowed(SERIES03_KEY, "0.3.1"));
     }
     #[test]
-    fn v0625_is_not_old_folder_or_descendant() {
+    fn ui_preview_is_not_old_folder_or_descendant() {
         for s in [
-            r"C:\Users\A\AppData\Local\Programs\FRACTURE-v0625",
-            r"D:\Личные\fracture-V0625",
+            r"C:\Users\A\AppData\Local\Programs\FRACTURE-v063-ui-preview3",
+            r"D:\Личные\fracture-V063-ui-preview3",
         ] {
             assert!(valid_install_destination(s), "{s}");
         }
@@ -977,21 +996,21 @@ mod tests {
             r"D:\Apps\FRACTURE-v060",
             r"D:\Apps\FRACTURE-v061",
             r"D:\Apps\FRACTURE-v062",
-            r"D:\Apps\FRACTURE-v062\FRACTURE-v0625",
-            r"D:\Apps\FRACTURE-v061\FRACTURE-v0625",
-            r"D:\Apps\FRACTURE-v060\FRACTURE-v0625",
-            r"D:\Apps\FRACTURE-v056\FRACTURE-v0625",
-            r"D:\Apps\FRACTURE-v055\FRACTURE-v0625",
-            r"D:\Apps\FRACTURE-v04\FRACTURE-v0625",
-            r"D:\Apps\FRACTURE-v05\FRACTURE-v0625",
-            r"D:\Apps\FRACTURE-v051\FRACTURE-v0625",
-            r"D:\Apps\FRACTURE-v052\FRACTURE-v0625",
-            r"D:\Apps\FRACTURE-v053\FRACTURE-v0625",
-            r"D:\Apps\FRACTURE-v054\FRACTURE-v0625",
-            r"D:\Apps\FRACTU~1\FRACTURE-v0625",
-            r"D:\Apps\fracture\nested\FRACTURE-v0625",
-            r"D:\FRACTURE-v0625\FRACTURE-v0625",
-            r"D:\FRACTURE-v01\FRACTURE-v0625",
+            r"D:\Apps\FRACTURE-v062\FRACTURE-v063-ui-preview3",
+            r"D:\Apps\FRACTURE-v061\FRACTURE-v063-ui-preview3",
+            r"D:\Apps\FRACTURE-v060\FRACTURE-v063-ui-preview3",
+            r"D:\Apps\FRACTURE-v056\FRACTURE-v063-ui-preview3",
+            r"D:\Apps\FRACTURE-v055\FRACTURE-v063-ui-preview3",
+            r"D:\Apps\FRACTURE-v04\FRACTURE-v063-ui-preview3",
+            r"D:\Apps\FRACTURE-v05\FRACTURE-v063-ui-preview3",
+            r"D:\Apps\FRACTURE-v051\FRACTURE-v063-ui-preview3",
+            r"D:\Apps\FRACTURE-v052\FRACTURE-v063-ui-preview3",
+            r"D:\Apps\FRACTURE-v053\FRACTURE-v063-ui-preview3",
+            r"D:\Apps\FRACTURE-v054\FRACTURE-v063-ui-preview3",
+            r"D:\Apps\FRACTU~1\FRACTURE-v063-ui-preview3",
+            r"D:\Apps\fracture\nested\FRACTURE-v063-ui-preview3",
+            r"D:\FRACTURE-v063-ui-preview3\FRACTURE-v063-ui-preview3",
+            r"D:\FRACTURE-v01\FRACTURE-v063-ui-preview3",
         ] {
             assert!(!valid_install_destination(s), "{s}");
         }
@@ -1004,7 +1023,7 @@ mod tests {
             SERIES05_KEY
         ));
         assert!(!valid_previous_destination(
-            r"D:\Apps\FRACTURE-v0625",
+            r"D:\Apps\FRACTURE-v063-ui-preview3",
             SERIES05_KEY
         ));
         assert!(valid_previous_destination(
@@ -1012,7 +1031,7 @@ mod tests {
             SERIES051_KEY
         ));
         assert!(!valid_previous_destination(
-            r"D:\Apps\FRACTURE-v0625",
+            r"D:\Apps\FRACTURE-v063-ui-preview3",
             SERIES051_KEY
         ));
         assert!(valid_previous_destination(
@@ -1020,7 +1039,7 @@ mod tests {
             SERIES052_KEY
         ));
         assert!(!valid_previous_destination(
-            r"D:\Apps\FRACTURE-v0625",
+            r"D:\Apps\FRACTURE-v063-ui-preview3",
             SERIES052_KEY
         ));
         assert!(valid_previous_destination(
@@ -1028,7 +1047,7 @@ mod tests {
             SERIES053_KEY
         ));
         assert!(!valid_previous_destination(
-            r"D:\Apps\FRACTURE-v0625",
+            r"D:\Apps\FRACTURE-v063-ui-preview3",
             SERIES053_KEY
         ));
         assert!(valid_previous_destination(
@@ -1036,7 +1055,7 @@ mod tests {
             SERIES054_KEY
         ));
         assert!(!valid_previous_destination(
-            r"D:\Apps\FRACTURE-v0625",
+            r"D:\Apps\FRACTURE-v063-ui-preview3",
             SERIES054_KEY
         ));
         assert!(valid_previous_destination(
@@ -1044,7 +1063,7 @@ mod tests {
             SERIES055_KEY
         ));
         assert!(!valid_previous_destination(
-            r"D:\Apps\FRACTURE-v0625",
+            r"D:\Apps\FRACTURE-v063-ui-preview3",
             SERIES055_KEY
         ));
         assert!(valid_previous_destination(
@@ -1052,7 +1071,7 @@ mod tests {
             SERIES056_KEY
         ));
         assert!(!valid_previous_destination(
-            r"D:\Apps\FRACTURE-v0625",
+            r"D:\Apps\FRACTURE-v063-ui-preview3",
             SERIES056_KEY
         ));
         assert!(valid_previous_destination(
@@ -1060,7 +1079,7 @@ mod tests {
             SERIES060_KEY
         ));
         assert!(!valid_previous_destination(
-            r"D:\Apps\FRACTURE-v0625",
+            r"D:\Apps\FRACTURE-v063-ui-preview3",
             SERIES060_KEY
         ));
         assert!(valid_previous_destination(
@@ -1068,7 +1087,7 @@ mod tests {
             SERIES061_KEY
         ));
         assert!(!valid_previous_destination(
-            r"D:\Apps\FRACTURE-v0625",
+            r"D:\Apps\FRACTURE-v063-ui-preview3",
             SERIES061_KEY
         ));
         assert!(!valid_previous_destination(
@@ -1084,16 +1103,16 @@ mod tests {
             THIS_KEY
         ));
         assert!(!valid_previous_destination(
-            r"D:\Apps\FRACTURE-v0625\FRACTURE-v03",
+            r"D:\Apps\FRACTURE-v063-ui-preview3\FRACTURE-v03",
             SERIES03_KEY
         ));
     }
     #[test]
     fn alias_and_canonical_prior_installation_paths_are_refused() {
         for raw in [
-            r"D:\Apps\FRACTU~1\FRACTURE-v0625",
-            r"D:\Apps\FRACTU~2\nested\FRACTURE-v0625",
-            r"D:\Apps\fracTURE-v053\FRACTURE-v0625",
+            r"D:\Apps\FRACTU~1\FRACTURE-v063-ui-preview3",
+            r"D:\Apps\FRACTU~2\nested\FRACTURE-v063-ui-preview3",
+            r"D:\Apps\fracTURE-v053\FRACTURE-v063-ui-preview3",
         ] {
             assert!(!valid_install_destination(raw));
         }
@@ -1106,7 +1125,7 @@ mod tests {
             SERIES053_KEY
         ));
         assert!(!valid_previous_destination(
-            r"D:\Apps\FRACTURE-v0625",
+            r"D:\Apps\FRACTURE-v063-ui-preview3",
             SERIES053_KEY
         ));
         assert!(valid_previous_destination(
@@ -1114,7 +1133,7 @@ mod tests {
             SERIES054_KEY
         ));
         assert!(!valid_previous_destination(
-            r"D:\Apps\FRACTURE-v0625",
+            r"D:\Apps\FRACTURE-v063-ui-preview3",
             SERIES054_KEY
         ));
         assert!(valid_previous_destination(
@@ -1122,7 +1141,7 @@ mod tests {
             SERIES055_KEY
         ));
         assert!(!valid_previous_destination(
-            r"D:\Apps\FRACTURE-v0625",
+            r"D:\Apps\FRACTURE-v063-ui-preview3",
             SERIES055_KEY
         ));
         assert!(valid_previous_destination(
@@ -1130,7 +1149,7 @@ mod tests {
             SERIES056_KEY
         ));
         assert!(!valid_previous_destination(
-            r"D:\Apps\FRACTURE-v0625",
+            r"D:\Apps\FRACTURE-v063-ui-preview3",
             SERIES056_KEY
         ));
         assert!(valid_previous_destination(
@@ -1138,7 +1157,7 @@ mod tests {
             SERIES060_KEY
         ));
         assert!(!valid_previous_destination(
-            r"D:\Apps\FRACTURE-v0625",
+            r"D:\Apps\FRACTURE-v063-ui-preview3",
             SERIES060_KEY
         ));
         assert!(valid_previous_destination(
@@ -1146,32 +1165,32 @@ mod tests {
             SERIES061_KEY
         ));
         assert!(!valid_previous_destination(
-            r"D:\Apps\FRACTURE-v0625",
+            r"D:\Apps\FRACTURE-v063-ui-preview3",
             SERIES061_KEY
         ));
         // Native preflight canonicalizes the pinned parent first, then reuses these exact checks.
-        let expanded = r"D:\Apps\FRACTURE-v054\FRACTURE-v0625";
+        let expanded = r"D:\Apps\FRACTURE-v054\FRACTURE-v063-ui-preview3";
         assert!(!valid_install_destination(expanded));
     }
     #[test]
     fn path_hazards_and_long_names_are_rejected() {
         assert!(valid_local_path(r"C:\"));
         for s in [
-            r"C:relative\FRACTURE-v0625",
-            r"C:\Apps\COM¹\FRACTURE-v0625",
-            r"C:\Apps\NUL .txt\FRACTURE-v0625",
-            r"C:\Apps\FRACTURE-v0625.",
-            r"C:\Apps\FRACTURE-v0625 ",
-            r"C:\Windows\FRACTURE-v0625",
-            r"C:\Apps\x:ads\FRACTURE-v0625",
-            r"\\server\share\FRACTURE-v0625",
-            r"\\?\C:\Apps\FRACTURE-v0625",
+            r"C:relative\FRACTURE-v063-ui-preview3",
+            r"C:\Apps\COM¹\FRACTURE-v063-ui-preview3",
+            r"C:\Apps\NUL .txt\FRACTURE-v063-ui-preview3",
+            r"C:\Apps\FRACTURE-v063-ui-preview3.",
+            r"C:\Apps\FRACTURE-v063-ui-preview3 ",
+            r"C:\Windows\FRACTURE-v063-ui-preview3",
+            r"C:\Apps\x:ads\FRACTURE-v063-ui-preview3",
+            r"\\server\share\FRACTURE-v063-ui-preview3",
+            r"\\?\C:\Apps\FRACTURE-v063-ui-preview3",
         ] {
             assert!(!valid_install_destination(s), "{s}");
         }
-        let bidi = format!("C:\\App{}s\\FRACTURE-v0625", '\u{202e}');
+        let bidi = format!("C:\\App{}s\\FRACTURE-v063-ui-preview3", '\u{202e}');
         assert!(!valid_install_destination(&bidi));
-        let long = format!("C:\\{}\\FRACTURE-v0625", "a".repeat(205));
+        let long = format!("C:\\{}\\FRACTURE-v063-ui-preview3", "a".repeat(205));
         assert!(!valid_install_destination(&long));
     }
     #[test]
@@ -1334,7 +1353,7 @@ mod tests {
                 .ends_with(" --uninstall")
         );
         assert!(
-            prior_uninstall_command(SERIES062_KEY, "0.6.2", r"D:\Apps\FRACTURE-v0625").is_none()
+            prior_uninstall_command(SERIES062_KEY, "0.6.2", r"D:\Apps\FRACTURE-v063-ui-preview3").is_none()
         );
     }
     /// Opt-in developer QA: copy exact released v062 package bytes into an

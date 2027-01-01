@@ -1,3 +1,11 @@
+# Update Center in UI Preview 3 (current)
+
+The current running build is 0.6.3-ui.preview.3 with numeric comparison version 0.6.3.3. Exact semantic tag aliases v0.6.3-update.preview.2 and v0.6.3-ui.preview.3 must be explicitly marked prerelease. They are advisory only, rejected if represented as stable, and cannot become deployment descriptors. Windows deployment is still disabled; signed stable MSIX packages and native transaction tests are prerequisites. This Setup is separate, local, manual and embeds the exact preview binary.
+
+The following notes describe the underlying previous Update Center preview and unchanged metadata-only boundary.
+
+---
+
 # Центр обновлений FRACTURE
 
 **Эта portable-сборка — предпросмотр.** Она проверяет настоящий каталог релизов в GitHub; отсутствие подписанного стабильного пакета не маскируется кнопкой «готово». Запуск установщика из интернета, автоматическое обновление по таймеру и установка сертификатов отсутствуют.

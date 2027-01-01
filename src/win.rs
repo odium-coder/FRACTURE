@@ -83,17 +83,17 @@ const N_REPORT: usize = 203;
 const N_SETTINGS: usize = 204;
 const WID: i32 = 1200;
 const HEI: i32 = 780;
-const BG: u32 = rgb(23, 23, 23);
-const SIDEBAR: u32 = rgb(16, 16, 16);
-const SURFACE: u32 = rgb(29, 29, 29);
-const INSET: u32 = rgb(25, 25, 25);
-const CARD: u32 = rgb(38, 38, 38);
-const HOVER: u32 = rgb(46, 46, 46);
-const BORDER: u32 = rgb(48, 48, 48);
-const TEXT: u32 = rgb(239, 236, 231);
-const DIM: u32 = rgb(172, 172, 172);
-const DISABLED: u32 = rgb(115, 115, 115);
-const PRIMARY_INK: u32 = rgb(16, 16, 16);
+const BG: u32 = rgb(0, 0, 0);
+const SIDEBAR: u32 = rgb(7, 7, 7);
+const SURFACE: u32 = rgb(13, 13, 13);
+const INSET: u32 = rgb(10, 10, 10);
+const CARD: u32 = rgb(22, 22, 22);
+const HOVER: u32 = rgb(32, 32, 32);
+const BORDER: u32 = rgb(41, 41, 41);
+const TEXT: u32 = rgb(242, 242, 242);
+const DIM: u32 = rgb(173, 173, 173);
+const DISABLED: u32 = rgb(126, 126, 126);
+const PRIMARY_INK: u32 = rgb(10, 10, 10);
 const REPORT_BG: u32 = SURFACE;
 const CAUTION: u32 = rgb(233, 187, 111);
 const ALERT: u32 = rgb(255, 116, 108);
@@ -276,7 +276,6 @@ struct ButtonPaint {
     page: Page,
     lang: Lang,
     has_file: bool,
-    has_report: bool,
     show_details: bool,
     auto_av: bool,
     batch_running: bool,
@@ -1601,7 +1600,7 @@ fn draw_caption(hdc: HDC, f: HFONT, text: &str, rect: RECT, color: u32, left_ali
 fn create(l: Lang) {
     unsafe {
         let instance = GetModuleHandleW(null());
-        let class = wide("FractureV055");
+        let class = wide("FractureUiPreview3");
         let mut wc: WNDCLASSW = std::mem::zeroed();
         wc.hInstance = instance;
         wc.lpfnWndProc = Some(wnd);
@@ -1612,7 +1611,7 @@ fn create(l: Lang) {
         if RegisterClassW(&wc) == 0 {
             return;
         }
-        let title = wide("FRACTURE — Update Center Preview");
+        let title = wide(&format!("FRACTURE — {}",env!("CARGO_PKG_VERSION")));
         let hwnd = CreateWindowExW(
             0,
             class.as_ptr(),
@@ -1707,7 +1706,7 @@ fn create(l: Lang) {
             font: font(dpi, 15, 400),
             small: font(dpi, 13, 400),
             bold: font(dpi, 15, 650),
-            title: font(dpi, 26, 700),
+            title: font(dpi, 28, 650),
             dpi,
         };
         SendMessageW(report, WM_SETFONT, ui.font as usize, 1);
@@ -1761,10 +1760,11 @@ fn create(l: Lang) {
             ENGINE_CHECK,
             LAB_CHECK,
             LAB_START,
+            UPDATE_DESKTOP,
             LAB_TRANSFER,
             LAB_REPORT,
             LAB_PROTOCOL_TEST,
-            UPDATE_APP, UPDATE_DESKTOP,
+            UPDATE_APP,
         ];
         for &id in ids {
             let caption = wide(app.caption(id));
@@ -1879,7 +1879,6 @@ impl App {
                 page: self.page,
                 lang: self.l,
                 has_file: self.host.path.is_some(),
-                has_report: self.host.report.is_some(),
                 show_details: self.show_details,
                 auto_av: self.auto_av,
                 batch_running: self.host.batch.as_ref().is_some_and(|b| b.running),
@@ -2048,7 +2047,7 @@ impl App {
             self.ui.font = font(dpi, 15, 400);
             self.ui.small = font(dpi, 13, 400);
             self.ui.bold = font(dpi, 15, 650);
-            self.ui.title = font(dpi, 26, 700);
+            self.ui.title = font(dpi, 28, 650);
             self.sync_paint();
             unsafe {
                 SendMessageW(self.ui.report, WM_SETFONT, self.ui.font as usize, 1);
@@ -2107,8 +2106,8 @@ impl App {
                 self.s(y),
                 self.s(xx),
                 self.s(yy),
-                self.s(16),
-                self.s(16),
+                self.s(12),
+                self.s(12),
             );
             SelectObject(dc, ob);
             SelectObject(dc, op);
@@ -2263,49 +2262,32 @@ impl App {
         shade(hdc, self.r(0, 0, w, 48), SIDEBAR);
         shade(hdc, self.r(g.sidebar, 48, g.sidebar + 1, h), BORDER);
         shade(hdc, self.r(0, 47, w, 48), BORDER);
-        self.icon(hdc, 17, 10, 28);
-        draw(
-            hdc,
-            self.ui.bold,
-            "FRACTURE",
-            self.r(55, 0, g.sidebar - 10, 48),
-            TEXT,
-            DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS,
-        );
-        if g.sidebar >= 148 {
-            draw(
-                hdc,
-                self.ui.small,
-                self.t("НАВИГАЦИЯ", "NAVIGATION"),
-                self.r(18, 60, g.sidebar - 10, 77),
-                DIM,
-                DT_SINGLELINE | DT_END_ELLIPSIS,
-            );
+        if g.sidebar >= 154 {
+            self.icon(hdc,17,10,28);
+            draw(hdc,self.ui.bold,"FRACTURE",self.r(55,0,g.sidebar-10,48),TEXT,
+                DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);
+        } else {
+            // At narrow logical widths the window title still supplies the
+            // full name; don't cut off the wordmark.
+            self.icon(hdc,(g.sidebar-28)/2,10,28);
         }
         if h > 320 {
-            draw(
-                hdc,
-                self.ui.small,
-                self.t("Lab · разработка", "Lab · development"),
-                self.r(17, h - 47, g.sidebar - 12, h - 26),
-                DIM,
-                DT_SINGLELINE | DT_VCENTER,
-            );
-            draw(
-                hdc,
-                self.ui.small,
-                self.t("Локальный режим", "Local mode"),
-                self.r(17, h - 28, g.sidebar - 12, h - 7),
-                DIM,
-                DT_SINGLELINE | DT_END_ELLIPSIS | DT_VCENTER,
-            );
+            // Local mode is contextual, the version is the actual package
+            // metadata rather than a decorative development badge.
+            draw(hdc,self.ui.small,self.t("Локальный режим","Local mode"),
+                self.r(17,h-49,g.sidebar-12,h-28),TEXT,
+                DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);
+            draw(hdc,self.ui.small,env!("CARGO_PKG_VERSION"),
+                self.r(17,h-28,g.sidebar-12,h-7),DIM,
+                DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);
         }
-        // Quiet top bar. No language, export, or diagnostic controls here.
+        // Quiet top bar. Keep enough room for real activity status.
+        let status_width=if r-l>=420 {144}else{110};
         draw(
             hdc,
             self.ui.small,
             self.t("Локальная проверка файлов", "Local file inspection"),
-            self.r(l, 0, (r - 108).max(l + 1), 48),
+            self.r(l,0,(r-status_width-12).max(l+1),48),
             DIM,
             DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS,
         );
@@ -2330,19 +2312,19 @@ impl App {
             } else {
                 DIM
             };
-            shade(hdc, self.r(r - 103, 21, r - 97, 27), color);
+            shade(hdc, self.r(r-status_width+3,21,r-status_width+9,27), color);
             draw(
                 hdc,
                 self.ui.small,
                 text,
-                self.r(r - 91, 0, r, 48),
+                self.r(r-status_width+17,0,r,48),
                 color,
                 DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS,
             );
         }
         let (title, sub, heading) = match self.page {
             Page::Analysis => (
-                self.t("Главная", "Home"),
+                self.t("Проверка файлов", "File inspection"),
                 self.t(
                     "Статический анализ одного файла или пакета до 8 файлов без исполнения.",
                     "Static inspection of one file or up to 8 files without execution.",
@@ -2376,7 +2358,7 @@ impl App {
                     "Interface settings and additional tools.",
                 ),
                 if r - l >= 430 {
-                    self.t("Доступность движков", "Engine availability")
+                    self.t("Сведения и службы", "Details & services")
                 } else {
                     self.t("Движки", "Engines")
                 },
@@ -2387,7 +2369,7 @@ impl App {
                     "Запустите встроенную Mini OS. Изолированная Windows и запуск внешних файлов недоступны.",
                     "Launch the built-in Mini OS. Isolated Windows and external file execution are unavailable.",
                 ),
-                self.t("Изолированная среда", "Isolation status"),
+                self.t("Состояние среды", "Environment status"),
             ),
         };
         let title_color = blend(DIM, TEXT, self.motion.fraction());
@@ -2429,7 +2411,7 @@ impl App {
                     .as_ref()
                     .and_then(|p| p.file_name())
                     .map(|s| analysis::sanitize_display(&s.to_string_lossy(), 140))
-                    .unwrap_or_else(|| self.t("Файл не выбран", "No file selected").into())
+                    .unwrap_or_else(|| self.t("Выберите файл для анализа", "Choose a file to inspect").into())
             };
             let detail = if let Some(batch) = &host.batch {
                 batch.status(self.l)
@@ -2445,8 +2427,8 @@ impl App {
                 )
             } else {
                 self.t(
-                    "Перетащите файл в окно · до 256 МиБ",
-                    "Drop a file here · up to 256 MiB",
+                    "Перетащите сюда или выберите через кнопку · до 256 МиБ",
+                    "Drop here or choose a file · up to 256 MiB",
                 )
                 .into()
             };
@@ -2490,7 +2472,7 @@ impl App {
                     ),
                 ];
                 for (i, (label, detail)) in groups.into_iter().enumerate() {
-                    let y = g.body_top + 4 + i as i32 * g.settings_stride;
+                    let y = g.body_top + 4 + g.settings_group_row(i) * g.settings_stride;
                     let left_width = if r - l >= 560 {
                         (r - l) / 2
                     } else {
@@ -2515,6 +2497,10 @@ impl App {
                         );
                     }
                 }
+            }
+            for group in 1..3 {
+                let row = g.body_top + g.settings_group_row(group) * g.settings_stride;
+                shade(hdc,self.r(l+14,row,r-14,row+1),BORDER);
             }
         }
         if self.page == Page::Behavior {
@@ -2798,8 +2784,8 @@ impl App {
                 )
             } else {
                 self.t(
-                    "Результаты анализа отсутствуют. Выберите файл.",
-                    "No analysis results. Select a file.",
+                    "После проверки здесь появится аналитическая сводка.",
+                    "An analysis summary will appear here after inspection.",
                 )
             };
             let size = g
@@ -2883,6 +2869,7 @@ impl App {
             SendMessageW(hw, EM_SETREADONLY, 0, 0);
         }
         let sections = [
+            self.t("ЦЕНТР ОБНОВЛЕНИЙ · GITHUB", "UPDATE CENTER · GITHUB"),
             self.t("МИНИ-СИСТЕМА · ВСТРОЕННОЕ ДЕМО", "MINI-SYSTEM · BUILT-IN DEMO"),
             self.t("ИЗОЛИРОВАННАЯ WINDOWS (НЕДОСТУПНА)", "ISOLATED WINDOWS (UNAVAILABLE)"),
             self.t("ФАЙЛ И ПЕРЕДАЧА", "FILE AND INGRESS"),
@@ -3066,8 +3053,8 @@ impl App {
         let body=match &self.host.updates[i]{
            Some((ins,Ok(cat)))=>cat.describe(component,*ins,self.l),
            Some((_,Err(e)))=>e.describe(self.l),
-           None if i==0=>self.t("Нажмите «Обновления», чтобы проверить выпуски FRACTURE. Обновление программы отдельно от Desktop; проверка не запускается в фоне.","Select Updates to check FRACTURE releases. App and Desktop update independently; there is no background check.").into(),
-           None=>self.t("FRACTURE Desktop — отдельный необязательный пакет. Нажмите «Пакет ОС», чтобы проверить доступность в GitHub. Встроенная Mini OS остаётся демо.","FRACTURE Desktop is an optional separate package. Select OS package to check GitHub availability. Built-in Mini OS remains a demo.").into()
+           None if i==0=>self.t("Кнопка «Обновления» проверяет выпуски FRACTURE. Обновление программы отдельно от Desktop; проверка не запускается в фоне.","The Updates button checks FRACTURE releases. App and Desktop update independently; there is no background check.").into(),
+           None=>self.t("FRACTURE Desktop — отдельный необязательный пакет. Кнопка «Пакет ОС» проверяет доступность в GitHub. Встроенная Mini OS остаётся демо.","FRACTURE Desktop is an optional separate package. The OS package button checks GitHub availability. Built-in Mini OS remains a demo.").into()
         }; format!("{head}\n{body}\n\n")
     }
     fn refresh_report(&mut self, preserve_scroll: bool) {
@@ -4417,7 +4404,7 @@ impl ButtonPaint {
         };
         shade(p.hDC, r, backdrop);
         let primary = (id == PICK && !self.has_file)
-            || (id == SCAN && self.has_file && !self.has_report)
+            || (id == SCAN && self.has_file)
             || matches!(id, LAB_START);
         // AV is always an optional secondary action. Export is in Settings.
         let edge = if focus {
@@ -4523,6 +4510,16 @@ impl ButtonPaint {
             self.lang.t("Анализ + AV", "Inspect + AV")
         } else if nav && id == N_BEHAVIOR && control_width < self.s(120) {
             self.lang.t("Мини-ОС", "Mini-system")
+        } else if !nav && control_width < self.s(96) {
+            match id {
+                LAB_START => self.lang.t("Демо", "Demo"),
+                LAB_TRANSFER => self.lang.t("Файл", "File"),
+                LAB_REPORT => self.lang.t("Отчёт", "Report"),
+                LAB_CHECK => self.lang.t("Хост", "Host"),
+                UPDATE_DESKTOP => self.lang.t("Пакет", "OS"),
+                UPDATE_APP => self.lang.t("Обновл.", "Update"),
+                _ => compact_caption_for(self.lang,id,self.show_details),
+            }
         } else if !nav
             && (control_width < self.s(124)
                 || (matches!(
@@ -4533,9 +4530,14 @@ impl ButtonPaint {
                         | LAB_START
                         | LAB_TRANSFER
                         | LAB_REPORT
+                        | UPDATE_APP
+                        | UPDATE_DESKTOP
                 ) && control_width < self.s(184))
                 || (id == LAB_CHECK && control_width < self.s(170))
-                || (id == LAB_START && control_width < self.s(228)))
+                || (id == PICK && control_width < self.s(180))
+                || (id == LAB_PROTOCOL_TEST && control_width < self.s(232))
+                || (id == LAB_START && control_width < self.s(228))
+                || (matches!(id,UPDATE_APP|UPDATE_DESKTOP) && control_width<self.s(218)))
         {
             compact_caption_for(self.lang, id, self.show_details)
         } else {
@@ -4578,8 +4580,8 @@ fn caption_for(l: Lang, id: usize, details: bool) -> &'static str {
         N_SETTINGS => l.t("Настройки", "Settings"),
         AV => l.t("Антивирусы", "Antivirus"),
         LAB_CHECK => l.t("Диагностика хоста", "Check host"),
-        UPDATE_APP => l.t("Обновления", "Updates"),
-        UPDATE_DESKTOP => l.t("Пакет ОС", "OS package"),
+        UPDATE_APP => l.t("Проверить обновления", "Check updates"),
+        UPDATE_DESKTOP => l.t("Проверить пакет ОС", "Check OS package"),
         LAB_PROTOCOL_TEST => l.t("Тест протокола (не VM)", "Protocol test (not VM)"),
         LAB_START => l.t("Запустить Mini OS (демо)", "Start Mini OS demo"),
         LAB_TRANSFER => l.t("Передать файл", "Transfer file"),
@@ -4606,6 +4608,8 @@ fn compact_caption_for(l: Lang, id: usize, details: bool) -> &'static str {
     match id {
         PICK => l.t("Выбрать…", "Choose…"),
         BATCH_PICK => l.t("Пакет…", "Batch…"),
+        AV => l.t("AV", "AV"),
+        RESET => l.t("Сбр.", "Clear"),
         SCAN => l.t("Анализ", "Inspect"),
         LANGUAGE => l.t("RU → EN", "EN → RU"),
         SAVE => l.t("TXT…", "TXT…"),
@@ -4776,6 +4780,8 @@ impl Layout {
         } else {
             57
         };
+        let settings_split = Self::split_settings(right-left,h);
+        let lab_split = Self::split_lab(right-left,h);
         let report_top = body_top
             + match page {
                 Page::Analysis => {
@@ -4792,15 +4798,10 @@ impl Layout {
                         72
                     }
                 }
-                Page::Settings => settings_stride * 3 + 16,
+                Page::Settings => settings_stride * (3 + i32::from(settings_split)) + 16,
                 Page::Behavior => {
-                    if h < 350 {
-                        100
-                    } else if tiny {
-                        106
-                    } else {
-                        118
-                    }
+                    (if h < 350 {100} else if tiny {106} else {118})
+                    + if lab_split {if tiny {38} else {44}} else {0}
                 }
             };
         let bottom = h - 36;
@@ -4820,6 +4821,11 @@ impl Layout {
             settings_stride,
             page,
         }
+    }
+    fn split_settings(content:i32,h:i32)->bool { content < 620 && h >= 455 }
+    fn split_lab(content:i32,h:i32)->bool { content < 640 && h >= 390 }
+    fn settings_group_row(&self, group:usize)->i32 {
+        group as i32 + i32::from(group==2 && Self::split_settings(self.right-self.left,self.h))
     }
     fn engine_columns(&self) -> i32 {
         let content = self.right - self.left;
@@ -4895,7 +4901,7 @@ impl Layout {
         let (nav_y, nav_h, nav_stride) = if self.h < 320 {
             (54, 36, 41)
         } else {
-            (82, 42, 50)
+            (65, 42, 49)
         };
         let bounds = match id {
             N_ANALYSIS => (nav_x, nav_y, nav_w, nav_h),
@@ -4903,19 +4909,24 @@ impl Layout {
             N_BEHAVIOR => (nav_x, nav_y + 2 * nav_stride, nav_w, nav_h),
             N_SETTINGS => (nav_x, nav_y + 3 * nav_stride, nav_w, nav_h),
             PICK if self.page == Page::Analysis => {
-                let width = (content / 3).clamp(104, 156);
+                let width = (content / 3).clamp(104, 188);
                 (r - 14 - width, y + 10, width, 42)
             }
             SCAN | AV | BATCH_PICK | RESET if self.page == Page::Analysis => {
                 let inner = content - 28;
                 let gap = 8;
-                let clear = (inner / 4).clamp(46, 92);
-                let width = ((inner - clear - 3 * gap) / 3).clamp(1, 166);
+                let clear = (inner / 7).clamp(46, 104);
+                let group = (inner-clear-3*gap).max(3).min(760);
+                // The primary action gets slightly more space than secondary
+                // checks; a tight group remains on wide monitors.
+                let scan = (group*38/100).max(1);
+                let av = (group*31/100).max(1);
+                let batch = (group-scan-av).max(1);
                 let hh = if self.tiny { 31 } else { 38 };
                 match id {
-                    SCAN => (l + 14, self.hero_row, width, hh),
-                    AV => (l + 14 + width + gap, self.hero_row, width, hh),
-                    BATCH_PICK => (l + 14 + 2 * (width + gap), self.hero_row, width, hh),
+                    SCAN => (l + 14, self.hero_row, scan, hh),
+                    AV => (l + 14 + scan + gap, self.hero_row, av, hh),
+                    BATCH_PICK => (l + 14 + scan + av + 2*gap, self.hero_row, batch, hh),
                     _ => (r - 14 - clear, self.hero_row, clear, hh),
                 }
             }
@@ -4944,15 +4955,18 @@ impl Layout {
             LANGUAGE | DETAILS | SAVE | IMPORT | VT_LOOKUP | CLEAR_RECENT | AUTO_AV | UPDATE_APP
                 if self.page == Page::Settings =>
             {
+                let split = Self::split_settings(content,self.h);
                 let (row, slot, columns) = match id {
                     LANGUAGE => (0, 0, 2),
                     DETAILS => (0, 1, 2),
-                    SAVE => (1, 0, 4),
-                    IMPORT => (1, 1, 4),
+                    SAVE => (1, 0, if split{2}else{4}),
+                    IMPORT => (1, 1, if split{2}else{4}),
+                    VT_LOOKUP if split => (2,0,2),
+                    CLEAR_RECENT if split => (2,1,2),
                     VT_LOOKUP => (1, 2, 4),
                     CLEAR_RECENT => (1, 3, 4),
-                    AUTO_AV => (2, 0, 2),
-                    _ => (2, 1, 2),
+                    AUTO_AV => (self.settings_group_row(2), 0, 2),
+                    _ => (self.settings_group_row(2), 1, 2),
                 };
                 let col = ((content - 28).min(920) - (columns - 1) * 10).max(columns) / columns;
                 let dy = if self.compact { 4 } else { 21 };
@@ -4984,20 +4998,18 @@ impl Layout {
                 )
             }
             LAB_START | LAB_TRANSFER | LAB_REPORT | UPDATE_DESKTOP if self.page == Page::Behavior => {
-                let width = ((content - 28 - 24) / 4).clamp(1, 240);
-                let slot = match id {
-                    LAB_START => 0,
-                    LAB_TRANSFER => 1,
-                    LAB_REPORT => 2,
-                    _ => 3,
+                let split=Self::split_lab(content,self.h);
+                let columns=if split{2}else{4};
+                let width=((content-28-(columns-1)*8)/columns).clamp(1,270);
+                let slot=match id {
+                    LAB_START=>0,
+                    UPDATE_DESKTOP=>1,
+                    LAB_TRANSFER=>2,
+                    _=>3,
                 };
-                let row = if self.tiny { y + 53 } else { y + 59 };
-                (
-                    l + 14 + slot * (width + 8),
-                    row,
-                    width,
-                    if self.tiny { 30 } else { 36 },
-                )
+                let hh=if self.tiny{30}else{36};
+                let row=if self.tiny{y+53}else{y+59};
+                (l+14+(slot%columns)*(width+8),row+(slot/columns)*(hh+8),width,hh)
             }
             _ => return None,
         };
@@ -5440,6 +5452,31 @@ mod live_progress_tests {
         }
     }
 
+    #[test]
+    fn home_actions_fit_and_split_layouts_preserve_access_to_updates() {
+        let overlap=|a:(i32,i32,i32,i32),b:(i32,i32,i32,i32)|
+            a.0<b.0+b.2&&b.0<a.0+a.2&&a.1<b.1+b.3&&b.1<a.1+a.3;
+        for (w,h) in [(420,320),(480,340),(584,396),(640,460),(720,480),(820,520),(900,600),(1200,780),(1920,1080)] {
+            let home=Layout::new(w,h,Page::Analysis);
+            let controls=[PICK,SCAN,AV,BATCH_PICK,RESET].map(|id|home.control(id).unwrap());
+            for (i,a) in controls.iter().enumerate() {
+                assert!(a.0>=home.left && a.0+a.2<=home.right && a.1>=home.body_top && a.1+a.3<=home.report_top-12);
+                assert!(a.2>0 && a.3>0);
+                for b in &controls[i+1..] {assert!(!overlap(*a,*b));}
+            }
+            let settings=Layout::new(w,h,Page::Settings);
+            let mini=Layout::new(w,h,Page::Behavior);
+            assert!(settings.control(UPDATE_APP).is_some()&&settings.control(UPDATE_DESKTOP).is_none());
+            assert!(mini.control(UPDATE_DESKTOP).is_some()&&mini.control(UPDATE_APP).is_none());
+            if Layout::split_settings(settings.right-settings.left,h) {
+                assert!(settings.control(VT_LOOKUP).unwrap().1>settings.control(SAVE).unwrap().1);
+            }
+            if Layout::split_lab(mini.right-mini.left,h) {
+                assert_eq!(mini.control(LAB_START).unwrap().1,mini.control(UPDATE_DESKTOP).unwrap().1);
+                assert!(mini.control(LAB_TRANSFER).unwrap().1>mini.control(LAB_START).unwrap().1);
+            }
+        }
+    }
     #[test]
     fn report_actions_fit_and_vt_request_labels_do_not_claim_clean() {
         let ids = [DETAILS, SAVE, IMPORT, VT_LOOKUP];

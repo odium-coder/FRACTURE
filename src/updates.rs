@@ -6,15 +6,21 @@ use serde::Deserialize;
 use std::{cmp::Ordering,fmt};
 pub const API_PATH:&str="/repos/odium-coder/FRACTURE/releases?per_page=50";
 pub const MAX_BODY:usize=1024*1024;
-pub const APP_VERSION:Version=Version([0,6,3,0]);
+pub const APP_VERSION:Version=Version([0,6,3,3]);
 pub const REPO:&str="https://github.com/odium-coder/FRACTURE";
+// Exact aliases for two released semantic preview tags, never stable candidates.
+fn semantic_preview_version(tag:&str)->Option<Version>{match tag{
+ "v0.6.3-update.preview.2"=>Some(Version([0,6,3,2])),
+ "v0.6.3-ui.preview.3"=>Some(Version([0,6,3,3])),
+ _=>None,
+}}
 #[derive(Clone,Copy,Debug,Eq,PartialEq)]
 pub enum Component{App,Desktop}
 impl Component{
  pub fn name(self)->&'static str{match self {Self::App=>"FRACTURE",Self::Desktop=>"FRACTURE Desktop"}}
  pub fn identity(self)->&'static str{match self {Self::App=>"FRACTURE.LocalAnalyzer",Self::Desktop=>"FRACTURE.GuestDesktop"}}
  fn asset(self)->&'static str{match self {Self::App=>"FRACTURE-App-x64.msix",Self::Desktop=>"FRACTURE-Desktop-x64.msix"}}
- fn version(self,tag:&str)->Option<Version>{if tag.len()>48{return None} let raw=tag.strip_prefix(match self{Self::App=>"v",Self::Desktop=>"desktop-v"})?;
+ fn version(self,tag:&str)->Option<Version>{if tag.len()>48{return None} if self==Self::App {if let Some(v)=semantic_preview_version(tag){return Some(v)}} let raw=tag.strip_prefix(match self{Self::App=>"v",Self::Desktop=>"desktop-v"})?;
  let raw=if self==Self::App {raw.strip_suffix("BugFix").unwrap_or(raw)}else{raw};Version::parse(raw)}
 }
 #[derive(Clone,Copy,Debug,Eq,PartialEq,Ord,PartialOrd)]
@@ -49,6 +55,7 @@ pub fn parse(body:&[u8],component:Component)->Result<Catalog,Error>{
  let mut out=Catalog{latest:None,stable:None,count:0};
  let mut seen=std::collections::BTreeSet::new();
  for r in releases {if r.draft{continue}let Some(version)=component.version(&r.tag_name)else{continue};
+ if semantic_preview_version(&r.tag_name).is_some()&&!r.prerelease{return Err(Error::Invalid)}
  if r.html_url!=format!("{REPO}/releases/tag/{}",r.tag_name)||r.assets.len()>64{return Err(Error::Invalid)}
  if !seen.insert((version,r.prerelease)){return Err(Error::Ambiguous)}
  let mut candidate=None;
@@ -84,13 +91,14 @@ impl Catalog{
  // A prerelease may be displayed but never deployed. Never fall back from
  // a newer stable release with no package to an older stable package.
  pub fn action<'a>(&'a self,local:Installed,component:Component,issuer:Option<&str>)->Option<&'a Found>{
-  let f=self.stable.as_ref()?; if !issuer.is_some_and(valid_publisher)||f.preview||f.digest.is_none()||f.size.is_none(){return None}
+  let f=self.stable.as_ref()?; if !issuer.is_some_and(valid_publisher)||f.preview||semantic_preview_version(&f.tag).is_some()||f.digest.is_none()||f.size.is_none(){return None}
   match local{Installed::Version(v) if f.version>v=>Some(f),Installed::NotInstalled if component==Component::Desktop=>Some(f),_=>None}
  }
  pub fn describe(&self,c:Component,installed:Installed,l:Lang)->String{
  let t=|a,b|l.t(a,b);let mut s=format!("{} · GitHub\n",c.name());
  let local=match installed{Installed::Version(v)=>v.to_string(),Installed::NotInstalled=>t("не установлен","not installed").into(),Installed::Unknown=>t("не подтверждена","not verified").into()};
- s+=&format!("{}: {local}.\n",t("Локальная версия","Local version"));
+ if c==Component::App{s+=&format!("{}: {}.\n",t("Текущая сборка","Running build"),env!("CARGO_PKG_VERSION"));}
+ s+=&format!("{}: {local}.\n",t("Локальная числовая версия","Local numeric version"));
  if let Some(f)=&self.latest{s+=&format!("{}: {}{}\n",t("Последний опубликованный выпуск","Latest published release"),f.tag,if f.preview{" (Preview)"}else{""});if let Installed::Version(v)=installed {if f.version<v{s+=t("Установленная версия новее; понижение запрещено.\n","The local version is newer; downgrades are blocked.\n")}else if f.version==v{s+=t("Числовые версии совпадают; замена не требуется.\n","Version numbers match; no replacement needed.\n")}}}
  else{s+=t("Для этого компонента нет опубликованных выпусков.\n","No published release for this component.\n")}
  if let Some(stable)=&self.stable {s+=&format!("{}: {}\n",t("Стабильный выпуск","Stable release"),stable.tag);if let Some(size)=stable.size{s+=&format!("MSIX: {size} {}.\n",t("байт","bytes"))}else{s+=t("Пакета MSIX в этом выпуске нет.\n","This release contains no MSIX package.\n")}}
@@ -105,7 +113,7 @@ impl Catalog{
 /// version, build-time publisher, and validated GitHub asset are allowed.
 pub fn descriptor(c:Component,found:&Found,issuer:&str,self_uri:&str)->Result<String,Error>{
  let expected=c.version(&found.tag).ok_or(Error::Invalid)?;
- if found.preview||found.version!=expected||!valid_publisher(issuer)||found.size.is_none()||found.digest.is_none()||!self_uri.starts_with("file:///")||!self_uri.bytes().all(|b|b.is_ascii_alphanumeric()||b":/._-%~".contains(&b)){return Err(Error::Invalid)}
+ if found.preview||semantic_preview_version(&found.tag).is_some()||found.version!=expected||!valid_publisher(issuer)||found.size.is_none()||found.digest.is_none()||!self_uri.starts_with("file:///")||!self_uri.bytes().all(|b|b.is_ascii_alphanumeric()||b":/._-%~".contains(&b)){return Err(Error::Invalid)}
  Ok(format!("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<AppInstaller xmlns=\"http://schemas.microsoft.com/appx/appinstaller/2018\" Version=\"{}\" Uri=\"{}\">\n<MainPackage Name=\"{}\" Publisher=\"{}\" Version=\"{}\" ProcessorArchitecture=\"x64\" Uri=\"{}/releases/download/{}/{}\"/>\n</AppInstaller>\n",found.version,self_uri,c.identity(),issuer,found.version,REPO,found.tag,c.asset()))
 }
 
@@ -120,6 +128,19 @@ pub fn descriptor(c:Component,found:&Found,issuer:&str,self_uri:&str)->Result<St
  for bad in ["1","1.2","01.2.3","1.2.3.",".1.2.3","v1.2.3","1.2.3.65536","0.2.3/a","1.2.3-rc","1.2.3.4.5","１.２.３"]{assert!(Version::parse(bad).is_none(),"{bad}");}
  assert_eq!(Component::App.version("v0.6.2.5BugFix"),Some(Version([0,6,2,5])));
  assert!(Component::Desktop.version("v1.2.3").is_none());assert!(Component::App.version("desktop-v1.2.3").is_none());}
+ #[test]fn exact_semantic_preview_aliases_are_advisory_only(){
+ let a=Component::App; let d=Component::Desktop;
+ assert_eq!(a.version("v0.6.3-update.preview.2"),Some(Version([0,6,3,2])));
+ assert_eq!(a.version("v0.6.3-ui.preview.3"),Some(Version([0,6,3,3])));
+ assert_eq!(a.version("v0.6.3.3"),Some(APP_VERSION));
+ assert_eq!(d.version("desktop-v0.6.3-ui.preview.3"),None);
+ assert!(a.version("v0.6.3-ui.preview.4").is_none());
+ let cat=p(vec![release(a,"v0.6.3-update.preview.2",true,false),release(a,"v0.6.3.3",true,false)],a).unwrap();
+ assert_eq!(cat.latest.as_ref().unwrap().version,APP_VERSION);assert!(cat.stable.is_none());
+ assert!(cat.action(Installed::Version(Version([0,6,3,0])),a,Some("CN=Test")).is_none());
+ assert_eq!(p(vec![release(a,"v0.6.3-update.preview.2",false,true)],a),Err(Error::Invalid));
+ assert_eq!(p(vec![release(a,"v0.6.3-ui.preview.3",false,true)],a),Err(Error::Invalid));
+ }
  #[test]fn advisory_preview_not_deployable(){let a=Component::App;let q=p(vec![release(a,"v0.6.2.5BugFix",true,false)],a).unwrap();
  assert_eq!(q.latest.as_ref().unwrap().tag,"v0.6.2.5BugFix");assert!(q.stable.is_none());assert!(q.action(Installed::Version(APP_VERSION),a,Some("CN=Test Publisher")).is_none());assert!(q.describe(a,Installed::Version(APP_VERSION),Lang::Ru).contains("понижение"));}
  #[test]fn newer_missing_package_never_falls_back(){let a=Component::App;let q=p(vec![release(a,"v0.8.0",false,false),release(a,"v0.7.0",false,true)],a).unwrap();assert!(q.action(Installed::Version(APP_VERSION),a,Some("CN=Test")).is_none());}

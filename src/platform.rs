@@ -69,7 +69,7 @@ fn known(id: &GUID) -> io::Result<PathBuf> {
     Ok(v)
 }
 fn home_dir() -> io::Result<PathBuf> {
-    Ok(known(&FOLDERID_LocalAppData)?.join("OdiumFileGuard-update-center-preview-2"))
+    Ok(known(&FOLDERID_LocalAppData)?.join("OdiumFileGuard-ui-preview-3"))
 }
 fn read_language_file(path: &Path) -> Option<Lang> {
     let file = paths::open_local_file(path).ok()?;
@@ -85,7 +85,7 @@ pub fn read_language() -> Option<Lang> {
             return Some(l);
         }
     }
-    // The v0.6.2 marker is independent of previous versions' language choices.
+    // The marker alongside this exact executable is independent of other previews.
     read_language_file(
         &std::env::current_exe()
             .ok()?

@@ -1,7 +1,7 @@
 //! Original native Win32 installer front-end; no installer engine or web view.
 use crate::{
     core::{
-        Lang, MIN_READABLE_DPI, PREVIOUS_KEYS, PRIOR_PAGE_SIZE, UI_HEIGHT, UI_WIDTH, VERSION,
+        INSTALL_FOLDER, Lang, MIN_READABLE_DPI, PREVIOUS_KEYS, PRIOR_PAGE_SIZE, UI_HEIGHT, UI_WIDTH, VERSION,
         completed_steps, fit_layout_dpi, prior_card_geometry, prior_page_count,
         prior_version_label, prior_view_index, scale_ui,
     },
@@ -34,13 +34,13 @@ const H: i32 = UI_HEIGHT;
 const WINDOW_STYLE: u32 =
     WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
 const BLACK: u32 = rgb(0, 0, 0);
-const PANEL: u32 = rgb(8, 8, 8);
-const LINE: u32 = rgb(57, 57, 60);
-const WHITE: u32 = rgb(248, 248, 249);
-const DIM: u32 = rgb(190, 190, 193);
-const RED: u32 = rgb(174, 38, 52);
-const HOVER: u32 = rgb(35, 35, 35);
-const FOCUS: u32 = rgb(130, 130, 130);
+const PANEL: u32 = rgb(15, 15, 15);
+const LINE: u32 = rgb(46, 46, 46);
+const WHITE: u32 = rgb(242, 242, 242);
+const DIM: u32 = rgb(169, 169, 169);
+const RED: u32 = rgb(221, 107, 111);
+const HOVER: u32 = rgb(30, 30, 30);
+const FOCUS: u32 = rgb(192, 192, 192);
 const RU: usize = 11;
 const EN: usize = 12;
 const BROWSE: usize = 13;
@@ -297,43 +297,28 @@ fn write(dc: HDC, f: HFONT, s: &str, mut r: RECT, c: u32, flags: u32) {
         SelectObject(dc, old);
     }
 }
-/// A quiet vertical wordmark down the left rail, rotated clockwise.
-fn vertical_wordmark(dc: HDC, dpi: u32) {
-    let words = wide("PRIVACY  ·  SAFETY  ·  CONFIDENTIALITY");
+/// Fit the checkbox glyph and its caption as a single centered group.
+/// The accessible native button's caption stays complete even when visual
+/// text needs ellipsis at small DPI.
+fn toggle_group(rect: RECT, text_w: i32, mark: i32, gap: i32, pad: i32) -> (RECT, RECT) {
+    let room = (rect.right - rect.left - 2 * pad).max(1);
+    let mark = mark.min(room).max(1);
+    let gap = gap.min((room - mark).max(0));
+    let text_w = text_w.max(1).min((room - mark - gap).max(1));
+    let total = (mark + gap + text_w).min(room);
+    let x = rect.left + (rect.right - rect.left - total) / 2;
+    let y = rect.top + (rect.bottom - rect.top - mark) / 2;
+    (RECT { left:x, top:y, right:x+mark, bottom:y+mark },
+     RECT { left:x+mark+gap, top:rect.top, right:(x+total).max(x+mark+gap+1), bottom:rect.bottom })
+}
+fn measure_text(dc: HDC, f: HFONT, caption: &str) -> i32 {
+    let units = wide(caption);
+    let mut size: SIZE = unsafe { std::mem::zeroed() };
     unsafe {
-        let f = CreateFontW(
-            -scale(dpi, 10),
-            0,
-            -900,
-            -900,
-            650,
-            0,
-            0,
-            0,
-            1,
-            0,
-            0,
-            5,
-            0,
-            wide("Segoe UI").as_ptr(),
-        );
-        if f.is_null() {
-            return;
-        }
-        let old = SelectObject(dc, f);
-        let align = SetTextAlign(dc, TA_LEFT | TA_TOP);
-        SetTextColor(dc, rgb(112, 112, 116));
-        SetBkMode(dc, TRANSPARENT as i32);
-        TextOutW(
-            dc,
-            scale(dpi, 20),
-            scale(dpi, 254),
-            words.as_ptr(),
-            (words.len() - 1) as i32,
-        );
-        SetTextAlign(dc, align);
-        SelectObject(dc, old);
-        DeleteObject(f);
+        let previous = SelectObject(dc, f);
+        let ok = GetTextExtentPoint32W(dc, units.as_ptr(), (units.len() - 1) as i32, &mut size);
+        SelectObject(dc, previous);
+        if ok == 0 { i32::MAX } else { size.cx.max(1) }
     }
 }
 fn sanitized(s: &str) -> String {
@@ -481,7 +466,7 @@ fn create(l: Lang) {
             SetProcessDPIAware();
         }
         let module = GetModuleHandleW(null());
-        let class = wide("FractureNativeSetup0625");
+        let class = wide("FractureNativeSetup063UiPreview3");
         let mut wc: WNDCLASSW = std::mem::zeroed();
         wc.hInstance = module;
         wc.lpfnWndProc = Some(wnd);
@@ -495,7 +480,7 @@ fn create(l: Lang) {
         let hwnd = CreateWindowExW(
             0,
             class.as_ptr(),
-            wide("FRACTURE Setup — 0.6.2.5 BugFix").as_ptr(),
+            wide(&format!("FRACTURE Setup — {VERSION}")).as_ptr(),
             WINDOW_STYLE,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -893,95 +878,81 @@ impl Wizard {
     }
     fn draw_button(&self, p: &DRAWITEMSTRUCT) {
         let id = p.CtlID as usize;
-        let mut r = p.rcItem;
+        let r = p.rcItem;
         shade(p.hDC, r, BLACK);
         let checked = self.checked(id);
         let toggle = matches!(id, RU | EN | DESKTOP | START | OLD1 | OLD2 | OLD3 | OLD4);
+        let removal = matches!(id, OLD1 | OLD2 | OLD3 | OLD4) && checked;
         let primary = id == NEXT;
         let pressed = p.itemState & ODS_SELECTED != 0;
         let focus = p.itemState & ODS_FOCUS != 0;
         let disabled = p.itemState & ODS_DISABLED != 0;
         let base = if disabled {
-            PANEL
+            rgb(11, 11, 11)
+        } else if primary {
+            if pressed { rgb(207, 207, 207) } else { WHITE }
         } else if pressed {
             HOVER
-        } else if primary {
-            RED
+        } else if removal {
+            rgb(30, 17, 18)
         } else if checked {
-            rgb(28, 14, 16)
+            rgb(25, 25, 25)
         } else {
             PANEL
         };
         let hovered = self.hovered == Some(id) && !disabled && !pressed;
-        let ease = if self.reduce_motion {
-            1.
-        } else {
+        let k = if self.reduce_motion { 1. } else {
             (self.hover_started.elapsed().as_secs_f32() / 0.14).clamp(0., 1.)
         };
-        let c = if hovered {
-            blend(base, if primary { rgb(200, 46, 61) } else { HOVER }, ease)
-        } else {
-            base
-        };
-        let edge = if focus {
-            FOCUS
-        } else if checked && toggle {
-            RED
-        } else if hovered {
-            blend(LINE, FOCUS, ease)
-        } else {
-            LINE
-        };
+        let ease = 1. - (1. - k).powi(2);
+        let fill = if hovered { blend(base, if primary { rgb(255,255,255) } else { HOVER }, ease) } else { base };
+        let edge = if disabled { LINE } else if focus { WHITE } else if removal { RED }
+            else if checked && toggle { FOCUS } else if primary { WHITE }
+            else if hovered { blend(LINE, FOCUS, ease * 0.45) } else { LINE };
         unsafe {
-            let b = CreateSolidBrush(c);
-            let pen = CreatePen(PS_SOLID, 1, edge);
-            let ob = SelectObject(p.hDC, b);
+            let brush = CreateSolidBrush(fill);
+            let pen = CreatePen(PS_SOLID, self.s(1).max(1), edge);
+            let ob = SelectObject(p.hDC, brush);
             let op = SelectObject(p.hDC, pen);
-            RoundRect(
-                p.hDC,
-                r.left,
-                r.top,
-                r.right,
-                r.bottom,
-                self.s(8),
-                self.s(8),
-            );
-            SelectObject(p.hDC, ob);
-            SelectObject(p.hDC, op);
-            DeleteObject(b);
-            DeleteObject(pen);
+            RoundRect(p.hDC, r.left, r.top, r.right, r.bottom, self.s(10), self.s(10));
+            SelectObject(p.hDC, ob); SelectObject(p.hDC, op);
+            DeleteObject(brush); DeleteObject(pen);
         }
+        let caption = self.caption(id);
+        let ink = if disabled { DIM } else if primary { BLACK } else { WHITE };
         if toggle {
-            let mark = RECT {
-                left: r.left + self.s(13),
-                top: (r.top + r.bottom - self.s(15)) / 2,
-                right: r.left + self.s(28),
-                bottom: (r.top + r.bottom + self.s(15)) / 2,
-            };
-            shade(p.hDC, mark, if checked { RED } else { LINE });
+            let (mark, cap) = toggle_group(r, measure_text(p.hDC, self.ui.bold, caption),
+                self.s(14).max(1), self.s(9), self.s(10));
+            shade(p.hDC, mark, if checked { if removal { RED } else { WHITE } } else { LINE });
             if checked {
-                write(
-                    p.hDC,
-                    self.ui.small,
-                    "✓",
-                    mark,
-                    WHITE,
-                    DT_SINGLELINE | DT_CENTER | DT_VCENTER,
-                );
+                // Draw a simple check with native geometry, avoiding a glyph
+                // fallback, so language/shortcut/removal indicators align.
+                unsafe {
+                    let pen = CreatePen(PS_SOLID, self.s(2).max(1), BLACK);
+                    let prev = SelectObject(p.hDC, pen);
+                    let w = mark.right - mark.left;
+                    let h = mark.bottom - mark.top;
+                    MoveToEx(p.hDC, mark.left+w/4, mark.top+h/2, null_mut());
+                    LineTo(p.hDC, mark.left+w*5/12, mark.top+h*3/4);
+                    LineTo(p.hDC, mark.left+w*3/4, mark.top+h/4);
+                    SelectObject(p.hDC, prev); DeleteObject(pen);
+                }
+            } else if mark.right-mark.left > 2 && mark.bottom-mark.top > 2 {
+                shade(p.hDC, RECT{left:mark.left+1,top:mark.top+1,right:mark.right-1,bottom:mark.bottom-1},fill);
             }
-            r.left += self.s(40);
+            write(p.hDC, self.ui.bold, caption, cap, ink,
+                DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
         } else {
-            r.left += self.s(10);
+            let pad = self.s(9);
+            let inner = RECT{left:r.left+pad,top:r.top,right:r.right-pad,bottom:r.bottom};
+            write(p.hDC, self.ui.bold, caption, inner, ink,
+                DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_END_ELLIPSIS);
         }
-        r.right -= self.s(7);
-        write(
-            p.hDC,
-            self.ui.bold,
-            self.caption(id),
-            r,
-            if disabled { DIM } else { WHITE },
-            DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | if toggle { 0 } else { DT_CENTER },
-        );
+        if focus && !disabled {
+            let pad = self.s(4).max(2);
+            let inner=RECT{left:r.left+pad,top:r.top+pad,right:r.right-pad,bottom:r.bottom-pad};
+            unsafe { DrawFocusRect(p.hDC, &inner); }
+        }
     }
     fn banner(&self, dc: HDC) {
         let mut r: RECT = unsafe { std::mem::zeroed() };
@@ -989,140 +960,44 @@ impl Wizard {
             GetClientRect(self.ui.hwnd, &mut r);
         }
         shade(dc, r, BLACK);
+        // Quiet brand rail, not a numbered wizard timeline. The active
+        // page title alone communicates the current task.
+        shade(dc, self.r(0, 0, 216, H), rgb(8, 8, 8));
+        shade(dc, self.r(216, 0, 217, H), LINE);
         if !self.ui.icon.is_null() {
             unsafe {
-                DrawIconEx(
-                    dc,
-                    self.s(59),
-                    self.s(48),
-                    self.ui.icon,
-                    self.s(99),
-                    self.s(99),
-                    0,
-                    null_mut(),
-                    DI_NORMAL,
-                );
+                DrawIconEx(dc, self.s(60), self.s(69), self.ui.icon,
+                    self.s(96), self.s(96), 0, null_mut(), DI_NORMAL);
             }
         }
-        self.label(
-            dc,
-            self.ui.large,
-            "FRACTURE",
-            17,
-            156,
-            203,
-            190,
-            WHITE,
-            DT_SINGLELINE | DT_CENTER | DT_VCENTER,
-        );
-        self.label(
-            dc,
-            self.ui.small,
-            "N A T I V E   S E T U P",
-            12,
-            191,
-            208,
-            216,
-            DIM,
-            DT_SINGLELINE | DT_CENTER,
-        );
-        vertical_wordmark(dc, self.ui.dpi);
-        shade(dc, self.r(216, 22, 217, H - 22), LINE);
-        let active = match self.page {
-            Page::Welcome => 0,
-            Page::Location => 1,
-            Page::Options => 2,
-            Page::Review => 3,
-            _ => 4,
-        };
-        let names = [
-            self.t("Язык", "Language"),
-            self.t("Папка", "Location"),
-            self.t("Параметры", "Options"),
-            self.t("Проверка", "Review"),
-            self.t("Установка", "Install"),
-        ];
-        for i in 0..5 {
-            let y = 257 + i as i32 * 42;
-            let boxc = if i == active {
-                RED
-            } else if i < active {
-                rgb(72, 27, 31)
-            } else {
-                PANEL
-            };
-            self.box_at(dc, 34, y, 66, y + 30, boxc);
-            self.label(
-                dc,
-                self.ui.small,
-                &format!("{:02}", i + 1),
-                34,
-                y,
-                66,
-                y + 30,
-                WHITE,
-                DT_SINGLELINE | DT_CENTER | DT_VCENTER,
-            );
-            self.label(
-                dc,
-                self.ui.body,
-                names[i],
-                78,
-                y,
-                196,
-                y + 30,
-                if i == active { WHITE } else { DIM },
-                DT_SINGLELINE | DT_VCENTER,
-            );
-        }
-        self.label(
-            dc,
-            self.ui.small,
-            "LOCAL  /  PRIVATE",
-            35,
-            552,
-            191,
-            575,
-            DIM,
-            DT_SINGLELINE | DT_CENTER,
-        );
-        self.label(
-            dc,
-            self.ui.small,
-            VERSION,
-            35,
-            577,
-            191,
-            598,
-            DIM,
-            DT_SINGLELINE | DT_CENTER,
-        );
-        self.label(
-            dc,
-            self.ui.small,
-            "ODIUM  /  SECURITY",
-            246,
-            26,
-            870,
-            50,
-            DIM,
-            DT_SINGLELINE,
-        );
-        // Subtle page-transition accent; motion never repositions controls or displays fictitious progress.
-        shade(dc, self.r(245, 63, 872, 65), LINE);
-        let fade = if self.reduce_motion {
-            1.
-        } else {
-            (self.transition.elapsed().as_secs_f32() / 0.22).clamp(0., 1.)
+        self.label(dc,self.ui.large,"FRACTURE",15,180,201,214,WHITE,
+            DT_SINGLELINE|DT_CENTER|DT_VCENTER);
+        self.label(dc,self.ui.body,self.t("Установка","Setup"),15,215,201,246,DIM,
+            DT_SINGLELINE|DT_CENTER|DT_VCENTER);
+        // A compact, truthful installation detail. No security-certification
+        // badges or staged numbered boxes.
+        shade(dc,self.r(37,278,179,279),LINE);
+        self.label(dc,self.ui.small,self.t("Для текущего пользователя","For the current user"),
+            26,303,190,347,DIM,DT_WORDBREAK|DT_CENTER);
+        self.label(dc,self.ui.small,self.t("Без администратора","No elevation"),
+            26,356,190,392,DIM,DT_WORDBREAK|DT_CENTER);
+        self.label(dc,self.ui.small,VERSION,23,566,193,594,DIM,
+            DT_SINGLELINE|DT_CENTER|DT_VCENTER|DT_END_ELLIPSIS);
+        self.label(dc,self.ui.small,self.t("Установка FRACTURE","FRACTURE Setup"),
+            246,27,872,51,DIM,DT_SINGLELINE|DT_VCENTER);
+        shade(dc,self.r(245,63,872,64),LINE);
+        // Subtle opacity-like title transition only. No progress animation
+        // unless there is verified installation work.
+        let fade = if self.reduce_motion { 1. } else {
+            (self.transition.elapsed().as_secs_f32()/0.20).clamp(0.,1.)
         };
         let eased = 1. - (1. - fade).powi(3);
-        shade(dc, self.r(245, 63, 245 + (627. * eased) as i32, 65), RED);
         let (title, subtitle) = match self.page {
             Page::Welcome => (
                 self.t("Добро пожаловать", "Welcome"),
                 self.t(
-                    "Локальный анализ. Контроль остаётся у тебя.",
-                    "Local analysis. Stay in control.",
+                    "Выберите язык и параметры установки.",
+                    "Choose language and installation preferences.",
                 ),
             ),
             Page::Location => (
@@ -1176,7 +1051,7 @@ impl Wizard {
             80,
             874,
             125,
-            WHITE,
+            blend(DIM,WHITE,eased),
             DT_SINGLELINE | DT_VCENTER,
         );
         self.label(
@@ -1196,7 +1071,7 @@ impl Wizard {
                 self.label(
                     dc,
                     self.ui.large,
-                    self.t("Одна программа. Без сети.", "One app. No network."),
+                    self.t("Локальная установка", "Local installation"),
                     262,
                     206,
                     850,
@@ -1204,8 +1079,8 @@ impl Wizard {
                     WHITE,
                     DT_SINGLELINE,
                 );
-                self.label(dc,self.ui.body,self.t("Встроенный выпуск проверяется по SHA-256. Установка для текущего пользователя, без повышения прав и без запуска образцов.",
-                    "The bundled release is verified by SHA-256. Per-user installation, no elevation and no sample execution."),263,246,846,293,DIM,DT_WORDBREAK);
+                self.label(dc,self.ui.body,self.t("Выпуск проверяется по SHA-256 до установки. Без повышения прав и запуска образцов.",
+                    "SHA-256 is checked before installation. No elevation or sample execution."),263,246,846,293,DIM,DT_WORDBREAK);
                 self.label(
                     dc,
                     self.ui.bold,
@@ -1256,8 +1131,7 @@ impl Wizard {
                     WHITE,
                     DT_WORDBREAK | DT_END_ELLIPSIS,
                 );
-                self.label(dc,self.ui.small,self.t("Через «Обзор» выбери приватную папку. В ней будет создан отдельный каталог FRACTURE-v0625. Старые папки не меняются.",
-                    "Browse to a private folder. Setup will create a separate FRACTURE-v0625 directory there. Older folders are untouched."),248,348,863,416,DIM,DT_WORDBREAK);
+                self.label(dc,self.ui.small,&format!("{} {INSTALL_FOLDER}. {}",self.t("Выберите приватную папку через «Обзор». Будет создан каталог","Browse to a private folder. Setup creates directory"),self.t("Старые папки не меняются.","Older folders are untouched.")),248,348,863,416,DIM,DT_WORDBREAK);
                 self.label(
                     dc,
                     self.ui.bold,
@@ -1498,36 +1372,18 @@ impl Wizard {
                     WHITE,
                     DT_SINGLELINE | DT_END_ELLIPSIS,
                 );
-                for (i, label) in [
-                    (0, self.t("Проверка", "Verify")),
-                    (1, self.t("Файлы", "Files")),
-                    (2, self.t("Ярлыки", "Register")),
-                    (3, self.t("Завершение", "Finish")),
-                ] {
-                    let x = 266 + i * 146;
-                    shade(dc, self.r(x, 280, x + 136, 288), LINE);
-                    let width = (136. * (self.animated_steps - i as f32).clamp(0., 1.)) as i32;
-                    if width > 0 {
-                        shade(dc, self.r(x, 280, x + width, 288), RED);
-                    }
-                    self.label(
-                        dc,
-                        self.ui.small,
-                        label,
-                        x,
-                        298,
-                        x + 136,
-                        323,
-                        DIM,
-                        DT_SINGLELINE | DT_CENTER,
-                    );
-                }
+                shade(dc, self.r(266, 280, 850, 288), LINE);
+                let completed = (584. * (self.animated_steps / 4.).clamp(0., 1.)) as i32;
+                if completed > 0 { shade(dc, self.r(266, 280, 266+completed, 288), WHITE); }
+                self.label(dc,self.ui.small,
+                    self.t("Прогресс по подтверждённым действиям установки.","Progress reflects verified installation actions."),
+                    266,300,850,326,DIM,DT_SINGLELINE|DT_END_ELLIPSIS);
                 self.label(
                     dc,
                     self.ui.body,
                     &format!(
                         "{}: {} / 4",
-                        self.t("Подтверждено этапов", "Verified steps"),
+                        self.t("Подтверждено действий", "Verified actions"),
                         completed_steps(self.phase)
                     ),
                     266,
@@ -2037,6 +1893,24 @@ impl Wizard {
                 Some(0)
             }
             _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod polish_tests {
+    use super::*;
+    #[test]
+    fn toggle_group_centers_marker_and_caption_at_common_dpi() {
+        for dpi in [64,96,120,144,192] {
+            for (w,h,expected_text) in [(160,48,58),(292,46,170),(258,40,245),(101,29,100)] {
+                let r=RECT{left:0,top:0,right:scale(dpi,w),bottom:scale(dpi,h)};
+                let (m,t)=toggle_group(r,scale(dpi,expected_text),scale(dpi,14),scale(dpi,9),scale(dpi,10));
+                assert!(m.left>=r.left && t.right<=r.right && m.right<=t.left);
+                assert!(m.top>=r.top && m.bottom<=r.bottom && t.bottom<=r.bottom);
+                assert!((m.left-(r.right-t.right)).abs()<=1);
+                assert!((m.top-(r.bottom-m.bottom)).abs()<=1);
+            }
         }
     }
 }
