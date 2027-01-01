@@ -1,3 +1,14 @@
+**Current 0.6.5.2 managed Setup:** exact app PE/payload validated,
+stable managed identity FRACTURE-managed-v1, separate version-neutral HKCU
+registration, immutable initial installation receipt and marker. Future
+authenticated newer applications use the signed current record for
+uninstallation/ownership; only known verified files may be removed. Old
+Preview1/Preview2 and shared Systems/settings are protected. The Windows
+Setup itself is not Authenticode-signed; raw update manifest has independent
+Ed25519 signature. See [managed source QA](QA-SETUP-MANAGED-SOURCE.md) and
+[current transaction](MANAGED-UPDATE-V1.md). Previous per-version Setup
+instructions below are historical.
+
 **0.6.5-preview.2:** current exact matching Setup uses a separate `FRACTURE-v065-preview2` install identity and fails closed unless payload PE version is 0.6.5.2 and its independent SHA-256 matches. Preview1 and shared Systems/settings are protected from removal. See [current source QA](QA-SETUP-0652-SOURCE.md). No native installation test or privilege elevation is claimed.
 
 ## Previous Preview setup instructions (historical)

@@ -3,13 +3,49 @@
   "official_snapshot_url": "https://github.com/RustSec/advisory-db/archive/refs/heads/main.tar.gz",
   "snapshot_sha256": "22aff8997d67c6e360b4850af6c9908b840d29b0af5d7c6623d589a88fa6db84",
   "lock_sha256": {
-    "Cargo.lock": "9782d7623e83b0360177ca50f2624b90f177b49e4ae8014d1894a0bdb13b6995",
-    "installer/Cargo.lock": "56e76dcef2b47909474a69939fe0fc45038e310a19fe6297c8e658c1a3629102"
+    "Cargo.lock": "dcd4bae019e8e3ad3715aadfcfd72cf30a2f6faff23d4d600d73e472898c42fa",
+    "installer/Cargo.lock": "275a4a7102abce567eadc53420127d08b1e3230d6753eae9d6856db571709ed9"
   },
-  "distinct_lock_versions": 54,
-  "matching_advisory_version_pairs": 9,
+  "distinct_lock_versions": 72,
+  "matching_advisory_version_pairs": 14,
   "manual_review_required": 0,
   "records": [
+    {
+      "advisory": "RUSTSEC-2024-0344",
+      "package": "curve25519-dalek",
+      "version": "4.1.4",
+      "status": "patched",
+      "informational": null,
+      "patched": [
+        ">= 4.1.3"
+      ],
+      "unaffected": []
+    },
+    {
+      "advisory": "RUSTSEC-2026-0620",
+      "package": "curve25519-dalek",
+      "version": "4.1.4",
+      "status": "patched",
+      "informational": null,
+      "patched": [
+        ">= 4.1.4, < 4.2.0",
+        ">= 5.1.0"
+      ],
+      "unaffected": [
+        "< 1.1.0"
+      ]
+    },
+    {
+      "advisory": "RUSTSEC-2022-0093",
+      "package": "ed25519-dalek",
+      "version": "2.2.0",
+      "status": "patched",
+      "informational": null,
+      "patched": [
+        ">= 2"
+      ],
+      "unaffected": []
+    },
     {
       "advisory": "RUSTSEC-2020-0146",
       "package": "generic-array",
@@ -50,6 +86,31 @@
       ],
       "unaffected": [
         "< 0.2.5"
+      ]
+    },
+    {
+      "advisory": "RUSTSEC-2019-0035",
+      "package": "rand_core",
+      "version": "0.6.4",
+      "status": "patched",
+      "informational": "unsound",
+      "patched": [
+        "^ 0.3.1",
+        ">= 0.4.2"
+      ],
+      "unaffected": []
+    },
+    {
+      "advisory": "RUSTSEC-2021-0023",
+      "package": "rand_core",
+      "version": "0.6.4",
+      "status": "patched",
+      "informational": null,
+      "patched": [
+        ">= 0.6.2"
+      ],
+      "unaffected": [
+        "< 0.6.0"
       ]
     },
     {

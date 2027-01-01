@@ -4,7 +4,7 @@
 mod windows;
 #[cfg(windows)]
 pub use windows::{
-    DebianStage, UpdateStage, DirectoryGuard, open_update_consent_file, create_local_file, guard_directory, open_auto_consent_file, open_local_file,
+    DebianStage, UpdateStage, open_managed_lock, delete_verified_local, create_verified_local, UpdateFilePin, replace_verified_update, move_verified_update, guard_managed_update_directory, DirectoryGuard, open_update_consent_file, create_local_file, guard_directory, open_auto_consent_file, open_local_file,
 };
 
 fn is_drive_path(s: &str) -> bool {

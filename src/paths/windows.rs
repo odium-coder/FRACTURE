@@ -83,30 +83,39 @@ fn check_handle(file: &File, expected: &str, directory: bool) -> io::Result<()> 
 /// This checks the Windows namespace, not a security boundary against privileged
 /// host processes, filters, the OS, or another process in the same account.
 pub struct DirectoryGuard {
-    _handles: Vec<File>,
+    handles: Vec<(File,String,Identity)>,
+    share:u32,
 }
-
-pub fn guard_directory(path: &Path) -> io::Result<DirectoryGuard> {
-    let name = disk_path(path)?;
-    let mut handles = Vec::new();
-    // Open the drive root, then each component in order. With
-    // OPEN_REPARSE_POINT a junction/symlink is refused before opening its child.
-    for end in std::iter::once(3).chain(
-        name[3..]
-            .match_indices('\\')
-            .map(|(pos, _)| pos + 3)
-            .chain((name.len() > 3).then_some(name.len())),
-    ) {
-        let prefix = &name[..end];
-        let file = OpenOptions::new()
-            .access_mode(FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES)
-            .share_mode(FILE_SHARE_READ)
-            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-            .open(prefix)?;
-        check_handle(&file, prefix, true)?;
-        handles.push(file);
+impl DirectoryGuard {
+    /// During scoped mutation, independently re-open each ancestor and verify
+    /// the retained file object, no reparse/device/alias. No DELETE sharing is
+    /// permitted. Same-account/privileged namespace attacks remain out of scope.
+    pub fn revalidate(&self)->io::Result<()>{
+        for (f,name,id) in &self.handles{
+            check_handle(f,name,true)?;
+            if !same_object(identity(f)?,*id){return Err(invalid("Retained ancestor identity changed"))}
+            let other=open_directory_component(name,self.share)?;
+            if !same_object(identity(&other)?,*id){return Err(invalid("Ancestor path identity changed"))}
+        }
+        Ok(())
     }
-    Ok(DirectoryGuard { _handles: handles })
+}
+fn open_directory_component(prefix:&str,share:u32)->io::Result<File>{
+    let file=OpenOptions::new().access_mode(FILE_LIST_DIRECTORY|FILE_READ_ATTRIBUTES)
+        .share_mode(share).custom_flags(FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT).open(prefix)?;
+    check_handle(&file,prefix,true)?;Ok(file)
+}
+pub fn guard_directory(path:&Path)->io::Result<DirectoryGuard>{
+    guard_directory_shared(path,FILE_SHARE_READ)
+}
+fn guard_directory_shared(path:&Path,share:u32)->io::Result<DirectoryGuard>{
+    let name=disk_path(path)?;
+    let mut handles=Vec::new();
+    for end in std::iter::once(3).chain(name[3..].match_indices('\\').map(|(pos,_)|pos+3).chain((name.len()>3).then_some(name.len()))) {
+        let prefix=&name[..end];let f=open_directory_component(prefix,share)?;
+        let id=identity(&f)?;handles.push((f,prefix.to_owned(),id));
+    }
+    Ok(DirectoryGuard{handles,share})
 }
 
 pub fn open_local_file(path: &Path) -> io::Result<File> {
@@ -326,4 +335,138 @@ mod update_stage_native_tests {
   let mut s=UpdateStage::create(dir,p).unwrap();s.file().write_all(data).unwrap();let dest=s.commit(p).unwrap();drop(s);
   assert_eq!(dest,final_file);assert_eq!(std::fs::read(dest).unwrap(),data);assert!(!partial.exists());
  }
+}
+
+
+/// Shared updater/uninstaller operation marker, held exclusive. Creation is
+/// allowed only at the exact managed lock name; caller additionally guards its
+/// fixed per-user directory and validates exact content before use.
+pub fn open_managed_lock(path:&Path,create:bool)->io::Result<File>{
+ consent_file(path,create,"operation.lock")
+}
+/// Delete only a caller-validated regular file while retaining the exact
+/// handle and guarded ancestors. The managed updater supplies a fixed path
+/// plus authenticated expected bytes; no rename/unlink by unchecked path.
+pub fn delete_verified_local(path:&Path,verify:impl FnOnce(&File)->io::Result<()>)->io::Result<()>{
+ use windows_sys::Win32::{Foundation::GENERIC_READ,Storage::FileSystem::{DELETE,SetFileInformationByHandle,FileDispositionInfo,FILE_DISPOSITION_INFO}};
+ let name=disk_path(path)?;let _dirs=guard_directory(path.parent().ok_or_else(||invalid("File parent missing"))?)?;
+ let f=OpenOptions::new().read(true).access_mode(GENERIC_READ|DELETE).share_mode(0).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(path)?;
+ check_handle(&f,name,false)?;verify(&f)?;
+ let info=FILE_DISPOSITION_INFO{DeleteFile:1};
+ if unsafe{SetFileInformationByHandle(f.as_raw_handle(),FileDispositionInfo,(&info as *const FILE_DISPOSITION_INFO).cast(),std::mem::size_of_val(&info)as u32)}==0{return Err(io::Error::last_os_error())}Ok(())
+}
+/// Create an exclusively owned staging file. If writing/verifying fails,
+/// delete exactly this newly-created handle (never a pre-existing path).
+pub fn create_verified_local(path:&Path,write:impl FnOnce(&mut File)->io::Result<()>)->io::Result<()>{
+ use windows_sys::Win32::{Foundation::{GENERIC_READ,GENERIC_WRITE},Storage::FileSystem::{DELETE,SetFileInformationByHandle,FileDispositionInfo,FILE_DISPOSITION_INFO}};
+ let name=disk_path(path)?;let _dirs=guard_directory(path.parent().ok_or_else(||invalid("File parent missing"))?)?;
+ let mut f=OpenOptions::new().read(true).write(true).access_mode(GENERIC_READ|GENERIC_WRITE|DELETE).share_mode(0).create_new(true).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(path)?;
+ let result=check_handle(&f,name,false).and_then(|_|write(&mut f)).and_then(|_|f.sync_all());
+ if result.is_err(){let info=FILE_DISPOSITION_INFO{DeleteFile:1};unsafe{SetFileInformationByHandle(f.as_raw_handle(),FileDispositionInfo,(&info as *const FILE_DISPOSITION_INFO).cast(),std::mem::size_of_val(&info)as u32);}}
+ result
+}
+
+
+/// Immutable expected bytes supplied by an authenticated update journal or
+/// the independently verified ownership record.
+#[derive(Clone,Debug)]
+pub struct UpdateFilePin {pub size:u64,pub sha256:String}
+impl UpdateFilePin {
+ fn verify(&self,f:&File)->io::Result<()>{
+  use std::io::{Seek,SeekFrom};let mut r=f;r.seek(SeekFrom::Start(0))?;
+  crate::signed_update::hash_reader(r,self.size,&self.sha256,io::sink()).map_err(io::Error::other)
+ }
+}
+#[derive(Clone,Copy,Debug,Eq,PartialEq)]
+struct Identity{volume:u32,index:u64,links:u32}
+fn identity(file:&File)->io::Result<Identity>{
+ let mut i:BY_HANDLE_FILE_INFORMATION=unsafe{std::mem::zeroed()};
+ if unsafe{GetFileInformationByHandle(file.as_raw_handle(),&mut i)}==0{return Err(io::Error::last_os_error())}
+ Ok(Identity{volume:i.dwVolumeSerialNumber,index:(u64::from(i.nFileIndexHigh)<<32)|u64::from(i.nFileIndexLow),links:i.nNumberOfLinks})
+}
+fn same_object(a:Identity,b:Identity)->bool{a.volume==b.volume&&a.index==b.index}
+fn wide_update(s:&str)->Vec<u16>{s.encode_utf16().chain(std::iter::once(0)).collect()}
+fn absent(path:&Path)->io::Result<()>{
+ match std::fs::symlink_metadata(path){Err(e)if e.kind()==io::ErrorKind::NotFound=>Ok(()),Ok(_)=>Err(io::Error::new(io::ErrorKind::AlreadyExists,"Update destination already exists")),Err(e)=>Err(e)}
+}
+/// Native discriminator: strict ancestors caused ReplaceFileW 1175 and
+/// MoveFileExW/handle rename 32; read+write sharing, still denying DELETE,
+/// allowed exact backup/replacement. This relaxation is deliberately limited
+/// to the managed root/stage and no generic file path reader uses it.
+pub fn guard_managed_update_directory(path:&Path)->io::Result<DirectoryGuard>{
+ use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_WRITE;
+ let name=path.file_name().and_then(|n|n.to_str()).ok_or_else(||invalid("Managed mutation directory name"))?;
+ let valid=name.eq_ignore_ascii_case(crate::signed_update::STABLE_LEAF)||
+   (name==crate::signed_update::STAGE_DIR&&path.parent().and_then(Path::file_name).and_then(|n|n.to_str()).is_some_and(|p|p.eq_ignore_ascii_case(crate::signed_update::STABLE_LEAF)));
+ if !valid{return Err(invalid("Mutation guard is limited to the managed root and fixed stage"))}
+ guard_directory_shared(path,FILE_SHARE_READ|FILE_SHARE_WRITE)
+}
+fn mutation_error(op:&str,e:io::Error)->io::Error{
+ io::Error::other(format!("{op}: {} (Win32 {})",e,e.raw_os_error().map_or_else(||"n/a".into(),|v|v.to_string())))
+}
+fn checked(path:&Path,pin:&UpdateFilePin)->io::Result<Identity>{
+ let f=open_local_file(path)?;pin.verify(&f)?;identity(&f)
+}
+fn retryable(e:&io::Error,replace:bool)->bool{
+ use windows_sys::Win32::Foundation::{ERROR_SHARING_VIOLATION,ERROR_LOCK_VIOLATION,ERROR_USER_MAPPED_FILE,ERROR_BUSY,ERROR_UNABLE_TO_REMOVE_REPLACED,ERROR_UNABLE_TO_MOVE_REPLACEMENT};
+ e.raw_os_error().is_some_and(|n|[ERROR_SHARING_VIOLATION,ERROR_LOCK_VIOLATION,ERROR_USER_MAPPED_FILE,ERROR_BUSY].contains(&(n as u32))||
+  (replace&&[ERROR_UNABLE_TO_REMOVE_REPLACED,ERROR_UNABLE_TO_MOVE_REPLACEMENT].contains(&(n as u32))))
+}
+/// Atomic same-volume Win32 replacement preserving original ACL/streams.
+/// No IGNORE_ACL_ERRORS or relaxed target sharing. All exact byte/object and
+/// ancestor checks pass before and after; retry only while the untouched
+/// original names still have the same file IDs and hashes and no backup.
+pub fn replace_verified_update(target:&Path,new:&Path,backup:&Path,old_pin:&UpdateFilePin,new_pin:&UpdateFilePin)->io::Result<()> {
+ use windows_sys::Win32::Storage::FileSystem::ReplaceFileW;
+ let ta=guard_managed_update_directory(target.parent().ok_or_else(||invalid("Target folder"))?)?;
+ let ne=guard_managed_update_directory(new.parent().ok_or_else(||invalid("Replacement folder"))?)?;
+ let ba=guard_managed_update_directory(backup.parent().ok_or_else(||invalid("Backup folder"))?)?;
+ let a=disk_path(target)?;let b=disk_path(new)?;let c=disk_path(backup)?;
+ if a.eq_ignore_ascii_case(b)||a.eq_ignore_ascii_case(c)||b.eq_ignore_ascii_case(c)||!a[..2].eq_ignore_ascii_case(&b[..2])||!a[..2].eq_ignore_ascii_case(&c[..2]){return Err(invalid("Unexpected update path or volume"))}
+ absent(backup)?;
+ let prior=checked(target,old_pin)?;let staged=checked(new,new_pin)?;
+ if prior.volume!=staged.volume||same_object(prior,staged)||prior.links!=1||staged.links!=1{return Err(invalid("Unsafe update file identities"))}
+ for i in 0..8{
+  ta.revalidate()?;ne.revalidate()?;ba.revalidate()?;
+  absent(backup)?;
+  if checked(target,old_pin)?!=prior||checked(new,new_pin)?!=staged{return Err(invalid("Exact update files changed before OS replacement"))}
+  // All temporary strict reader guards / read file handles are now closed.
+  // Retained managed mutation guards deny DELETE but permit WRITE for
+  // Windows' internal namespace opens. Generic strict guards remain intact.
+  if unsafe{ReplaceFileW(wide_update(a).as_ptr(),wide_update(b).as_ptr(),wide_update(c).as_ptr(),0,std::ptr::null_mut(),std::ptr::null_mut())}!=0 {
+   ta.revalidate()?;ne.revalidate()?;ba.revalidate()?;
+   if !same_object(checked(target,new_pin)?,staged)||!same_object(checked(backup,old_pin)?,prior)||checked(target,new_pin)?.links!=1||checked(backup,old_pin)?.links!=1{
+    return Err(invalid("OS replacement object/bytes not confirmed"));
+   }
+   absent(new)?;return Ok(())
+  }
+  let e=io::Error::last_os_error();
+  // 1177 may have renamed old file already, never retry that state.
+  if i<7&&retryable(&e,true)&&absent(backup).is_ok()&&checked(target,old_pin).is_ok_and(|id|id==prior)&&checked(new,new_pin).is_ok_and(|id|id==staged){
+   std::thread::sleep(std::time::Duration::from_millis(250));continue
+  }
+  return Err(mutation_error("ReplaceFileW exact managed replacement",e))
+ }Err(invalid("Managed replacement timeout"))
+}
+/// Non-replacing same-volume recovery / first signed record move. Existing
+/// destination never overwritten; retained ancestor identity checked.
+pub fn move_verified_update(from:&Path,to:&Path,pin:&UpdateFilePin)->io::Result<()>{
+ use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
+ let src=guard_managed_update_directory(from.parent().ok_or_else(||invalid("Source folder"))?)?;
+ let dst=guard_managed_update_directory(to.parent().ok_or_else(||invalid("Target folder"))?)?;
+ let a=disk_path(from)?;let b=disk_path(to)?;
+ if !a[..2].eq_ignore_ascii_case(&b[..2])||a.eq_ignore_ascii_case(b){return Err(invalid("Unexpected update move path"))}
+ absent(to)?;
+ let before=checked(from,pin)?;if before.links!=1{return Err(invalid("Unsafe move source links"))}
+ for i in 0..8{
+  src.revalidate()?;dst.revalidate()?;absent(to)?;
+  if checked(from,pin)?!=before{return Err(invalid("Update move source changed"))}
+  if unsafe{MoveFileExW(wide_update(a).as_ptr(),wide_update(b).as_ptr(),0)}!=0{
+   src.revalidate()?;dst.revalidate()?;absent(from)?;
+   if checked(to,pin)?!=before{return Err(invalid("Moved file identity differs"))}return Ok(())
+  }
+  let e=io::Error::last_os_error();
+  if i<7&&retryable(&e,false)&&absent(to).is_ok()&&checked(from,pin).is_ok_and(|id|id==before){std::thread::sleep(std::time::Duration::from_millis(250));continue}
+  return Err(mutation_error("MoveFileExW exact non-replacing managed move",e))
+ }Err(invalid("Managed move timeout"))
 }

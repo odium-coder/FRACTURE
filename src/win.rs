@@ -1041,13 +1041,20 @@ impl DebianScreen {
 }
 type AppReleaseResult=Result<odium_fileguard::updates::Catalog,odium_fileguard::updates::Error>;
 type AppStageResult=Result<PathBuf,odium_fileguard::updates::Error>;
-enum UpdateEvent{Checked(odium_fileguard::updates::Installed,AppReleaseResult),Staged(odium_fileguard::updates::Version,AppStageResult)}
+enum UpdateEvent{Checked(odium_fileguard::updates::Installed,AppReleaseResult,bool),Staged(odium_fileguard::updates::Version,AppStageResult),Prepared(Result<(),String>),CleanupDone(bool,bool)}
 struct Host {
     auto_update: bool,
-    startup_update_choice: bool,
-    startup_update_once: bool,
+    update_schedule: odium_fileguard::updates::HourlyChecks,
+    update_clock: Instant,
     update_job: Option<mpsc::Receiver<UpdateEvent>>,
     update_downloading: bool,
+    managed_eligible:bool,
+    previous_update_failure:Option<String>,
+    managed_busy:bool,
+    update_restarting:bool,
+    recovery_pending:bool,
+    cleanup_retry:Instant,
+    cleanup_attempts:u8,
     staged_update: Option<(odium_fileguard::updates::Version,PathBuf)>,
     stage_failed: bool,
     debian: DebianScreen,
@@ -1083,8 +1090,8 @@ impl Default for Host {
     fn default() -> Self {
         Self {
             updates: [None,None],
-            auto_update:false,startup_update_choice:false,startup_update_once:false,
-            update_job:None,update_downloading:false,staged_update:None,stage_failed:false,
+            auto_update:false,update_schedule:odium_fileguard::updates::HourlyChecks::new(0,false),update_clock:Instant::now(),
+            update_job:None,update_downloading:false,managed_eligible:false,previous_update_failure:None,managed_busy:false,update_restarting:false,recovery_pending:false,cleanup_retry:Instant::now(),cleanup_attempts:0,staged_update:None,stage_failed:false,
             debian: DebianScreen::Initial,
             debian_cancel: None,
             path: None,
@@ -1948,9 +1955,12 @@ fn create(l: Lang) {
             auto_av,
             motion: NavMotion::new(Page::Analysis),
         };
-        app.host.auto_update=update_preference.as_ref().is_ok_and(|v|*v==Some(true));
-        app.host.startup_update_choice=matches!(update_preference,Ok(None));
-        app.host.startup_update_once=true;
+        app.host.auto_update=odium_fileguard::updates::hourly_enabled(update_preference);
+        // An update restart just checked releases. Do not reprompt or write
+        // update preferences during its actual health session.
+        app.host.update_schedule=odium_fileguard::updates::HourlyChecks::new(0,crate::managed_update_win::is_health_entry());
+        app.host.recovery_pending=crate::managed_update_win::recovery_pending();
+        app.host.previous_update_failure=crate::managed_update_win::previous_failure();
         let ids: &[usize] = &[
             N_ANALYSIS,
             N_REPORT,
@@ -2018,6 +2028,10 @@ fn create(l: Lang) {
         SetTimer(hwnd, 1, 150, None);
         ShowWindow(hwnd, SW_SHOW);
         UpdateWindow(hwnd);
+        if crate::managed_update_win::health_pending(){
+            let controls_ok=STATE.with(|s|s.borrow().as_ref().is_some_and(|a|!a.ui.report.is_null()&&IsWindow(a.ui.report)!=0&&[N_ANALYSIS,N_REPORT,N_BEHAVIOR,N_SETTINGS,UPDATE_SIDEBAR].iter().all(|id|a.button(*id).is_some_and(|b|IsWindow(b)!=0))));
+            if IsWindowVisible(hwnd)==0||!controls_ok||crate::managed_update_win::gui_ready().is_err(){std::process::exit(2);}
+        }
         if let Some(b) = STATE.with(|s| s.borrow().as_ref().and_then(|a| a.button(PICK))) {
             SetFocus(b);
         }
@@ -2101,7 +2115,7 @@ impl App {
                 mini_tools_caption: self.mini_tools_caption(),
                 update_button:self.update_button_caption(),
                 update_auto:self.host.auto_update,
-                update_available:self.pending_portable().is_some(),
+                update_available:self.pending_signed().is_some()||self.pending_portable().is_some(),
                 motion: self.motion,
             }))
         });
@@ -2119,21 +2133,36 @@ impl App {
         if self.mini_diagnostics { self.t("К Debian", "Back to Debian") }
         else { self.t("Windows / Mini OS", "Windows / Mini OS") }
     }
+    fn signed_candidate(&self)->Option<&odium_fileguard::updates::SignedAssets>{
+        let (local,cat)=self.host.updates[0].as_ref()?;
+        cat.as_ref().ok()?.available_signed(*local)
+    }
+    fn pending_signed(&self)->Option<&odium_fileguard::updates::SignedAssets>{
+        if self.host.managed_eligible&&cfg!(feature="managed-update-native")&&!self.host.recovery_pending{self.signed_candidate()}else{None}
+    }
     fn pending_portable(&self)->Option<&odium_fileguard::updates::Portable>{
         let (local,cat)=self.host.updates[0].as_ref()?;
         let p=cat.as_ref().ok()?.available_portable(*local)?;
         if self.host.staged_update.as_ref().is_some_and(|(v,_)|*v==p.version()){None}else{Some(p)}
     }
     fn update_button_caption(&self)->&'static str{
-        if self.host.update_job.is_some(){
+        if self.host.update_restarting||crate::managed_update_win::health_pending()||(self.host.recovery_pending&&crate::managed_update_win::cleanup_pending()&&self.host.cleanup_attempts<10){self.t("Завершение…","Finishing…")}
+        else if self.host.update_job.is_some(){
             if self.host.update_downloading{self.t("Загрузка…","Downloading…")}else{self.t("Проверка…","Checking…")}
-        }else if self.pending_portable().is_some(){self.t("Скачать ZIP","Download ZIP")}
+        }else if self.host.recovery_pending{self.t("Восстановить","Recover")}
+        else if self.pending_signed().is_some(){self.t("Обновить","Update")}
+        else if self.signed_candidate().is_some(){self.t("Обновления","Updates")}
+        else if self.pending_portable().is_some(){self.t("Скачать ZIP","Download ZIP")}
         else{self.t("Обновления","Updates")}
     }
     fn update_status_text(&self)->String{
         use odium_fileguard::updates::{APP_VERSION,Installed};
-        if self.host.update_job.is_some(){return if self.host.update_downloading{self.t("Загрузка ZIP…","Downloading ZIP…")}else{self.t("Проверяем GitHub…","Checking GitHub…")}.into()}
+        if self.host.update_restarting||crate::managed_update_win::health_pending(){return self.t("Проверяем новый запуск…","Checking new launch…").into()}
+        if self.host.recovery_pending&&self.host.update_job.is_none(){return self.t("Нужно завершить / восстановить","Recovery required").into()}
+        if self.host.update_job.is_some(){return if self.host.update_downloading{if self.host.managed_busy{self.t("Проверка подписанного пакета…","Verifying signed package…")}else{self.t("Загрузка ZIP…","Downloading ZIP…")}}else{self.t("Проверяем GitHub…","Checking GitHub…")}.into()}
         if self.host.stage_failed{return self.t("Загрузка не удалась","Download failed").into()}
+        if self.pending_signed().is_some(){return format!("{} v{}",self.t("Доступна","Available"),self.pending_signed().unwrap().version())}
+        if self.signed_candidate().is_some()&&!self.host.managed_eligible{return self.t("Нужна проверенная установка","Managed install needed").into()}
         if self.pending_portable().is_none(){if let Some((v,_))=&self.host.staged_update{return format!("ZIP {v} · {}",self.t("сохранён","staged"))}}
         match &self.host.updates[0]{
             Some((Installed::Version(local),Ok(cat)))=>match &cat.latest{
@@ -2150,7 +2179,7 @@ impl App {
     fn caption(&self, id: usize) -> &'static str {
         if id==UPDATE_SIDEBAR {self.update_button_caption()}
         else if id==UPDATE_AUTO {
-            if self.host.auto_update {self.t("GitHub при старте: вкл.","Startup GitHub: on")}else{self.t("GitHub при старте: выкл.","Startup GitHub: off")}
+            if self.host.auto_update {self.t("GitHub каждый час: вкл.","Hourly GitHub: on")}else{self.t("GitHub каждый час: выкл.","Hourly GitHub: off")}
         } else if id == DEBIAN_ACTION {
             self.debian_caption()
         } else if id == MINI_TOOLS {
@@ -3410,7 +3439,7 @@ impl App {
         let body=match &self.host.updates[i]{
            Some((ins,Ok(cat)))=>cat.describe(component,*ins,self.l),
            Some((_,Err(e)))=>e.describe(self.l),
-           None if i==0=>self.t("Кнопка «Обновления» проверяет выпуски FRACTURE. Проверка при запуске выполняется только с отдельного согласия. Загрузка ZIP только по команде.","The Updates button checks FRACTURE releases. Startup checks require separate consent. ZIP downloads require explicit action.").into(),
+           None if i==0=>self.t("Кнопка «Обновления» проверяет выпуски FRACTURE. Проверка публичных метаданных при запуске и каждый час; отключается в настройках. Загрузка только по команде.","The Updates button checks FRACTURE releases. Public metadata checks on open and hourly; disable in Settings. Downloads require explicit action.").into(),
            None=>self.t("FRACTURE Desktop — отдельный необязательный пакет. Кнопка «Пакет ОС» проверяет доступность в GitHub. Встроенная Mini OS остаётся демо.","FRACTURE Desktop is an optional separate package. The OS package button checks GitHub availability. Built-in Mini OS remains a demo.").into()
         }; format!("{head}\n{body}\n\n")
     }
@@ -3432,8 +3461,11 @@ impl App {
                 if let Some((version,path))=&g.staged_update {
                     t+=&format!("\nZIP {version}: {}\n{}\n",path.display(),self.t("Только данные; установка не выполнена. Ctrl+A/C — копирование пути. Для ручного перехода закройте программу, сделайте отдельную копию архива, уберите .stage только с копии и сверьте опубликованный SHA-256. Извлекайте в новую папку, не поверх текущего EXE или Systems. Либо используйте официальный Setup по ссылке релиза, после проверки. Не запускайте неподтверждённые файлы.","Data only; not installed. Ctrl+A/C copies the path. For manual migration, close FRACTURE, make a separate archive copy, remove .stage from the copy and check the published SHA-256. Extract only to a new directory, not over the running EXE or Systems. Alternatively choose the verified official Setup from the release link. Do not execute unverified files."));
                 }
+                if let Some(failure)=&g.previous_update_failure{
+                  t+=&format!("\n{}\n{}\n",self.t("Предыдущая неудачная попытка установки","Previous failed installation attempt"),analysis::sanitize_display(failure,3000));
+                }
                 t+="\nhttps://github.com/odium-coder/FRACTURE/releases\n";
-                t+=&format!("\n{}\n",if g.auto_update{self.t("Проверка при запуске включена; только метаданные.","Startup check enabled; metadata only.")}else{self.t("Проверка при запуске выключена.","Startup check disabled.")});
+                t+=&format!("\n{}\n",if g.auto_update{self.t("Автопроверка включена: при запуске и каждый час, пока открыта программа; только публичные метаданные GitHub.","Automatic check enabled: on open and hourly while open; public GitHub metadata only.")}else{self.t("Ежечасная автопроверка выключена.","Hourly check disabled.")});
                 t+&self.settings_contents(g)
             },
         };
@@ -3484,7 +3516,8 @@ impl App {
         self.refresh_report(false);
         let g = &self.host;
         for (id, b) in &self.ui.buttons {
-            let active = if *id==UPDATE_SIDEBAR||*id==UPDATE_APP {g.update_job.is_none()}
+            let active = if g.managed_busy||g.update_restarting||crate::managed_update_win::health_pending(){false}
+            else if *id==UPDATE_SIDEBAR||*id==UPDATE_APP {g.update_job.is_none()}
             else if *id==UPDATE_AUTO {g.update_job.is_none()}
             else if *id==DEBIAN_ACTION {
                 self.debian_center() && !matches!(g.debian,DebianScreen::Probe|DebianScreen::CheckingComponents)
@@ -3523,17 +3556,35 @@ impl App {
     }
     fn update_check(&mut self){
         if self.host.update_job.is_some(){return}
+        self.host.update_schedule.checked(self.host.update_clock.elapsed().as_secs());
         let(tx,rx)=mpsc::channel();
         self.host.update_job=Some(rx);self.host.update_downloading=false;self.host.stage_failed=false;
         let spawn=std::thread::Builder::new().name("fracture-release-check".into()).spawn(move||{
             use odium_fileguard::updates::Component::App;
-            let _=tx.send(UpdateEvent::Checked(crate::update_win::installed(App),crate::update_win::fetch(App)));
+            let _=tx.send(UpdateEvent::Checked(crate::update_win::installed(App),crate::update_win::fetch(App),crate::managed_update_win::eligible()));
         });
         if spawn.is_err(){self.host.update_job=None;self.host.updates[0]=Some((odium_fileguard::updates::Installed::Version(odium_fileguard::updates::APP_VERSION),Err(odium_fileguard::updates::Error::Local)))}
         self.refresh();
     }
     fn update_stage(&mut self){
-        if self.host.update_job.is_some(){return}
+        if self.host.update_job.is_some()||self.host.update_restarting||crate::managed_update_win::health_pending(){return}
+        if self.host.recovery_pending {
+            if crate::managed_update_win::cleanup_pending(){self.host.cleanup_attempts=0;self.host.cleanup_retry=Instant::now()-std::time::Duration::from_secs(2);return}
+            if self.host.work.is_some()||desktop_win::is_open()||guest_demo::is_open(){msg(self.ui.hwnd,"FRACTURE",self.t("Сначала завершите работу с файлами и гостем.","Finish file tasks and guest sessions first."),MB_OK|MB_ICONWARNING);return}
+            if msg(self.ui.hwnd,"FRACTURE",self.t("Восстановить незавершённое обновление? Программа закроется; сохраняются подписанные и ранее проверенные файлы. Неизвестные файлы не удаляются.","Recover the unfinished update? The app will close; authenticated files are preserved. Unknown files are never deleted."),MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)==IDYES {
+                self.start_managed(None);
+            }
+            return
+        }
+        if let Some(a)=self.pending_signed().cloned(){
+            if self.host.work.is_some()||desktop_win::is_open()||guest_demo::is_open(){msg(self.ui.hwnd,"FRACTURE",self.t("Сначала завершите работу с файлами и гостем.","Finish file tasks and guest sessions first."),MB_OK|MB_ICONWARNING);return}
+            let prompt=format!("{} v{}?\n\n{}",self.t("Установить обновление","Install update"),a.version(),self.t("После проверки цифровой подписи и точного файла FRACTURE закроется и запустит новую версию. Старый проверенный EXE сохраняется до подтверждения работы новой версии; затем удаляется. При сбое выполняется откат. Отчёты, настройки и Systems не затрагиваются.","After verifying the digital signature and exact file, FRACTURE closes and restarts into the new version. The verified old EXE is kept until the new version proves healthy, then removed. Failure rolls back. Reports, settings and Systems are untouched."));
+            if msg(self.ui.hwnd,"FRACTURE",&prompt,MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)==IDYES{self.start_managed(Some(a))}
+            return
+        }
+        if self.signed_candidate().is_some(){
+            msg(self.ui.hwnd,"FRACTURE",self.t("Автоустановка требует управляемой установки FRACTURE и проверенного нативного механизма. Эта сборка не запускает неподтверждённое обновление.","Automatic installation requires a managed FRACTURE installation and a verified native transaction. This build never launches an unverified update."),MB_OK|MB_ICONINFORMATION);return
+        }
         let Some(p)=self.pending_portable().cloned()else{self.update_check();return};
         let prompt=format!("{}\n\n{} · {} {}\n\n{}",
             self.t("Загрузить архив новой версии из официального репозитория?","Download the new version archive from the official repository?"),
@@ -3548,28 +3599,68 @@ impl App {
         if spawn.is_err(){self.host.update_job=None;self.host.update_downloading=false;self.host.stage_failed=true}
         self.refresh();
     }
+    fn start_managed(&mut self,a:Option<odium_fileguard::updates::SignedAssets>){
+        let(tx,rx)=mpsc::channel();self.host.update_job=Some(rx);self.host.update_downloading=true;self.host.managed_busy=true;self.host.stage_failed=false;
+        let spawn=std::thread::Builder::new().name("fracture-signed-update".into()).spawn(move||{
+            let r=if let Some(a)=a{crate::managed_update_win::prepare_and_start(&a)}else{crate::managed_update_win::recover_start()};
+            let _=tx.send(UpdateEvent::Prepared(r.map_err(|e|e.to_string())));
+        });
+        if spawn.is_err(){self.host.update_job=None;self.host.update_downloading=false;self.host.managed_busy=false;self.host.stage_failed=true}
+        self.refresh();
+    }
     fn update_preference(&mut self,enabled:bool){
-        self.host.startup_update_choice=false;
         let saved=platform::save_update_preference(enabled);
         self.host.auto_update=enabled&&saved.is_ok();
+        if self.host.auto_update{self.host.update_schedule.enabled_now(self.host.update_clock.elapsed().as_secs());}
         if saved.is_err(){msg(self.ui.hwnd,"FRACTURE",self.t("Не удалось сохранить выбор. Автопроверка отключена в этом сеансе; предыдущая запись могла сохраниться.","Could not save preference. Auto check is disabled for this session; the prior record may remain."),MB_OK|MB_ICONWARNING);}
         self.refresh();
     }
     fn tick_updates(&mut self){
-        if self.host.startup_update_once {
-            self.host.startup_update_once=false;
-            if self.host.startup_update_choice {
-                let answer=msg(self.ui.hwnd,"FRACTURE",self.t("Проверять новые версии при запуске? Запрашиваются только публичные метаданные GitHub. Ваши файлы, хеши образцов и ключи не передаются. Загрузка и установка не запускаются автоматически.","Check for new versions at startup? Only public GitHub metadata are requested. No files, sample hashes or keys are sent. Downloads and installation are never automatic."),MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2);
-                self.update_preference(answer==IDYES);
+        // No high-frequency hashing: only retry verified cleanup of observed
+        // stage end-state every two seconds. This is gated native-only.
+        if self.host.cleanup_retry.elapsed()>=std::time::Duration::from_secs(2) {
+            self.host.cleanup_retry=Instant::now();
+            if crate::managed_update_win::cleanup_pending()&&self.host.update_job.is_none()&&self.host.cleanup_attempts<10 {
+                self.host.cleanup_attempts+=1;
+                let(tx,rx)=mpsc::channel();
+                if std::thread::Builder::new().name("fracture-update-cleanup".into()).spawn(move||{
+                    let ok=crate::managed_update_win::cleanup_finished().is_ok();
+                    let eligible=ok&&crate::managed_update_win::eligible();
+                    let _=tx.send(UpdateEvent::CleanupDone(ok,eligible));
+                }).is_ok(){self.host.update_job=Some(rx);}
             }
-            if self.host.auto_update&&platform::read_update_preference().is_ok_and(|v|v==Some(true)){self.update_check();}
+            let prev=self.host.recovery_pending;self.host.recovery_pending=crate::managed_update_win::recovery_pending();
+            if prev!=self.host.recovery_pending{self.refresh();}
+        }
+        if crate::managed_update_win::health_pending(){return}
+        // No white startup dialog and no auto-download. One public metadata
+        // check on open, then every hour while this process is actually open.
+        // Re-read exact explicit preference before starting an automatic
+        // request. A missing preference is the documented default ON.
+        let now=self.host.update_clock.elapsed().as_secs();
+        if self.host.update_schedule.due(now,self.host.auto_update,self.host.update_job.is_some()||self.host.managed_busy||self.host.update_restarting) {
+            if odium_fileguard::updates::hourly_enabled(platform::read_update_preference()){
+                self.update_check();
+            }else{self.host.auto_update=false;self.refresh();}
         }
         let Some(r)=self.host.update_job.as_ref().map(|rx|rx.try_recv())else{return};
         let event=match r{Ok(e)=>Some(e),Err(mpsc::TryRecvError::Empty)=>return,Err(mpsc::TryRecvError::Disconnected)=>None};
         self.host.update_job=None;
         let was_download=self.host.update_downloading;self.host.update_downloading=false;
         match event{
-            Some(UpdateEvent::Checked(local,result))=>{self.host.updates[0]=Some((local,result));}
+            Some(UpdateEvent::Checked(local,result,eligible))=>{self.host.updates[0]=Some((local,result));self.host.managed_eligible=eligible;}
+            Some(UpdateEvent::CleanupDone(ok,eligible))=>{
+                if ok{self.host.recovery_pending=crate::managed_update_win::recovery_pending();self.host.managed_eligible=eligible;self.host.cleanup_attempts=0;}
+            }
+            Some(UpdateEvent::Prepared(Ok(())))=>{
+                self.host.managed_busy=false;self.host.update_restarting=true;
+                unsafe{PostMessageW(self.ui.hwnd,WM_CLOSE,0,0);}
+                self.refresh();return
+            }
+            Some(UpdateEvent::Prepared(Err(e)))=>{
+                self.host.managed_busy=false;self.host.stage_failed=true;self.host.recovery_pending=crate::managed_update_win::recovery_pending();
+                msg(self.ui.hwnd,"FRACTURE",&format!("{}\n\n{}",self.t("Обновление не началось. Текущая версия сохранена.","Update not started. The current app is preserved."),analysis::sanitize_display(&e,240)),MB_OK|MB_ICONWARNING);
+            }
             Some(UpdateEvent::Staged(v,Ok(path)))=>{
                 self.host.staged_update=Some((v,path.clone()));self.host.stage_failed=false;
                 msg(self.ui.hwnd,"FRACTURE",&format!("{}\n\n{}\n\n{}",self.t("ZIP сохранён и проверен по SHA-256 GitHub.","ZIP staged and checked against GitHub SHA-256."),path.display(),self.t("Подпись издателя не подтверждена. Обновление не установлено; текущая программа и данные не изменены. Путь можно скопировать из Настроек. Для ручного перехода используй официальный релиз GitHub и проверь его контрольную сумму.","Publisher signature is not verified. No update was installed; the current app and data are unchanged. Copy the path from Settings. For a manual migration, use the official GitHub release and verify its checksum.")),MB_OK|MB_ICONINFORMATION);
@@ -3577,7 +3668,7 @@ impl App {
             Some(UpdateEvent::Staged(_,Err(e)))=>{
                 self.host.stage_failed=true;msg(self.ui.hwnd,"FRACTURE",&e.describe(self.l),MB_OK|MB_ICONWARNING);
             }
-            None=>if was_download{self.host.stage_failed=true}else{self.host.updates[0]=Some((odium_fileguard::updates::Installed::Version(odium_fileguard::updates::APP_VERSION),Err(odium_fileguard::updates::Error::Local)))},
+            None=>if was_download{self.host.stage_failed=true;self.host.managed_busy=false;}else{self.host.updates[0]=Some((odium_fileguard::updates::Installed::Version(odium_fileguard::updates::APP_VERSION),Err(odium_fileguard::updates::Error::Local)))},
         }
         self.refresh();
     }
@@ -3884,6 +3975,7 @@ SHA-512 is verified after transfer. Existing media is not replaced; Linux is not
         });
     }
     fn host_command(&mut self, id: usize) {
+        if self.host.managed_busy||self.host.update_restarting||crate::managed_update_win::health_pending(){return}
         let l = self.l;
         let t = |a: &'static str, b: &'static str| l.t(a, b);
         let hw = self.ui.hwnd;
@@ -4813,6 +4905,9 @@ SHA-512 is verified after transfer. Existing media is not replaced; Linux is not
                 None
             }
             WM_DROPFILES => {
+                if self.host.managed_busy||self.host.update_restarting||crate::managed_update_win::health_pending(){
+                    unsafe{DragFinish(w as HDROP);}return Some(0);
+                }
                 self.dropped(w as HDROP);
                 Some(0)
             }
@@ -5106,7 +5201,7 @@ impl ButtonPaint {
         else if id==UPDATE_AUTO {
             if control_width<self.s(155){
                 if self.update_auto{self.lang.t("GitHub: вкл.","GitHub: on")}else{self.lang.t("GitHub: выкл.","GitHub: off")}
-            }else if self.update_auto{self.lang.t("GitHub при старте: вкл.","Startup GitHub: on")}else{self.lang.t("GitHub при старте: выкл.","Startup GitHub: off")}
+            }else if self.update_auto{self.lang.t("GitHub каждый час: вкл.","Hourly GitHub: on")}else{self.lang.t("GitHub каждый час: выкл.","Hourly GitHub: off")}
         }
         else if id==DEBIAN_ACTION {self.debian_caption} else if id==MINI_TOOLS {
             if control_width<self.s(145) && self.mini_tools_caption=="Windows / Mini OS" { self.lang.t("Другие среды", "Other systems") }

@@ -16,6 +16,8 @@ mod win;
 mod update_win;
 #[cfg(all(windows,feature="windows-guest-admin"))]
 mod clean_windows_guest_win;
+#[cfg(windows)]
+mod managed_update_win;
 
 /// All CLI entry points use a new report file and never overwrite it.
 fn validate_output_name(out: &Path) -> io::Result<()> {
@@ -567,6 +569,29 @@ fn main() {
         std::process::exit(2);
     }
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    #[cfg(all(windows,feature="managed-update-qa"))]
+    if args.len()==1&&args[0]=="--managed-update-qa-local" {
+        if let Err(e)=managed_update_win::prepare_qa_local(){eprintln!("{e}");std::process::exit(2)}return;
+    }
+    #[cfg(windows)]
+    if args.first().is_some_and(|v|v=="--managed-update-helper"||v=="--managed-update-recover"){
+        let result=(||->io::Result<()>{
+            if args.len()!=3{return Err(io::Error::other("Invalid updater entry"))}
+            let nonce=args[1].to_str().ok_or_else(||io::Error::other("Invalid nonce"))?;
+            let pid=args[2].to_str().and_then(|s|s.parse::<u32>().ok()).ok_or_else(||io::Error::other("Invalid parent PID"))?;
+            managed_update_win::helper(nonce,pid,args[0]=="--managed-update-recover")
+        })();if let Err(e)=result{eprintln!("{e}");std::process::exit(2)}return;
+    }
+    #[cfg(windows)]
+    if args.len()==1&&args[0]=="--managed-update-recover-offline" {
+        if let Err(e)=managed_update_win::recover_offline(){eprintln!("{e}");std::process::exit(2)}return;
+    }
+    #[cfg(windows)]
+    if args.first().is_some_and(|v|v=="--managed-update-health"){
+        if args.len()!=2||managed_update_win::health_entry(args[1].to_str().unwrap_or("")).is_err(){std::process::exit(2)}
+        win::run();return;
+    }
+
     #[cfg(feature="windows-guest-admin")]
     if args.first().is_some_and(|arg|arg=="--windows-guest") {
         if args.len()==2 && args[1]=="help" {

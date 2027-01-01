@@ -50,7 +50,7 @@ pub fn harden_dll_loading() -> io::Result<()> {
     }
     Ok(())
 }
-fn known(id: &GUID) -> io::Result<PathBuf> {
+pub(crate) fn known(id: &GUID) -> io::Result<PathBuf> {
     let mut p = null_mut();
     let hr = unsafe { SHGetKnownFolderPath(id, 0, null_mut(), &mut p) };
     if hr < 0 || p.is_null() {

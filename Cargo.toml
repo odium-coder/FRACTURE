@@ -9,6 +9,8 @@ default-run = "odium-fileguard"
 
 [features]
 desktop-qa = [] # developer-only pinned BIOS smoke, not distributed
+managed-update-native = [] # do not enable in public builds until native transaction QA passes
+managed-update-qa = ["managed-update-native"] # private fixed local signed .1 -> .2 fixture; never distribute
 windows-guest-admin = [] # developer-only licensed clean Hyper-V controller; no native QA yet
 
 [dependencies]
@@ -18,6 +20,7 @@ sha2 = "0.10"
 aho-corasick = "1.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+ed25519-dalek = { version = "=2.2.0", default-features = false, features = ["std"] }
 [dev-dependencies]
 tempfile = "3"
 

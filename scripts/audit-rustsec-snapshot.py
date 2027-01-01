@@ -21,16 +21,43 @@ def parse_version(version):
     return tuple(map(int, version.split(".")))
 
 def matches_range(version, expression):
+    # Snapshot predicates now include ed25519-dalek's >= 2 and rand_core's
+    # ^ 0.3.1. Match these stable-version comparator rules as implemented in
+    # the official semver crate (partial comparators compare the supplied
+    # major/minor prefix; full caret stops at the first non-zero component).
+    # Unknown or prerelease syntax still fails closed for manual review.
     v = parse_version(version)
     for part in expression.split(","):
-        m = re.fullmatch(r"\s*(>=|<=|>|<|=)\s*([0-9]+\.[0-9]+\.[0-9]+)\s*", part)
+        m = re.fullmatch(r"\s*(>=|<=|>|<|=|\^)\s*([0-9]+(?:\.[0-9]+){0,2})\s*", part)
         if not m:
             raise ValueError(f"Unsupported semver requirement {part!r}; manual review required")
-        op, bound = m.groups()
-        b = parse_version(bound)
-        if not {"<": v < b, ">": v > b, "<=": v <= b, ">=": v >= b, "=": v == b}[op]:
+        op = m.group(1)
+        digits = m.group(2).split(".")
+        if any(len(x)>1 and x.startswith("0") for x in digits):
+            raise ValueError(f"Noncanonical semver requirement {part!r}; manual review required")
+        bound = tuple(map(int,digits))
+        if op == "^":
+            if len(bound)!=3:
+                raise ValueError(f"Unsupported partial caret {part!r}; manual review required")
+            a,b,c=bound
+            upper=(a+1,0,0) if a else ((0,b+1,0) if b else (0,0,c+1))
+            ok=bound <= v < upper
+        else:
+            lhs=v[:len(bound)]
+            ok={">":lhs>bound,"<":lhs<bound,">=":lhs>=bound,"<=":lhs<=bound,"=":lhs==bound}[op]
+        if not ok:
             return False
     return True
+
+# Stable comparator regression cases for the two newly encountered advisory
+# expressions. Reject unsupported syntax rather than silently widening it.
+assert matches_range("2.2.0",">= 2")
+assert not matches_range("1.99.0",">= 2")
+assert matches_range("0.3.9","^ 0.3.1")
+assert not matches_range("0.4.0","^ 0.3.1")
+assert matches_range("0.6.4",">= 0.4.2")
+assert matches_range("1.8.0","<= 1")
+assert not matches_range("1.9.0","> 1")
 
 deps = {}
 for lock in locks:

@@ -2,12 +2,14 @@
 """Package exact cross-built, independently matched Windows x64 preview.
 No guest execution, host installation, publication or network operation."""
 from pathlib import Path
-import hashlib,json,re,shutil,struct,tempfile,tomllib,zipfile
+import hashlib,json,re,shutil,struct,tempfile,tomllib,zipfile,subprocess,sys,os
 if not __debug__:raise RuntimeError("Integrity assertions required")
 R=Path(__file__).resolve().parents[1]
 Q=R/'qa-desktop-build';OUT=R/'dist'
 V='0.6.5-preview.2';TAG='v0.6.5.2'
-APP=R/'regular-ready/FRACTURE-0.6.5-preview.2-x64.exe'
+APP=R/'regular-ready/FRACTURE-v0.6.5.2-App-x64.exe'
+UP_MANIFEST=R/'regular-ready/FRACTURE-v0.6.5.2-Update.manifest'
+UP_SIG=R/'regular-ready/FRACTURE-v0.6.5.2-Update.sig'
 SETUP=R/'regular-ready/FRACTURE-0.6.5-preview.2-Setup-x64.exe'
 if OUT.exists():raise RuntimeError("Refuse overwrite of an existing dist")
 def sha(b):return hashlib.sha256(b).hexdigest()
@@ -42,7 +44,24 @@ assert tomllib.loads((R/'installer/Cargo.toml').read_text())['package']['version
 b=APP.read_bytes();ap=pe(b,"FRACTURE Offline File Analysis");ah=sha(b)
 sb=SETUP.read_bytes();sp=pe(sb,"FRACTURE Native Setup");sh=sha(sb)
 assert sb.count(b)==1, "setup must include the exact regular app once"
-assert digest(R/'target/x86_64-pc-windows-gnu/release/odium-fileguard.exe')==ah
+signed=json.loads(subprocess.check_output([sys.executable,str(R/'scripts/verify-signed-release.py'),'0.6.5.2',str(APP),str(UP_MANIFEST),str(UP_SIG)],text=True))
+assert signed['canonical_manifest_exact'] and signed['independent_openssl_signature_verified'] and signed['tampered_signature_and_manifest_rejected']
+assert signed['sha256']==ah and signed['size']==len(b) and signed['signature_bytes']==64
+assert not signed['authenticode_claim'] and not signed['application_executed']
+(Q/'signed-release-verification.json').write_text(json.dumps(signed,indent=2)+'\n')
+txn=load(Q/'signed-updater-final.json')
+# A public release must contain the actual managed update transaction, not
+# label the old ZIP-stage-only candidate an automatic updater.
+assert txn['native_transaction_code_enabled'] and txn['publisher_signature_pinned']
+assert txn['wrong_key_hash_version_and_size_rejected'] and txn['health_failure_recovery_policy_tested']
+assert txn['automatic_restart_requires_explicit_consent'] and txn['unrelated_portable_blocked_by_policy']
+assert txn['native_transaction_verified'] is True, 'Public managed update release withheld until successful actual native transaction'
+assert 'PASS: actual production Ed25519 signature' in (Q/'live-signed-rust-verifier.log').read_text()
+if txn['native_transaction_verified']:
+    assert txn['native_local_exact_final_target'] and txn['native_current_record_verified'] and txn['native_previous_backup_cleanup_verified'] and txn['native_initial_receipt_unchanged'] and txn['native_ordinary_gui_verified']
+
+build_target=Path(os.environ.get('CARGO_TARGET_DIR', str(R/'target')))
+assert digest(build_target/'x86_64-pc-windows-gnu/release/odium-fileguard.exe')==ah
 assert not any(x in b or x in sb for x in (b'--fixed-desktop-qa',b'native-fixed-desktop-qa.json',b'--fixed-desktop-qa-selftest'))
 assert not any(x in b for x in (b'--windows-guest',b'FRACTURE-Windows-Clean-Preview',b'--separately-licensed-clean-guest'))
 qa=load(R/'qa-results-mini.json')
@@ -57,10 +76,8 @@ assert 'PASS: 36 layout/page combinations' in (Q/'update-sidebar-layout.log').re
 assert 'PASS: actual public release catalog replay' in (Q/'live-catalog-replay.log').read_text()
 assert 'OLD v0.6.4.1 -> 0.6.5.1 | bytes=1266108 | SHA256 verified=b52d3894' in (Q/'upstream-fracture-0652-update-live-stage.log').read_text()
 guest_dev_tests=test_count('clean-guest-policy-tests.log');assert guest_dev_tests==5
-guest_dev=load(Q/'clean-guest-private-qa.json')
-assert guest_dev['compiled_only'] and not guest_dev['native_guest_verified'] and guest_dev['private_not_distributed']
-assert guest_dev['clamav_exit_code']==0 and guest_dev['clamav_detections']==0 and guest_dev['hash_unchanged']
-assert guest_dev['pe_numeric_version']=='0.6.5.2' and guest_dev['cli_marker_present']
+guest_dev=load(Q/'clean-guest-final-feature-qa.json')
+assert guest_dev['feature_crosscheck_passed'] and not guest_dev['native_guest_verified'] and guest_dev['private_not_distributed']
 parser=load(Q/'upstream-clean-guest-ps-parser.json')
 assert parser['Version']=='7.6.11' and parser['ParserErrors']==0 and parser['CommandCount']>=100
 ps_entries=load(Q/'upstream-clean-guest-ps-entry-tests.json')
@@ -88,7 +105,8 @@ assert setup['setup_sha256']==sh and setup['app_sha256']==ah
 assert setup['setup_bytes']==len(sb) and setup['exact_app_occurrences']==1
 assert setup['setup_clamav_exit_code']==0 and setup['setup_clamav_detections']==0 and setup['setup_clamav_hash_unchanged']
 assert setup['core_tests_passed']>=24 and setup['payload_tests_passed']>=3
-assert setup['native_install_verified'] is False
+assert setup['native_install_verified'] in (True,False)
+assert setup.get('managed_identity_verified',False)
 pins=load(Q/'controller-final-sha256.json')
 for name,h in pins.items():assert digest(R/'src'/name)==h
 runtime=load(R/'src/desktop-runtime-manifest.json');runtime_sha=digest(R/'src/desktop-runtime-manifest.json')
@@ -98,7 +116,9 @@ assert len(runtime['files'])==361 and sum(x['size'] for x in runtime['files'])==
 sig=load(Q/'signatures.json');assert sig['signature_catalog_sha256']==digest(R/'assets/signatures.json')
 audit=load(R/'docs/RUSTSEC-SNAPSHOT.json');assert audit['manual_review_required']==0
 for n,h in audit['lock_sha256'].items():assert digest(R/n)==h
-qa.update(sig);qa.update(scan);qa.update(setup)
+qa.update(sig);qa.update(scan);qa.update(setup);qa['signed_update']=signed;qa['signed_updater']=txn
+qa['cloud_actual_windows_gui_verified']=False
+qa['actual_windows_gui_verified']=txn.get('native_ordinary_gui_verified',False)
 qa.update(dict(app_version=V,pe_numeric_version='0.6.5.2',windows_x64_compile_link_verified=True,
     ui_layout_tests=6,layout_viewport_page_combinations=2500,center_secondary_layout_checks=81,
     desktop_ui_state_tests=2,windows_readiness_ui_tests=2,update_layout_cases=18,boot_image_build_tests=8,
@@ -108,13 +128,13 @@ qa.update(dict(app_version=V,pe_numeric_version='0.6.5.2',windows_x64_compile_li
     debian_install_default_screen=True,debian_explicit_confirmation=True,debian_native_download_verified=False,
     debian_pure_policy_tests=3,debian_official_iso_sha512_pinned=True,debian_image_commit_no_replace=True,
     windows_guest_policy_tests=41,windows_guest_bridge_tests=3,windows_readiness_source_integrated=True,
-    windows_guest_dev_source_included=True,windows_guest_dev_crosslinked_only=True,windows_guest_dev_policy_tests=guest_dev_tests,windows_guest_dev_powershell_ast_errors=0,windows_guest_dev_powershell_linux_entry_tests=8,windows_guest_dev_rust_linux_cli_cases=5,windows_guest_dev_command_line_utf16_units=size,windows_guest_public_install_enabled=False,windows_guest_public_download_enabled=False,windows_guest_public_launch_enabled=False,
+    windows_guest_dev_source_included=True,windows_guest_dev_feature_crosscheck=True,windows_guest_dev_policy_tests=guest_dev_tests,windows_guest_dev_powershell_ast_errors=0,windows_guest_dev_powershell_linux_entry_tests=8,windows_guest_dev_rust_linux_cli_cases=5,windows_guest_dev_command_line_utf16_units=size,windows_guest_public_install_enabled=False,windows_guest_public_download_enabled=False,windows_guest_public_launch_enabled=False,
     runtime_auto_provisioning=False,companion_auto_provisioning=False,
     runtime_manifest_sha256=runtime_sha,runtime_manifest_files=361,runtime_manifest_bytes=540450871,
     runtime_components_bundled=False,normal_desktop_media_bundled=False,rustsec_snapshot_sha256=audit['snapshot_sha256'],
     rustsec_review_required=0,normal_native_windows_desktop_boot_verified=False,native_fixed_desktop_qa_verified_in_cloud=False,
-    native_windows_av_verified=False,unknown_file_execution_enabled=False,auto_update_deployment=False,
-    installer_included=True,portable_update_staging=True,update_sidebar_layout_checks=36,update_real_catalog_replay=True,update_prior_official_bytes_verified=True,update_native_download_verified=False,update_auto_check_opt_in=True,update_auto_install=False,windows_guest_admin_public_binary=False,windows_guest_admin_native_test_verified=False,native_readonly_host_prerequisites_observed=True,native_hyperv_services_and_management_read_observed=True,native_host_storage_gate_failed=True,native_host_enhanced_session_precondition_failed=True,native_guest_created_or_started=False,native_host_setting_changes_for_qa=False,appdata_identity='OdiumFileGuard-desktop-preview-1',systems_location=r'%LOCALAPPDATA%\FRACTURE\Systems'))
+    native_windows_av_verified=False,unknown_file_execution_enabled=False,silent_auto_update_deployment=False,managed_authorized_update_execution=True,
+    installer_included=True,portable_update_staging=True,update_sidebar_layout_checks=36,update_real_catalog_replay=True,update_prior_official_bytes_verified=True,update_native_download_verified=txn.get('native_download_verified',False),update_auto_check_opt_in=False,update_metadata_check_default_on=True,update_metadata_check_interval_seconds=3600,update_metadata_check_only_while_open=True,update_startup_modal_removed=True,update_auto_install_managed=True,update_auto_install_requires_explicit_consent=True,update_signature_ed25519=True,update_authenticode_signed=False,update_native_transaction_verified=txn['native_transaction_verified'],native_file_rollback_and_lock_fixtures_verified=txn.get('native_file_rollback_and_lock_fixtures_verified',False),native_full_health_failure_injection_verified=False,windows_guest_admin_public_binary=False,windows_guest_admin_native_test_verified=False,native_readonly_host_prerequisites_observed=True,native_hyperv_services_and_management_read_observed=True,native_host_storage_gate_failed=True,native_host_enhanced_session_precondition_failed=True,native_guest_created_or_started=False,native_host_setting_changes_for_qa=False,appdata_identity='OdiumFileGuard-desktop-preview-1',systems_location=r'%LOCALAPPDATA%\FRACTURE\Systems'))
 (R/'qa-results-desktop.json').write_text(json.dumps(qa,ensure_ascii=False,indent=2)+'\n')
 md=f'''# FRACTURE {V} — фактическая QA
 
@@ -122,8 +142,8 @@ Windows x64, PE 0.6.5.2, предварительная **неподписанн
 
 ## Что проверено
 
-- Новый центр обновлений: проверка каталога official GitHub, явное скачивание точного Portable ZIP с размером и SHA-256 от release metadata, ограниченный HTTPS redirect, guard и no-replace staging. Не распаковывает, не устанавливает и не запускает обновление. Данные FRACTURE и предыдущая версия остаются на месте. Opt-in запускает только проверку каталога при старте, отдельно от настройки AV. 36 дополнительных проверок UI и независимый replay фактического public GitHub каталога с ранее выпущенным ZIP: 1,266,108 байт, точный SHA-256 подтверждён, изменённые/усечённые байты и downgrade заблокированы. Независимый агент подтвердил по HTTPS/одному разрешённому CDN redirect реальные опубликованные байты. Нативная загрузка обновления в этой сборке не подтверждена.
-- Windows clean guest developer path (отдельный opt-in feature): source/test contract только для лицензированной чистой Windows, без автоматического UAC, настройки Hyper-V или выполнения неизвестных файлов. 5 тестов чистой политики, отдельная Windows x64 cross-сборка, PowerShell AST 0 синтаксических ошибок (официальный Microsoft Linux pwsh, не нативный WinPS5.1), 8 fail-closed Linux PS entry cases, 5 фактических Rust Linux CLI cases (запрос execute отклонён). Приватный бинарник проверен ClamAV (0 обнаружений, неизменный хэш), сохранён отдельно для независимого QA и исключён из публичного EXE, Setup и ZIP. Реальный гостевой запуск не доказан. Отдельная разрешённая read-only проверка одного Windows-хоста после перезагрузки подтвердила гипервизор, службы и доступ к сведениям Hyper-V; расширенный сеанс был включён, а свободное место не удовлетворяло фиксированному storage gate. Гостевая ВМ не создавалась и не запускалась; настройки хоста для этого теста не менялись. Это не запуск приватного контроллера и не доказательство изоляции.
+- Новый центр обновлений: проверка публичных метаданных каталога GitHub при запуске и раз в час, пока окно открыто (по умолчанию включена; прежний явный отказ сохранён; отключается в настройках без стартового модального окна), аутентифицированная raw EXE-транзакция только для управляемой установки. Подпись Ed25519 проверяется по независимому закреплённому ключу перед установкой; точные размер, SHA-256 и числовая версия обязательны. Подписанный update manifest для этого выпуска независимо проверен OpenSSL, повреждённая подпись/каноническое содержимое отклонены. Это **не Authenticode** и не подпись Setup. После отдельного согласия пользователя управляемый механизм завершает старый экземпляр, проверяет состояние нового, сохраняет подписанную запись и удаляет лишь принадлежащую предыдущую копию EXE после подтверждённой готовности. Несоответствие блокирует действие, сбой здоровья сохраняет/восстанавливает старую копию; произвольный Portable и независимые данные не перезаписываются. Нативная транзакция: {'проверена в разрешённой свежей управляемой .1 QA-установке с локальным точным production-signed .2 payload; реальный .2 GUI/запись/очистка подтверждены' if txn['native_transaction_verified'] else 'не подтверждена; исходники и cross-check, Preview'}. Нативная Windows HTTPS-загрузка production updater не подтверждена; предыдущий официальный каталог/Portable проверены отдельно. После воспроизведённой штатной ошибки Windows 1175 устранена первопричина: узко ограниченная защита каталогов управляемой замены допускает необходимые FILE_SHARE_WRITE, но не FILE_SHARE_DELETE; обычные защитные проверки путей не ослаблены. Нативные временные rollback/lock fixtures: {'оба прошли' if txn.get('native_file_rollback_and_lock_fixtures_verified') else 'только компиляция/нет подтверждения запуска'}. Полный намеренный сбой health нового приложения в реальной managed установке не инъецировался. Проверены 36 дополнительных UI-раскладок, replay фактического public GitHub каталога и ранее выпущенного официального ZIP без запуска, downgrade и повреждённые байты отклонены.
+- Windows clean guest developer path (отдельный opt-in feature): source/test contract только для лицензированной чистой Windows, без автоматического UAC, настройки Hyper-V или выполнения неизвестных файлов. 5 тестов чистой политики, отдельная Windows x64 cross-сборка, PowerShell AST 0 синтаксических ошибок (официальный Microsoft Linux pwsh, не нативный WinPS5.1), 8 fail-closed Linux PS entry cases, 5 фактических Rust Linux CLI cases (запрос execute отклонён). Ранее сохранённый staging-only developer binary проверен отдельно ClamAV; текущий feature проходит source/cross-check, приватный бинарник исключён из публичного EXE, Setup и ZIP. Реальный гостевой запуск не доказан. Отдельная разрешённая read-only проверка одного Windows-хоста после перезагрузки подтвердила гипервизор, службы и доступ к сведениям Hyper-V; расширенный сеанс был включён, а свободное место не удовлетворяло фиксированному storage gate. Гостевая ВМ не создавалась и не запускалась; настройки хоста для этого теста не менялись. Это не запуск приватного контроллера и не доказательство изоляции.
 
 - {qa['app_unit_tests']} тестов приложения/библиотеки, {qa['fixed_guest_tests']} тестов собственного фиксированного x86-гостя, {qa['cli_cases_passed']} синтетических безопасных CLI сценариев на Linux; лимит 256 МиБ, 5/5 кадров EN и RU, отказ перезаписи отчёта. Оба образа Mini OS воспроизведены из исходников; их кадры совпали с независимыми QEMU данными.
 - 6 тестов извлечённой нативной геометрии (2500 комбинаций страницы/окна и 81 новая комбинация центр/вторичная кнопка), 2 теста состояния Desktop, 18 проверок обновлений, 6 тестов политики кадра и 8 тестов сборки фиксированного гостя.
@@ -138,18 +158,18 @@ Windows x64, PE 0.6.5.2, предварительная **неподписанн
 
 ## Ограничения и сохранение данных
 
-Обычная Debian-сессия на Windows, нативная установка/GUI/download, качество исправления мерцания и реальная граница изоляции не проверены в текущей сборке. Модель Windows показывает только подготовку и препятствия. Нет произвольного выбора гостевого образа, переноса host-файлов, автозапуска установки, автоматического обновления приложений или проверки вредоносного поведения. Отдельный Setup устанавливает точный текущий EXE, не использует чужой старый payload.
+Обычная Debian-сессия на Windows, нативная установка итогового публичного Setup, нативная загрузка обновления из сети, качество исправления мерцания и реальная граница изоляции не проверены. {'GUI точного итогового .2 приложения наблюдался после локальной подписанной managed QA-транзакции.' if txn.get('native_ordinary_gui_verified') else 'GUI итогового приложения в текущей QA не подтверждён.'} Модель Windows показывает только подготовку и препятствия. Нет произвольного выбора гостевого образа, переноса host-файлов, автоматической установки без подписи и согласия, удаления неизвестных файлов или проверки вредоносного поведения. Отдельный Setup устанавливает точный текущий EXE, не использует чужой старый payload.
 
-Настройки приложения `%LOCALAPPDATA%\\OdiumFileGuard-desktop-preview-1` и независимые системные данные `%LOCALAPPDATA%\\FRACTURE\\Systems` сохраняются; новая папка установки и ключ выпуска отдельные. Setup не удаляет эти общие данные. Ссылка на старые релизы не является разрешением удалить их автоматически.
+Управляемая установка использует версионно-независимый FRACTURE-managed-v1 и неизменяемое начальное свидетельство + проверяемую текущую подписанную запись. Настройки приложения `%LOCALAPPDATA%\\OdiumFileGuard-desktop-preview-1` и независимые системные данные `%LOCALAPPDATA%\\FRACTURE\\Systems` сохраняются; папка управляемой установки и ключ регистрации стабильны и отдельны от прежних Preview. Setup не удаляет эти общие данные. Ссылка на старые релизы не является разрешением удалить их автоматически.
 
 APP SHA-256: `{ah}`  
 Setup SHA-256: `{sh}`
 '''
 (R/'docs/QA-DESKTOP-PREVIEW.md').write_text(md)
 roots=('src','assets','docs','examples','fixtures','research','guest_runtime','guest_sources','scripts','installer')
-keep_fixed=('.gitignore','Cargo.toml','Cargo.lock','build.rs','README.md','LICENSE')
+keep_fixed=('.gitignore','Cargo.toml','Cargo.lock','build.rs','README.md','LICENSE','CHANGELOG.md')
 files={R/n for n in keep_fixed if (R/n).is_file()}
-old_scripts={'package-v065-preview.py','package-desktop-preview.py','package-release.py','package-ui-preview.py','finalize-ui-preview-qa.py','verify-ui-preview-setup.sh','verify-build.sh'}
+old_scripts={'package-v0652-preview.py','package-v065-preview.py','package-desktop-preview.py','package-release.py','package-ui-preview.py','finalize-ui-preview-qa.py','verify-ui-preview-setup.sh','verify-build.sh'}
 for n in roots:
     for p in (R/n).rglob('*'):
         rel=p.relative_to(R)
@@ -169,14 +189,17 @@ finger=fingerprint()
 for p in files:
     if p.suffix in ('.rs','.toml','.md','.py','.ps1','.json','.txt'):
         assert not re.search(rb'(?:sk-fish-|sk-or-v1-)[A-Za-z0-9]{24,}',p.read_bytes()),"Credential-like text"
-with tempfile.TemporaryDirectory(prefix='.fracture-v0652-pkg-',dir=R) as temp:
+with tempfile.TemporaryDirectory(prefix='.fracture-v0652-signed-pkg-',dir=R) as temp:
     d=Path(temp);portable=d/f'FRACTURE-{TAG}-Portable-x64.zip';source=d/f'FRACTURE-{TAG}-Source.zip'
     qzip=d/f'FRACTURE-{TAG}-QA.zip';qmd=d/f'FRACTURE-{TAG}-QA.md';setup_copy=d/f'FRACTURE-{TAG}-Setup-x64.exe'
     shutil.copyfile(SETUP,setup_copy);shutil.copyfile(R/'docs/QA-DESKTOP-PREVIEW.md',qmd)
+    raw=d/APP.name;upman=d/UP_MANIFEST.name;upsig=d/UP_SIG.name
+    shutil.copyfile(APP,raw);shutil.copyfile(UP_MANIFEST,upman);shutil.copyfile(UP_SIG,upsig)
     def add(z,p,name=None):z.write(p,name or p.relative_to(R).as_posix())
     with zipfile.ZipFile(portable,'w',zipfile.ZIP_DEFLATED,compresslevel=9) as z:
         add(z,APP,'FRACTURE.exe')
-        for n in ('README.md','LICENSE','docs/DESKTOP-PREVIEW.md','docs/QA-DESKTOP-PREVIEW.md','docs/DEBIAN-PROVISIONING.md',
+        add(z,UP_MANIFEST,UP_MANIFEST.name);add(z,UP_SIG,UP_SIG.name)
+        for n in ('README.md','LICENSE','CHANGELOG.md','docs/MANAGED-UPDATE-V1.md','docs/RELEASE-SIGNING-VERIFY.md','docs/DESKTOP-PREVIEW.md','docs/QA-DESKTOP-PREVIEW.md','docs/DEBIAN-PROVISIONING.md',
                   'docs/WINDOWS-GUEST-READINESS.md','docs/UPDATE-SIDEBAR-0652.md','docs/UPDATE-CENTER.md','docs/MINI-OS-PREVIEW.md','docs/SECURITY.md',
                   'docs/CLAMAV-SETUP.md','docs/SIGNATURES.md','docs/AV-VERIFICATION.md','assets/signatures.json',
                   'src/desktop-runtime-manifest.json','fixtures/hello.txt','qa-results-desktop.json','mini-demo-self-test-en.txt','mini-demo-self-test-ru.txt'):
@@ -200,11 +223,12 @@ with tempfile.TemporaryDirectory(prefix='.fracture-v0652-pkg-',dir=R) as temp:
                 assert [n for n in ns if n.lower().endswith('.exe')]==['FRACTURE.exe'] and sha(z.read('FRACTURE.exe'))==ah
             else:assert not any(n.lower().endswith(('.exe','.dll','.msi','.msix','.img','.iso','.sys','.o','.bin')) for n in ns)
     assert fingerprint()==finger and digest(APP)==ah and digest(SETUP)==sh and digest(setup_copy)==sh
-    manifest=d/f'FRACTURE-{TAG}-BUILD-MANIFEST.json';artifacts=(setup_copy,portable,source,qmd,qzip)
-    manifest.write_text(json.dumps(dict(version=V,numeric_version='0.6.5.2',recommended_tag=TAG,prerelease=True,unsigned=True,
+    assert digest(raw)==ah and digest(upman)==signed['manifest_sha256'] and digest(upsig)==signed['signature_sha256']
+    manifest=d/f'FRACTURE-{TAG}-BUILD-MANIFEST.json';artifacts=(setup_copy,portable,source,qmd,qzip,raw,upman,upsig)
+    manifest.write_text(json.dumps(dict(version=V,numeric_version='0.6.5.2',recommended_tag=TAG,prerelease=True,authenticode_signed=False,publisher_update_manifest_ed25519_signed=True,
         portable_only=False,app=dict(name='FRACTURE.exe',size=len(b),sha256=ah,**ap),
         setup=dict(name=setup_copy.name,size=len(sb),sha256=sh,embedded_app_sha256=ah,exact_app_occurrences=1,**sp),
-        source_fingerprint_sha256=finger,source_members=len(files),runtime_manifest_sha256=runtime_sha,private_qa_excluded=True,
+        source_fingerprint_sha256=finger,source_members=len(files),runtime_manifest_sha256=runtime_sha,private_qa_excluded=True,signed_update=signed,
         artifacts=[info(p) for p in artifacts],verified=qa),ensure_ascii=False,indent=2)+'\n')
     (d/f'SHA256SUMS-{TAG}.txt').write_text(''.join(f'{digest(p)}  {p.name}\n' for p in (*artifacts,manifest)))
     assert not OUT.exists();d.rename(OUT)

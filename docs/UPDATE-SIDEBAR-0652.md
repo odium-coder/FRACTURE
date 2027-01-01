@@ -1,3 +1,7 @@
+# Historical 0.6.5.2 staging-only candidate
+
+**Superseded.** This file records an earlier unpublished ZIP-only design and its geometry/catalog tests. The final managed updater is described in [MANAGED-UPDATE-V1.md](MANAGED-UPDATE-V1.md): public metadata checks default on at normal opening and hourly while open, no startup dialog, prior opt-outs honored, and a separately authorized, publisher-signed transaction is available only for the owned managed installation. It does not silently install arbitrary assets.
+
 # FRACTURE 0.6.5.2 · Discoverable update center
 
 ## Why 0.6.4.1 did not show an installation button

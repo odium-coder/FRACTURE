@@ -473,11 +473,67 @@ fn preflight_parent(target: &Path) -> io::Result<PathBuf> {
 }
 fn current_destination(p: &Path) -> io::Result<()> {
     if !p.to_str().is_some_and(core::valid_install_destination) {
-        return Err(err("Choose a new separate FRACTURE-v065-preview2 folder"));
+        return Err(err("Choose a new separate FRACTURE-managed-v1 folder"));
     }
     local_tree(p)?;
     preflight_parent(p)?;
     core::destination_empty(p)
+}
+// The updater and installer/uninstaller share one exclusive, private, persistent
+// file lock. A stale lock file is harmless; only an open exclusive handle means busy.
+// Never remove or replace the lock itself, even on error.
+const MANAGED_LOCK_BYTES: &[u8] = crate::signed_update::LOCK_CONTENT;
+struct ManagedOperationLock { _file: fs::File, _pins: Pins }
+fn managed_operation_lock() -> io::Result<ManagedOperationLock> {
+    use std::io::{Read, Write};
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    let local = known(&FOLDERID_LocalAppData)?;
+    let _local = pin_tree(&local, true, false)?;
+    let fracture = local.join("FRACTURE");
+    if core::path_absent(&fracture)? {
+        match fs::create_dir(&fracture) {
+            Ok(()) => {},
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {},
+            Err(e) => return Err(e),
+        }
+    }
+    let _fracture = pin_tree(&fracture, true, false)?;
+    let folder = fracture.join("ManagedUpdater");
+    if core::path_absent(&folder)? {
+        match fs::create_dir(&folder) {
+            Ok(()) => {},
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {},
+            Err(e) => return Err(e),
+        }
+    }
+    let pins = pin_tree(&folder, true, false)?;
+    let path = folder.join("operation.lock");
+    let opts = |write: bool| {
+        let mut o=fs::OpenOptions::new();
+        o.read(true).write(write).share_mode(0).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+        o
+    };
+    let (mut file, created) = match opts(true).create_new(true).open(&path) {
+        Ok(f) => (f,true),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (opts(false).open(&path)?,false),
+        Err(e) => return Err(e),
+    };
+    verify_single_link_handle(&file)?;
+    private_directory(file.as_raw_handle().cast())?;
+    if created {
+        file.write_all(MANAGED_LOCK_BYTES)?;
+        file.sync_all()?;
+    } else {
+        if file.metadata()?.len() != MANAGED_LOCK_BYTES.len() as u64 {
+            return Err(err("Managed operation lock has unexpected content; retained"));
+        }
+        let mut bytes=Vec::new();
+        (&mut file).take((MANAGED_LOCK_BYTES.len()+1) as u64).read_to_end(&mut bytes)?;
+        if bytes != MANAGED_LOCK_BYTES {
+            return Err(err("Managed operation lock has unexpected content; retained"));
+        }
+    }
+    Ok(ManagedOperationLock { _file:file, _pins:pins })
 }
 fn local_parent(p: &Path) -> io::Result<()> {
     let _pins = pin_tree(p, true, false)?;
@@ -585,7 +641,7 @@ fn register(target: &Path, installed_bytes: u64) -> io::Result<()> {
         unsafe {
             RegCloseKey(h);
         }
-        return Err(err("FRACTURE v0.6.5-preview.2 is already registered"));
+        return Err(err("Managed FRACTURE Desktop is already registered"));
     }
     let write = |name: &str, value: &str| -> io::Result<()> {
         let n = wide(name);
@@ -627,7 +683,7 @@ fn register(target: &Path, installed_bytes: u64) -> io::Result<()> {
     };
     let result = (|| {
         write("DisplayName", DISPLAY_NAME)?;
-        write("DisplayVersion", VERSION)?;
+        write("DisplayVersion", core::MANAGED_INITIAL_VERSION)?;
         write("Publisher", "Odium")?;
         write("InstallLocation", &path)?;
         write("UninstallString", &cmd)?;
@@ -865,7 +921,7 @@ pub fn pick_folder(hwnd: HWND) -> Option<PathBuf> {
 pub fn check_destination(path: &Path) -> io::Result<()> {
     if def_registration()? {
         return Err(err(
-            "FRACTURE v0.6.5-preview.2 is already registered; remove it through Windows Apps first",
+            "Managed FRACTURE Desktop is already registered; remove it through Windows Apps first",
         ));
     }
     if pending_journal()?.is_some() {
@@ -1098,7 +1154,7 @@ fn write_log(lines: &[String]) -> Option<PathBuf> {
     let folder = known(&FOLDERID_LocalAppData).ok()?;
     let _pins = pin_tree(&folder, true, false).ok()?;
     let mut log = tempfile::Builder::new()
-        .prefix("FRACTURE-v065-preview2-setup-")
+        .prefix("FRACTURE-managed-v1-setup-")
         .suffix(".log")
         .tempfile_in(folder)
         .ok()?;
@@ -1114,10 +1170,11 @@ pub fn install(
 ) -> io::Result<Outcome> {
     // Integrity is checked before directory creation, log creation, or other writes.
     verify_payload()?;
+    let _managed_operation = managed_operation_lock()?;
     progress(12, "verified");
     if def_registration()? {
         return Err(err(
-            "FRACTURE v0.6.5-preview.2 is already registered. Uninstall it through Windows Apps first.",
+            "Managed FRACTURE Desktop is already registered. Uninstall it through Windows Apps first.",
         ));
     }
     current_destination(&o.target)?;
@@ -1150,6 +1207,7 @@ pub fn install(
     }
     progress(28, "staging");
     let language = o.lang.code().as_bytes();
+    let marker = core::managed_marker(APP_SHA, APP.len() as u64)?;
     let payloads = [
         ("FRACTURE.exe", APP),
         ("Uninstall.exe", uninstaller.as_slice()),
@@ -1158,10 +1216,11 @@ pub fn install(
         ("installed-language.txt", language),
         ("ClamAV-Download.ps1", CLAMAV_HELPER),
         ("CLAMAV-SETUP.md", CLAMAV_GUIDE),
+        ("managed-install-v1.json", marker.as_slice()),
     ];
     let manifest = Manifest {
         product: "FRACTURE".into(),
-        version: VERSION.into(),
+        version: core::MANAGED_INITIAL_VERSION.into(),
         lang: o.lang.code().into(),
         desktop: o.desktop,
         start: o.start,
@@ -1264,7 +1323,7 @@ pub fn install(
 
 pub fn validate_uninstall(path: &Path) -> io::Result<(Manifest, Vec<Owned>)> {
     if !path.to_str().is_some_and(core::valid_install_destination) {
-        return Err(err("Not a dedicated FRACTURE-v065-preview2 folder"));
+        return Err(err("Not a dedicated FRACTURE-managed-v1 folder"));
     }
     local_tree(path)?;
     let parent = path
@@ -1272,6 +1331,7 @@ pub fn validate_uninstall(path: &Path) -> io::Result<(Manifest, Vec<Owned>)> {
         .ok_or_else(|| err("Invalid installation directory"))?;
     let _parent_pins = pin_tree(parent, true, false)?;
     let _own_pins = pin_tree(path, true, false)?;
+    core::managed_stage_clear(path)?;
     if !canonical_local(path)?
         .to_str()
         .is_some_and(core::valid_install_destination)
@@ -1289,12 +1349,11 @@ pub fn validate_uninstall(path: &Path) -> io::Result<(Manifest, Vec<Owned>)> {
     let _registered_pins = pin_tree(registered_path, true, false)?;
     if canonical_local(registered_path)? != canonical_local(path)?
         || !expect_reg(THIS_KEY, "DisplayName", DISPLAY_NAME)
-        || !expect_reg(THIS_KEY, "DisplayVersion", VERSION)
         || !expect_reg(THIS_KEY, "Publisher", "Odium")
         || !expect_reg(THIS_KEY, "UninstallString", &command)
     {
         return Err(err(
-            "Not a registered FRACTURE v0.6.5-preview.2 installation",
+            "Not a registered managed FRACTURE Desktop installation",
         ));
     }
     let json = core::read_bounded(&path.join("installation.json"))?;
@@ -1303,10 +1362,12 @@ pub fn validate_uninstall(path: &Path) -> io::Result<(Manifest, Vec<Owned>)> {
         return Err(err("Invalid installation manifest"));
     }
     let self_hash = core::digest(&core::read_bounded(&std::env::current_exe()?)?);
+    let initial_marker = core::managed_marker(APP_SHA,APP.len() as u64)?;
     // Constant hashes require the original app, docs/license, selected language, and
     // the same setup executable as the registered uninstaller. No arbitrary names.
     for (name, expected) in [
         ("FRACTURE.exe", APP_SHA.to_string()),
+        (crate::signed_update::MARKER, core::digest(&initial_marker)),
         ("README.md", core::digest(README)),
         ("LICENSE", core::digest(LICENSE)),
         ("Uninstall.exe", self_hash),
@@ -1325,13 +1386,31 @@ pub fn validate_uninstall(path: &Path) -> io::Result<(Manifest, Vec<Owned>)> {
             return Err(err("Installed files differ from this release"));
         }
     }
-    let mut files = manifest.files.clone();
+    // The original receipt and all non-app files remain exact. Only a signed
+    // current envelope authorizes a replacement app hash; a mismatched registry
+    // version, absent or malformed envelope, or pending update leaves all files.
+    let display_version=reg(THIS_KEY,"DisplayVersion")?.ok_or_else(||err("Managed display version unavailable"))?;
+    let app=core::read_bounded(&path.join("FRACTURE.exe"))?;
+    let envelope_path=path.join(core::CURRENT_ENVELOPE);
+    let envelope=if core::path_absent(&envelope_path)? {
+        None
+    } else {
+        let m=core::safe_regular(&envelope_path)?;
+        if m.len()> (crate::signed_update::MAX_MANIFEST+68) as u64 {
+            return Err(err("Managed current record exceeds limit; retained"));
+        }
+        Some(core::read_bounded(&envelope_path)?)
+    };
+    let authority=core::managed_current_authority(APP_SHA,APP.len() as u64,&app,envelope.as_deref(),&display_version)?;
+    let mut files = manifest.files.iter().filter(|f| f.name!="FRACTURE.exe").cloned().collect::<Vec<_>>();
+    files.extend(authority);
     files.push(Owned::of("installation.json", &json));
     core::verify_set(path, &files)?;
     Ok((manifest, files))
 }
 pub fn uninstall_current(path: &Path) -> io::Result<()> {
     verify_payload()?;
+    let _managed_operation = managed_operation_lock()?;
     let exe = std::env::current_exe()?;
     if !eq(&exe, &path.join("Uninstall.exe")) {
         return Err(err("Run the installed FRACTURE uninstaller"));

@@ -17,6 +17,7 @@ fn main() -> Result<(),Box<dyn std::error::Error>> {
     assert_eq!(p.size(),1_266_108);
     assert!(c.available_portable(Installed::Version(updates::APP_VERSION)).is_none());
     assert!(c.available_portable(Installed::Unknown).is_none());
+    assert!(c.available_signed(Installed::Version(Version([0,6,4,3]))).is_none(), "unsigned staging-only release must not authorize managed installation");
     assert!(c.action(Installed::Version(Version([0,6,4,3])),Component::App,Some("CN=Example")).is_none());
     let mut bytes=Vec::new();
     File::open(&args[1])?.take(p.size()+1).read_to_end(&mut bytes)?;
@@ -25,6 +26,6 @@ fn main() -> Result<(),Box<dyn std::error::Error>> {
     let last=bytes.len()-1;bytes[last]^=1;
     assert!(p.verify(bytes.as_slice(),io::sink()).is_err());
     assert!(p.verify(&bytes[..bytes.len()-1],io::sink()).is_err());
-    println!("PASS: actual public release catalog replay; exact known Portable SHA/size validated; no current/unknown downgrade; modified/truncated bytes rejected; no network or archive execution.");
+    println!("PASS: actual public release catalog replay; exact known Portable SHA/size validated; no current/unknown downgrade; modified/truncated bytes rejected; no signed managed candidate for the older unsigned metadata; no network or archive execution.");
     Ok(())
 }

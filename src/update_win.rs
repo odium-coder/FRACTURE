@@ -139,3 +139,59 @@ pub fn stage(package:&updates::Portable)->Result<std::path::PathBuf,Error>{
  if result.is_err(){stage.cleanup().map_err(|_|Error::Local)?;}
  result
 }
+
+/// Fetch exactly one release asset selected by immutable canonical paths, into
+/// a caller's bounded verifier. No arbitrary URL from user inputs, no shell.
+pub(crate) fn signed_asset(
+ asset:&updates::SignedAssets,kind:u8,consume:impl FnOnce(&mut dyn std::io::Read)->Result<(),Error>
+)->Result<(),Error>{
+ use std::io::{self,Read};
+ let(path,size)=match kind{
+  0=>(asset.manifest_path(),asset.manifest_size()),
+  1=>(asset.signature_path(),64),
+  2=>(asset.app_path(),asset.app_size()),
+  _=>return Err(Error::Invalid)
+ };
+ fn header(req:&Handle,kind:u32)->Result<String,Error>{
+  let mut b=vec![0u16;16384];let mut len=(b.len()*2)as u32;
+  if unsafe{WinHttpQueryHeaders(req.0,kind,null(),b.as_mut_ptr().cast(),&mut len,null_mut())}==0||len%2!=0||len as usize>b.len()*2{return Err(Error::Invalid)}
+  String::from_utf16(&b[..len as usize/2]).map(|s|s.trim_end_matches('\0').to_owned()).map_err(|_|Error::Invalid)
+ }
+ fn get(s:&Handle,host:&str,path:&str)->Result<(Handle,Handle,u32),Error>{
+  let c=Handle::new(unsafe{WinHttpConnect(s.0,wide(host).as_ptr(),443,0)})?;
+  let q=Handle::new(unsafe{WinHttpOpenRequest(c.0,wide("GET").as_ptr(),wide(path).as_ptr(),null(),null(),null(),WINHTTP_FLAG_SECURE)})?;
+  q.set(WINHTTP_OPTION_DISABLE_FEATURE,WINHTTP_DISABLE_REDIRECTS|WINHTTP_DISABLE_COOKIES|WINHTTP_DISABLE_AUTHENTICATION|WINHTTP_DISABLE_KEEP_ALIVE)?;
+  q.set(WINHTTP_OPTION_REDIRECT_POLICY,WINHTTP_OPTION_REDIRECT_POLICY_NEVER)?;
+  q.set(WINHTTP_OPTION_AUTOLOGON_POLICY,WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH)?;
+  q.set(WINHTTP_OPTION_MAX_RESPONSE_HEADER_SIZE,32768)?;
+  let hdr=wide("Accept-Encoding: identity\r\n");
+  if unsafe{WinHttpSendRequest(q.0,hdr.as_ptr(),(hdr.len()-1)as u32,null(),0,0,0)}==0||unsafe{WinHttpReceiveResponse(q.0,null_mut())}==0{return Err(net_error())}
+  let mut n=0u32;let mut len=4;
+  if unsafe{WinHttpQueryHeaders(q.0,WINHTTP_QUERY_STATUS_CODE|WINHTTP_QUERY_FLAG_NUMBER,null(),(&mut n as *mut u32).cast(),&mut len,null_mut())}==0||len!=4{return Err(Error::Network)}
+  Ok((c,q,n))
+ }
+ struct Body<'a>{req:&'a Handle,deadline:Instant}
+ impl Read for Body<'_>{fn read(&mut self,b:&mut[u8])->io::Result<usize>{
+  let left=self.deadline.saturating_duration_since(Instant::now()).as_millis().min(5000)as u32;
+  if left==0{return Err(io::ErrorKind::TimedOut.into())}
+  self.req.set(WINHTTP_OPTION_RECEIVE_TIMEOUT,left).map_err(|_|io::Error::other("timeout"))?;
+  let mut n=0;let cap=b.len().min(65536);
+  if unsafe{WinHttpReadData(self.req.0,b.as_mut_ptr().cast(),cap as u32,&mut n)}==0||n as usize>cap{return Err(io::Error::last_os_error())}Ok(n as usize)
+ }}
+ let s=Handle::new(unsafe{WinHttpOpen(wide("FRACTURE-Signed-Update/1.0").as_ptr(),WINHTTP_ACCESS_TYPE_NO_PROXY,null(),null(),0)})?;
+ s.set(WINHTTP_OPTION_SECURE_PROTOCOLS,WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2|WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3)?;
+ s.set(WINHTTP_OPTION_CONNECT_RETRIES,1)?;s.set(WINHTTP_OPTION_TLS_PROTOCOL_INSECURE_FALLBACK,0)?;
+ if unsafe{WinHttpSetTimeouts(s.0,5000,5000,5000,5000)}==0{return Err(net_error())}
+ let deadline=Instant::now()+Duration::from_secs(180);
+ let(_c,q,status)=get(&s,"github.com",&path)?;
+ let cdn;
+ let req=if status==200{&q}else if status==302||status==307{
+  let loc=header(&q,WINHTTP_QUERY_LOCATION)?;
+  let p=updates::cdn_path(&loc)?;
+  cdn=get(&s,updates::CDN_HOST,p)?;
+  if cdn.2!=200{return Err(Error::Http(cdn.2))}&cdn.1
+ }else{return Err(Error::Http(status))};
+ updates::zip_http_response(200,&header(req,WINHTTP_QUERY_RAW_HEADERS_CRLF)?,size)?;
+ let mut body=Body{req,deadline};
+ consume(&mut body)
+}

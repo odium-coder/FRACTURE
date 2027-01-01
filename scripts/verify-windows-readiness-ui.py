@@ -37,7 +37,8 @@ fn ui_wiring_does_not_promote_benign_host_probe_to_guest_readiness(){
 with tempfile.TemporaryDirectory() as d:
     f=Path(d)/'readiness-ui.rs';f.write_text(code)
     out=Path(d)/'readiness-ui'
-    dirs={lib.parent,root/'target/debug/deps'}
+    dirs={lib.parent, lib.parent/'deps', root/'target/debug/deps'}
+    dirs.update((lib.parent/'build').glob('*/*/out'))
     dirs.update((root/'target/debug/build').glob('*/*/out'))
     args=[a for p in sorted(dirs) if p.is_dir() for a in ('-L',f'dependency={p}')]
     subprocess.run([os.getenv('RUSTC','rustc'),'--edition','2024','--test',str(f),

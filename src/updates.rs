@@ -37,7 +37,7 @@ struct Release{tag_name:String,html_url:String,draft:bool,prerelease:bool,assets
 #[derive(Deserialize)]
 struct Asset{name:String,browser_download_url:String,state:String,size:u64,#[serde(default)]digest:Option<String>}
 #[derive(Clone,Debug,Eq,PartialEq)]
-pub struct Found{pub tag:String,pub version:Version,pub preview:bool,pub size:Option<u64>,pub digest:Option<String>,pub portable:Option<Portable>}
+pub struct Found{pub tag:String,pub version:Version,pub preview:bool,pub size:Option<u64>,pub digest:Option<String>,pub portable:Option<Portable>,pub signed:Option<SignedAssets>}
 #[derive(Clone,Debug,Eq,PartialEq)]
 pub struct Catalog{pub latest:Option<Found>,pub stable:Option<Found>,pub count:usize}
 #[derive(Clone,Copy,Debug,Eq,PartialEq)]
@@ -82,9 +82,36 @@ pub fn parse(body:&[u8],component:Component)->Result<Catalog,Error>{
    portable=Some(p);
   }
  }
- let f=Found{tag:r.tag_name,version,preview:r.prerelease,size:candidate.as_ref().map(|x|x.0),digest:candidate.map(|x|x.1),portable};
+ let signed=if component==Component::App {signed_assets(&r.tag_name,version,&r.assets)?}else{None};
+ let f=Found{tag:r.tag_name,version,preview:r.prerelease,size:candidate.as_ref().map(|x|x.0),digest:candidate.map(|x|x.1),portable,signed};
  latest(&mut out.latest,&f)?; if !f.preview {latest(&mut out.stable,&f)?;}out.count+=1;
  }Ok(out)}
+/// Only exact canonical numeric release names may contain a transactional
+/// update. This metadata selects assets; trust comes solely from Ed25519.
+#[derive(Clone,Debug,Eq,PartialEq)]
+pub struct SignedAssets {version:Version,manifest_size:u64,app_size:u64}
+impl SignedAssets {
+ pub fn version(&self)->Version{self.version}
+ pub fn manifest_size(&self)->u64{self.manifest_size}
+ pub fn app_size(&self)->u64{self.app_size}
+ pub fn manifest_path(&self)->String{format!("/odium-coder/FRACTURE/releases/download/v{}/FRACTURE-v{}-Update.manifest",self.version,self.version)}
+ pub fn signature_path(&self)->String{format!("/odium-coder/FRACTURE/releases/download/v{}/FRACTURE-v{}-Update.sig",self.version,self.version)}
+ pub fn app_path(&self)->String{format!("/odium-coder/FRACTURE/releases/download/v{}/FRACTURE-v{}-App-x64.exe",self.version,self.version)}
+}
+fn signed_assets(tag:&str,v:Version,assets:&[Asset])->Result<Option<SignedAssets>,Error>{
+ if tag!=format!("v{v}"){return Ok(None)}
+ let names=[format!("FRACTURE-v{v}-Update.manifest"),format!("FRACTURE-v{v}-Update.sig"),format!("FRACTURE-v{v}-App-x64.exe")];
+ let mut sizes=[None;3];
+ for a in assets {
+  if let Some(i)=names.iter().position(|n|n==&a.name){
+   if sizes[i].is_some(){return Err(Error::Ambiguous)}
+   let ok=a.state=="uploaded"&&a.browser_download_url==format!("{REPO}/releases/download/{tag}/{}",a.name)&&match i{
+     0=>a.size>0&&a.size<=crate::signed_update::MAX_MANIFEST as u64,1=>a.size==64,_=>a.size>0&&a.size<=crate::signed_update::MAX_APP};
+   if !ok{return Err(Error::Invalid)}sizes[i]=Some(a.size);
+  }
+ }
+ match sizes{[Some(manifest_size),Some(64),Some(app_size)]=>Ok(Some(SignedAssets{version:v,manifest_size,app_size})),_=>Ok(None)}
+}
 /// Official GitHub asset bytes are advisory data. Even a matching GitHub
 /// SHA-256 is not Authenticode or a separate release signature; never execute,
 /// extract, overwrite a running binary, or auto-deploy this stage.
@@ -166,6 +193,10 @@ fn valid_publisher(s:&str)->bool{
 #[derive(Clone,Copy,Debug,Eq,PartialEq)]
 pub enum Installed{Version(Version),NotInstalled,Unknown}
 impl Catalog{
+ pub fn available_signed(&self,local:Installed)->Option<&SignedAssets>{
+  let f=self.latest.as_ref()?;let Installed::Version(v)=local else{return None};
+  if f.version<=v{return None}f.signed.as_ref()
+ }
  pub fn available_portable(&self,local:Installed)->Option<&Portable>{
   let f=self.latest.as_ref()?;
   let Installed::Version(v)=local else{return None};
@@ -186,12 +217,13 @@ impl Catalog{
  if let Some(f)=&self.latest{s+=&format!("{}: {}{}\n",t("Последний опубликованный выпуск","Latest published release"),f.tag,if f.preview{" (Preview)"}else{""});if let Installed::Version(v)=installed {if f.version<v{s+=t("Установленная версия новее; понижение запрещено.\n","The local version is newer; downgrades are blocked.\n")}else if f.version==v{s+=t("Числовые версии совпадают; замена не требуется.\n","Version numbers match; no replacement needed.\n")}}}
  else{s+=t("Для этого компонента нет опубликованных выпусков.\n","No published release for this component.\n")}
  if c==Component::App {
+  if let Some(a)=self.available_signed(installed){s+=&format!("{}: v{}.\n",t("Найден комплект для подписанного обновления; подпись проверяется до загрузки EXE","Signed-update asset set found; signature is verified before EXE download"),a.version());}
   if let Some(p)=self.available_portable(installed){s+=&format!("{}: {} ({} {}).\n",t("Доступен ZIP для явной загрузки","ZIP available for explicit download"),p.name(),p.size(),t("байт","bytes"));}
   s+=t("Проверка SHA-256 по GitHub подтверждает целостность загрузки, а не подпись издателя. ZIP сохраняется без распаковки и исполнения.\n","SHA-256 from GitHub verifies download integrity, not publisher signature. The ZIP is staged without extraction or execution.\n");
  }
  if let Some(stable)=&self.stable {s+=&format!("{}: {}\n",t("Стабильный выпуск","Stable release"),stable.tag);if let Some(size)=stable.size{s+=&format!("MSIX: {size} {}.\n",t("байт","bytes"))}else{s+=t("Пакета MSIX в этом выпуске нет.\n","This release contains no MSIX package.\n")}}
  else{s+=t("Стабильного пакета для установки нет.\n","There is no stable package to install.\n")}
- if publisher().is_none(){s+=t("Каналу пока не назначен доверенный издатель MSIX. Установка отключена.\n","No trusted MSIX publisher is provisioned for this channel yet. Installation is disabled.\n")}
+ if publisher().is_none(){s+=t("Каналу MSIX не назначен издатель. Установка MSIX отключена; отдельно проверяются подписанные управляемые обновления.\n","No MSIX publisher is provisioned. MSIX installation is disabled; managed signed updates have a separate verification path.\n")}
  if publisher().is_some(){s+=t("Установка пакетов в этом Preview отключена до проверки механизма развёртывания на Windows.\n","Package installation is disabled in this Preview until native Windows deployment is verified.\n")}
  if c==Component::Desktop{s+=t("Встроенное демо Mini OS не является установленным Desktop.\n","The built-in Mini OS demo is not an installed Desktop.\n")}
  s+=t("Проверка читает только метаданные. Файлы не отправлены, программы не загружены и не запущены.","Checking reads metadata only. No file was sent and no program was downloaded or executed.");s
@@ -294,5 +326,51 @@ mod portable_tests{
  #[test]fn startup_preference_separate_and_affirmative_only(){
   assert_eq!(parse_update_consent(UPDATE_CONSENT_ON),Some(true));assert_eq!(parse_update_consent(UPDATE_CONSENT_OFF),Some(false));
   for bad in [b"".as_slice(),b"allow",crate::av::AUTO_CONSENT_ON,b"startup-update-v1=allow",b"startup-update-v1=allow\nextra"]{assert_eq!(parse_update_consent(bad),None)}
+ }
+}
+
+
+#[cfg(test)]
+mod signed_asset_tests {
+ use super::*;use serde_json::json;
+ #[test]fn canonical_complete_set_only_advertises_candidate(){
+  let v="0.6.5.3";let tag=format!("v{v}");let mk=|suffix:&str,size:u64|{let name=format!("FRACTURE-{tag}-{suffix}");json!({"name":name,"size":size,"state":"uploaded","browser_download_url":format!("{REPO}/releases/download/{tag}/{name}")})};
+  let mut r=json!({"tag_name":tag,"html_url":format!("{REPO}/releases/tag/{tag}"),"draft":false,"prerelease":true,"assets":[mk("Update.manifest",150),mk("Update.sig",64),mk("App-x64.exe",1024)]});
+  let check=|r:&serde_json::Value|parse(&serde_json::to_vec(&[r]).unwrap(),Component::App);
+  let current=Installed::Version(APP_VERSION);
+  let c=check(&r).unwrap();let a=c.available_signed(current).unwrap();assert_eq!(a.version(),Version([0,6,5,3]));
+  assert!(c.available_signed(Installed::Version(Version([0,6,5,3]))).is_none());
+  assert!(c.action(current,Component::App,None).is_none(),"metadata cannot deploy");
+  r["assets"][1]["size"]=json!(63);assert!(check(&r).is_err());r["assets"][1]["size"]=json!(64);
+  r["assets"][0]["browser_download_url"]=json!("https://evil.invalid/update.manifest");assert!(check(&r).is_err());
+  r["assets"].as_array_mut().unwrap().clear();assert!(check(&r).unwrap().available_signed(current).is_none());
+ }
+}
+
+pub const HOURLY_CHECK_SECS:u64=3600;
+/// New unset preference enables only metadata checks. Malformed/inaccessible
+/// settings and an explicit earlier denial fail closed.
+pub fn hourly_enabled(persisted:Result<Option<bool>,impl std::fmt::Debug>)->bool {
+    matches!(persisted,Ok(None)|Ok(Some(true)))
+}
+#[derive(Clone,Copy,Debug)]
+pub struct HourlyChecks{next:u64}
+impl HourlyChecks{
+    pub fn new(open_secs:u64,update_health:bool)->Self{Self{next:open_secs.saturating_add(if update_health{HOURLY_CHECK_SECS}else{0})}}
+    pub fn due(&self,now:u64,enabled:bool,busy:bool)->bool{enabled&&!busy&&now>=self.next}
+    pub fn checked(&mut self,now:u64){self.next=now.saturating_add(HOURLY_CHECK_SECS)}
+    pub fn enabled_now(&mut self,now:u64){self.next=now}
+}
+#[cfg(test)]
+mod hourly_tests{
+ use super::*;
+ #[test]fn unset_on_explicit_off_invalid_off_first_and_every_hour_no_overlap(){
+  assert!(hourly_enabled(Ok::<_,()>(None)));assert!(hourly_enabled(Ok::<_,()>(Some(true))));
+  assert!(!hourly_enabled(Ok::<_,()>(Some(false))));assert!(!hourly_enabled(Err::<Option<bool>,_>("bad record")));
+  let mut c=HourlyChecks::new(0,false);assert!(c.due(0,true,false));assert!(!c.due(0,false,false));assert!(!c.due(0,true,true));
+  c.checked(0);assert!(!c.due(3599,true,false));assert!(c.due(3600,true,false));assert!(!c.due(3600,true,true));
+  c.checked(3605);assert!(!c.due(7200,true,false));assert!(c.due(7205,true,false));
+  c.enabled_now(7201);assert!(c.due(7201,true,false));
+  assert!(!HourlyChecks::new(0,true).due(0,true,false));
  }
 }

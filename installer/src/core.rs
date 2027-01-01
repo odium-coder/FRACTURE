@@ -8,12 +8,12 @@ use std::{
     path::{Path, PathBuf},
 };
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-pub const INSTALL_FOLDER: &str = "FRACTURE-v065-preview2";
-pub const DISPLAY_NAME: &str = concat!("FRACTURE v",env!("CARGO_PKG_VERSION"));
-pub const SHORTCUT: &str = concat!("FRACTURE v",env!("CARGO_PKG_VERSION"),".lnk");
-pub const RECOVERY_LOG: &str = "FRACTURE-v065-preview2-recovery.log";
-pub const THIS_KEY: &str =
-    r"Software\Microsoft\Windows\CurrentVersion\Uninstall\OdiumFRACTURE-v065-preview2";
+pub const INSTALL_FOLDER: &str = crate::signed_update::STABLE_LEAF;
+pub const DISPLAY_NAME: &str = "FRACTURE Desktop";
+pub const MANAGED_INITIAL_VERSION: &str = "0.6.5.2";
+pub const SHORTCUT: &str = "FRACTURE Desktop.lnk";
+pub const RECOVERY_LOG: &str = "FRACTURE-managed-v1-recovery.log";
+pub const THIS_KEY: &str = crate::signed_update::STABLE_KEY;
 pub const SERIES062_KEY: &str =
     r"Software\Microsoft\Windows\CurrentVersion\Uninstall\OdiumFRACTURE-v062";
 pub const SERIES061_KEY: &str =
@@ -39,7 +39,7 @@ pub const SERIES04_KEY: &str =
 pub const SERIES03_KEY: &str =
     r"Software\Microsoft\Windows\CurrentVersion\Uninstall\OdiumFRACTURE-v03";
 pub const LEGACY_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\OdiumFRACTURE";
-const PRODUCT_FOLDERS: [&str; 19] = [
+const PRODUCT_FOLDERS: [&str; 20] = [
     "FRACTURE",
     "FRACTURE-v03",
     "FRACTURE-v04",
@@ -57,6 +57,7 @@ const PRODUCT_FOLDERS: [&str; 19] = [
     "FRACTURE-v063-ui-preview3",
     "FRACTURE-v065-preview1",
     "FRACTURE-v065-preview2",
+    "FRACTURE-managed-v1",
     "FRACTURE-v02",
     "FRACTURE-v01",
 ];
@@ -65,7 +66,7 @@ pub fn is_product_folder(s: &str) -> bool {
 }
 fn protected_product_ancestor(s:&str)->bool {
     let folded = s.to_ascii_lowercase();
-    is_product_folder(s) || folded.starts_with("fracture-v") || folded.starts_with("odiumfileguard")
+    is_product_folder(s) || folded.starts_with("fracture-v") || folded.starts_with("fracture-managed-") || folded.starts_with("odiumfileguard")
 }
 pub fn version_matches_key(key: &str, version: &str) -> bool {
     match key {
@@ -82,7 +83,7 @@ pub fn version_matches_key(key: &str, version: &str) -> bool {
         SERIES060_KEY => version == "0.6.0",
         SERIES061_KEY => version == "0.6.1",
         SERIES062_KEY => version == "0.6.2",
-        THIS_KEY => version == VERSION,
+        THIS_KEY => version == MANAGED_INITIAL_VERSION,
         _ => false,
     }
 }
@@ -172,8 +173,8 @@ pub fn prior_version_label<'a>(key: &str, version: &'a str) -> &'a str {
         _ => "?",
     }
 }
-pub const MAX_BLOB: u64 = 32 * 1024 * 1024;
-pub const OWNED_NAMES: [&str; 8] = [
+pub const MAX_BLOB: u64 = crate::signed_update::MAX_APP;
+pub const INITIAL_NAMES: [&str; 9] = [
     "FRACTURE.exe",
     "Uninstall.exe",
     "README.md",
@@ -181,8 +182,12 @@ pub const OWNED_NAMES: [&str; 8] = [
     "installed-language.txt",
     "ClamAV-Download.ps1",
     "CLAMAV-SETUP.md",
+    "managed-install-v1.json",
     "installation.json",
 ];
+pub const CURRENT_ENVELOPE: &str = crate::signed_update::CURRENT_RECORD;
+const UPDATE_NAMES: [&str; 1] = [CURRENT_ENVELOPE];
+fn is_owned_name(s: &str) -> bool { INITIAL_NAMES.contains(&s) || UPDATE_NAMES.contains(&s) }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lang {
     Ru,
@@ -265,6 +270,54 @@ pub fn valid_local_path(s: &str) -> bool {
         }
     }
     true
+}
+/// Exact immutable installer provenance, not a user-configurable update path.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ManagedMarker {
+    pub schema: u32,
+    pub product: String,
+    pub initial_version: String,
+    pub initial_sha256: String,
+    pub initial_size: u64,
+}
+pub fn managed_marker(app_hash: &str, app_size: u64) -> io::Result<Vec<u8>> {
+    if !is_hash(app_hash) || app_hash.bytes().any(|b| b.is_ascii_uppercase()) || !(1..=MAX_BLOB).contains(&app_size) {
+        return Err(invalid("Invalid managed initial payload"));
+    }
+    serde_json::to_vec(&ManagedMarker {
+        schema: 1, product: INSTALL_FOLDER.into(), initial_version: MANAGED_INITIAL_VERSION.into(),
+        initial_sha256: app_hash.into(), initial_size: app_size,
+    }).map_err(io::Error::other)
+}
+
+/// Decide which exact program bytes a managed uninstall may remove. The
+/// installer receipt remains immutable; an update may supersede only the app
+/// hash, and only with the pinned Ed25519 authority plus exact size/digest.
+pub fn managed_current_authority(
+    initial_sha: &str, initial_size: u64,
+    installed_app: &[u8], envelope: Option<&[u8]>, display_version: &str,
+) -> io::Result<Vec<Owned>> {
+    use crate::signed_update::{ManagedMarker, ReleaseVersion, SignedRelease};
+    let marker_bytes=managed_marker(initial_sha,initial_size)?;
+    let marker=ManagedMarker::parse(&marker_bytes).map_err(io::Error::other)?;
+    let app=Owned::of("FRACTURE.exe",installed_app);
+    if let Some(bytes)=envelope {
+        let signed=SignedRelease::from_envelope(bytes).map_err(io::Error::other)?;
+        let initial=ReleaseVersion::parse(MANAGED_INITIAL_VERSION).ok_or_else(||invalid("Unsupported managed initial version"))?;
+        signed.require_newer(initial,initial).map_err(io::Error::other)?;
+        if signed.version_text()!=display_version {
+            return Err(invalid("Signed current version and registration differ"));
+        }
+        signed.verify_payload(installed_app).map_err(io::Error::other)?;
+        Ok(vec![app,Owned::of(CURRENT_ENVELOPE,bytes)])
+    } else {
+        if display_version!=MANAGED_INITIAL_VERSION {
+            return Err(invalid("Managed version changed without signed evidence"));
+        }
+        marker.verify_initial(installed_app).map_err(io::Error::other)?;
+        Ok(vec![app])
+    }
 }
 /// All recognized dedicated folders; old-folder verification has additional version constraints.
 pub fn valid_destination(s: &str) -> bool {
@@ -481,7 +534,7 @@ impl Owned {
         }
     }
     pub fn verify(&self, root: &Path) -> io::Result<()> {
-        if !OWNED_NAMES.contains(&self.name.as_str()) || !is_hash(&self.sha256) {
+        if !is_owned_name(&self.name) || !is_hash(&self.sha256) {
             return Err(invalid("Not an owned application file"));
         }
         if digest(&read_bounded(&root.join(&self.name))?) != self.sha256 {
@@ -494,7 +547,7 @@ impl Owned {
 }
 pub fn verify_set(root: &Path, set: &[Owned]) -> io::Result<()> {
     let mut names = std::collections::BTreeSet::new();
-    if set.is_empty() || set.len() > OWNED_NAMES.len() {
+    if set.is_empty() || set.len() > INITIAL_NAMES.len() + UPDATE_NAMES.len() {
         return Err(invalid("Invalid application manifest"));
     }
     for f in set {
@@ -586,13 +639,13 @@ pub fn verified_prior_manifest(
     ))
 }
 pub fn expected_manifest_shape(m: &Manifest) -> bool {
-    expected_manifest_version_shape(m, VERSION)
+    expected_manifest_version_shape(m, MANAGED_INITIAL_VERSION)
 }
 pub fn expected_manifest_version_shape(m: &Manifest, version: &str) -> bool {
     if m.product != "FRACTURE"
         || m.version != version
         || !matches!(m.lang.as_str(), "ru" | "en")
-        || m.files.len() != OWNED_NAMES.len() - 1
+        || m.files.len() != INITIAL_NAMES.len() - 1
     {
         return false;
     }
@@ -602,7 +655,7 @@ pub fn expected_manifest_version_shape(m: &Manifest, version: &str) -> bool {
         .map(|f| f.name.as_str())
         .collect::<std::collections::BTreeSet<_>>();
     names
-        == OWNED_NAMES[..OWNED_NAMES.len() - 1]
+        == INITIAL_NAMES[..INITIAL_NAMES.len() - 1]
             .iter()
             .copied()
             .collect()
@@ -622,6 +675,14 @@ pub fn path_absent(p: &Path) -> io::Result<bool> {
         Err(e) => Err(e),
         Ok(_) => Ok(false),
     }
+}
+/// Any existing/inaccessible managed update stage blocks uninstall. A stage
+/// containing even a benign or unrecognized file must never be removed here.
+pub fn managed_stage_clear(path: &Path) -> io::Result<()> {
+    if !path_absent(&path.join(crate::signed_update::STAGE_DIR))? {
+        return Err(invalid("Managed update recovery is pending; no files were removed"));
+    }
+    Ok(())
 }
 pub fn destination_empty(p: &Path) -> io::Result<()> {
     if path_absent(p)? {
@@ -657,7 +718,7 @@ pub fn commit_files(target: &Path, files: &[(&str, &[u8], &str)]) -> io::Result<
     let mut names = std::collections::BTreeSet::new();
     let mut expected = Vec::new();
     for (name, bytes, sha) in files {
-        if !OWNED_NAMES.contains(name)
+        if !INITIAL_NAMES.contains(name)
             || !names.insert(*name)
             || digest(bytes) != *sha
             || bytes.len() as u64 > MAX_BLOB
@@ -669,13 +730,13 @@ pub fn commit_files(target: &Path, files: &[(&str, &[u8], &str)]) -> io::Result<
             sha256: (*sha).into(),
         });
     }
-    if names.len() != OWNED_NAMES.len() {
+    if names.len() != INITIAL_NAMES.len() {
         return Err(invalid("Incomplete application bundle"));
     }
     destination_empty(target)?;
     // The random staging folder is private to this transaction; no host or guest shares.
     let stage = tempfile::Builder::new()
-        .prefix(".fracture-v0625-new-")
+        .prefix(".fracture-managed-v1-new-")
         .tempdir_in(parent)?
         .keep();
     // No TempDir destructor: even a fresh staging folder is never
@@ -715,7 +776,7 @@ impl Removal {
             .parent()
             .ok_or_else(|| invalid("Missing application parent"))?;
         let backup = tempfile::Builder::new()
-            .prefix(".fracture-v0625-old-")
+            .prefix(".fracture-managed-v1-old-")
             .tempdir_in(parent)?
             .keep();
         let mut op = Self {
@@ -816,11 +877,11 @@ mod tests {
     fn manifest_requires_exact_owned_names() {
         let mut m = Manifest {
             product: "FRACTURE".into(),
-            version: VERSION.into(),
+            version: MANAGED_INITIAL_VERSION.into(),
             lang: Lang::Ru.code().into(),
             desktop: true,
             start: false,
-            files: OWNED_NAMES[..OWNED_NAMES.len() - 1]
+            files: INITIAL_NAMES[..INITIAL_NAMES.len() - 1]
                 .iter()
                 .map(|n| Owned::of(n, b"fixture"))
                 .collect(),
@@ -883,15 +944,15 @@ mod tests {
     }
     #[test]
     fn uninstall_command_is_exact_and_version_scoped() {
-        let selected = r"D:\My Apps\fracture-V065-preview2";
+        let selected = r"D:\My Apps\fracture-MANAGED-v1";
         assert_eq!(
             uninstall_command(selected).unwrap(),
-            r#""D:\My Apps\fracture-V065-preview2\Uninstall.exe" --uninstall"#
+            r#""D:\My Apps\fracture-MANAGED-v1\Uninstall.exe" --uninstall"#
         );
         assert!(uninstall_command(r"D:\Apps\FRACTURE-v061").is_none());
         assert!(uninstall_command(r"D:\Apps\FRACTURE-v060").is_none());
-        assert!(uninstall_command(r"D:\Apps\FRACTURE-v060\FRACTURE-v065-preview2").is_none());
-        assert!(uninstall_command(r#"D:\bad"token\FRACTURE-v065-preview2"#).is_none());
+        assert!(uninstall_command(r"D:\Apps\FRACTURE-v060\FRACTURE-managed-v1").is_none());
+        assert!(uninstall_command(r#"D:\bad"token\FRACTURE-managed-v1"#).is_none());
     }
 
     #[test]
@@ -900,8 +961,8 @@ mod tests {
         assert!(is_product_folder("FRACTURE-v0625"));
         assert!(!valid_install_destination(old));
         assert!(uninstall_command(old).is_none());
-        assert!(!valid_install_destination(r"D:\Apps\FRACTURE-v0625\FRACTURE-v065-preview2"));
-        assert!(!valid_install_destination(r"D:\Apps\FRACTURE-v063-update-preview2\FRACTURE-v065-preview2"));
+        assert!(!valid_install_destination(r"D:\Apps\FRACTURE-v0625\FRACTURE-managed-v1"));
+        assert!(!valid_install_destination(r"D:\Apps\FRACTURE-v063-update-preview2\FRACTURE-managed-v1"));
         let previous=r"Software\Microsoft\Windows\CurrentVersion\Uninstall\OdiumFRACTURE-v0625";
         assert_ne!(THIS_KEY,previous);
         assert!(!previous_release_supported(previous,"0.6.2.5 BugFix"));
@@ -909,12 +970,12 @@ mod tests {
     }
     #[test]
     fn preview_setup_never_targets_shared_roots_or_preview_data() {
-        assert!(valid_install_destination(r"C:\Users\A\AppData\Local\Programs\FRACTURE-v065-preview2"));
+        assert!(valid_install_destination(r"C:\Users\A\AppData\Local\Programs\FRACTURE-managed-v1"));
         for path in [
-            r"C:\Users\A\AppData\Local\FRACTURE\Systems\FRACTURE-v065-preview2",
-            r"C:\Users\A\AppData\Local\OdiumFileGuard-desktop-preview-1\FRACTURE-v065-preview2",
-            r"D:\Apps\FRACTURE-v063-ui-preview3\FRACTURE-v065-preview2",
-            r"D:\Apps\FraCture-v064-desktop-preview2\FRACTURE-v065-preview2",
+            r"C:\Users\A\AppData\Local\FRACTURE\Systems\FRACTURE-managed-v1",
+            r"C:\Users\A\AppData\Local\OdiumFileGuard-desktop-preview-1\FRACTURE-managed-v1",
+            r"D:\Apps\FRACTURE-v063-ui-preview3\FRACTURE-managed-v1",
+            r"D:\Apps\FraCture-v064-desktop-preview2\FRACTURE-managed-v1",
         ] {
             assert!(!valid_install_destination(path), "{path}");
         }
@@ -937,16 +998,79 @@ mod tests {
         assert!(uninstall_command(prior).is_none());
         assert!(!eligible_previous_cleanup_destination(prior, prior_key));
         assert!(prior_uninstall_command(prior_key, "0.6.5-preview.1", prior).is_none());
-        assert!(!valid_install_destination(r"D:\Apps\FRACTURE-v065-preview1\FRACTURE-v065-preview2"));
+        assert!(!valid_install_destination(r"D:\Apps\FRACTURE-v065-preview1\FRACTURE-managed-v1"));
         assert!(!eligible_previous_cleanup_destination(r"D:\Apps\FRACTURE-v065-preview1\FRACTURE-v062", SERIES062_KEY));
+    }
+    #[test]
+    fn separate_managed_install_preserves_both_previews() {
+        for old in ["FRACTURE-v065-preview1", "FRACTURE-v065-preview2"] {
+            let prior = format!(r"C:\Users\A\AppData\Local\Programs\{old}");
+            let key = format!(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Odium{old}");
+            assert!(is_product_folder(old));
+            assert_ne!(THIS_KEY,key);
+            assert!(!PREVIOUS_KEYS.contains(&key.as_str()));
+            assert!(!valid_install_destination(&prior));
+            assert!(uninstall_command(&prior).is_none());
+            assert!(!eligible_previous_cleanup_destination(&prior,&key));
+            assert!(!valid_install_destination(&format!(r"{prior}\{INSTALL_FOLDER}")));
+        }
+    }
+    #[test]
+    fn initial_marker_exact_and_only_lowercase_hash() {
+        let h="a".repeat(64);
+        let raw=managed_marker(&h,73).unwrap();
+        assert_eq!(String::from_utf8(raw.clone()).unwrap(), format!(r#"{{"schema":1,"product":"FRACTURE-managed-v1","initial_version":"0.6.5.2","initial_sha256":"{h}","initial_size":73}}"#));
+        assert!(managed_marker(&h.to_uppercase(),73).is_err());
+        assert!(managed_marker(&h,0).is_err());
+        assert!(managed_marker(&h,MAX_BLOB+1).is_err());
+        assert!(!INITIAL_NAMES.contains(&CURRENT_ENVELOPE));
+        assert!(is_owned_name(CURRENT_ENVELOPE));
+        assert!(!is_owned_name("update-current.manifest"));
+        assert!(!is_owned_name("update-current.sig"));
+        assert!(!is_owned_name("foreign.txt"));
+    }
+    #[test]
+    fn managed_uninstall_app_authority_fail_closed() {
+        let original=b"initial benign fixture";
+        let sha=digest(original);
+        let size=original.len() as u64;
+        assert_eq!(managed_current_authority(&sha,size,original,None,MANAGED_INITIAL_VERSION).unwrap(),vec![Owned::of("FRACTURE.exe",original)]);
+        assert!(managed_current_authority(&sha,size,b"changed",None,MANAGED_INITIAL_VERSION).is_err());
+        assert!(managed_current_authority(&sha,size,original,None,"0.6.5.3").is_err());
+        assert!(managed_current_authority(&sha,size,original,Some(b"forged"),MANAGED_INITIAL_VERSION).is_err());
+        assert!(managed_current_authority(&sha,size,original,Some(&[]),"0.6.5.3").is_err());
+        assert!(managed_current_authority(&sha,size+1,original,None,MANAGED_INITIAL_VERSION).is_err());
+    }
+    #[test]
+    fn managed_pending_stage_and_foreign_files_are_preserved() {
+        let parent=tempfile::tempdir().unwrap();
+        let root=parent.path().join(INSTALL_FOLDER);
+        fs::create_dir(&root).unwrap();
+        let stage=root.join(crate::signed_update::STAGE_DIR);
+        assert!(managed_stage_clear(&root).is_ok());
+        fs::create_dir(&stage).unwrap();
+        write_new(&stage.join(crate::signed_update::STAGE_JOURNAL),b"interrupted fixture").unwrap();
+        assert!(managed_stage_clear(&root).is_err());
+        assert_eq!(fs::read(stage.join(crate::signed_update::STAGE_JOURNAL)).unwrap(),b"interrupted fixture");
+        // Separate legitimate removal fixture: exact app only, no foreign data.
+        let clean=parent.path().join("safe-fixture");
+        fs::create_dir(&clean).unwrap();
+        let bytes=b"benign owned app fixture";
+        write_new(&clean.join("FRACTURE.exe"),bytes).unwrap();
+        write_new(&clean.join("foreign.txt"),b"user content").unwrap();
+        let owned=managed_current_authority(&digest(bytes),bytes.len() as u64,bytes,None,MANAGED_INITIAL_VERSION).unwrap();
+        Removal::begin(&clean,&owned).unwrap().finish().unwrap();
+        assert!(path_absent(&clean.join("FRACTURE.exe")).unwrap());
+        assert_eq!(fs::read(clean.join("foreign.txt")).unwrap(),b"user content");
+        assert!(clean.is_dir());
     }
     #[test]
     fn release_identities_are_disjoint() {
         assert_eq!(VERSION, "0.6.5-preview.2");
-        assert_eq!(DISPLAY_NAME, "FRACTURE v0.6.5-preview.2");
-        assert_eq!(INSTALL_FOLDER, "FRACTURE-v065-preview2");
-        assert_eq!(SHORTCUT, "FRACTURE v0.6.5-preview.2.lnk");
-        assert_eq!(RECOVERY_LOG, "FRACTURE-v065-preview2-recovery.log");
+        assert_eq!(DISPLAY_NAME, "FRACTURE Desktop");
+        assert_eq!(INSTALL_FOLDER, "FRACTURE-managed-v1");
+        assert_eq!(SHORTCUT, "FRACTURE Desktop.lnk");
+        assert_eq!(RECOVERY_LOG, "FRACTURE-managed-v1-recovery.log");
         for old in [
             LEGACY_KEY,
             SERIES03_KEY,
@@ -988,7 +1112,7 @@ mod tests {
         assert!(!version_matches_key(SERIES051_KEY, VERSION));
         assert!(!version_matches_key(SERIES04_KEY, VERSION));
         assert!(!version_matches_key(SERIES05_KEY, VERSION));
-        assert!(version_matches_key(THIS_KEY, VERSION));
+        assert!(version_matches_key(THIS_KEY, MANAGED_INITIAL_VERSION));
         assert!(!version_matches_key(THIS_KEY, "0.4.0"));
         assert!(!version_matches_key(THIS_KEY, "0.5.0"));
         assert!(!version_matches_key(THIS_KEY, "0.5.1"));
@@ -1019,8 +1143,8 @@ mod tests {
     #[test]
     fn ui_preview_is_not_old_folder_or_descendant() {
         for s in [
-            r"C:\Users\A\AppData\Local\Programs\FRACTURE-v065-preview2",
-            r"D:\Личные\fracture-V065-preview2",
+            r"C:\Users\A\AppData\Local\Programs\FRACTURE-managed-v1",
+            r"D:\Личные\fracture-MANAGED-v1",
         ] {
             assert!(valid_install_destination(s), "{s}");
         }
@@ -1038,21 +1162,21 @@ mod tests {
             r"D:\Apps\FRACTURE-v060",
             r"D:\Apps\FRACTURE-v061",
             r"D:\Apps\FRACTURE-v062",
-            r"D:\Apps\FRACTURE-v062\FRACTURE-v065-preview2",
-            r"D:\Apps\FRACTURE-v061\FRACTURE-v065-preview2",
-            r"D:\Apps\FRACTURE-v060\FRACTURE-v065-preview2",
-            r"D:\Apps\FRACTURE-v056\FRACTURE-v065-preview2",
-            r"D:\Apps\FRACTURE-v055\FRACTURE-v065-preview2",
-            r"D:\Apps\FRACTURE-v04\FRACTURE-v065-preview2",
-            r"D:\Apps\FRACTURE-v05\FRACTURE-v065-preview2",
-            r"D:\Apps\FRACTURE-v051\FRACTURE-v065-preview2",
-            r"D:\Apps\FRACTURE-v052\FRACTURE-v065-preview2",
-            r"D:\Apps\FRACTURE-v053\FRACTURE-v065-preview2",
-            r"D:\Apps\FRACTURE-v054\FRACTURE-v065-preview2",
-            r"D:\Apps\FRACTU~1\FRACTURE-v065-preview2",
-            r"D:\Apps\fracture\nested\FRACTURE-v065-preview2",
-            r"D:\FRACTURE-v065-preview2\FRACTURE-v065-preview2",
-            r"D:\FRACTURE-v01\FRACTURE-v065-preview2",
+            r"D:\Apps\FRACTURE-v062\FRACTURE-managed-v1",
+            r"D:\Apps\FRACTURE-v061\FRACTURE-managed-v1",
+            r"D:\Apps\FRACTURE-v060\FRACTURE-managed-v1",
+            r"D:\Apps\FRACTURE-v056\FRACTURE-managed-v1",
+            r"D:\Apps\FRACTURE-v055\FRACTURE-managed-v1",
+            r"D:\Apps\FRACTURE-v04\FRACTURE-managed-v1",
+            r"D:\Apps\FRACTURE-v05\FRACTURE-managed-v1",
+            r"D:\Apps\FRACTURE-v051\FRACTURE-managed-v1",
+            r"D:\Apps\FRACTURE-v052\FRACTURE-managed-v1",
+            r"D:\Apps\FRACTURE-v053\FRACTURE-managed-v1",
+            r"D:\Apps\FRACTURE-v054\FRACTURE-managed-v1",
+            r"D:\Apps\FRACTU~1\FRACTURE-managed-v1",
+            r"D:\Apps\fracture\nested\FRACTURE-managed-v1",
+            r"D:\FRACTURE-managed-v1\FRACTURE-managed-v1",
+            r"D:\FRACTURE-v01\FRACTURE-managed-v1",
         ] {
             assert!(!valid_install_destination(s), "{s}");
         }
@@ -1065,7 +1189,7 @@ mod tests {
             SERIES05_KEY
         ));
         assert!(!valid_previous_destination(
-            r"D:\Apps\FRACTURE-v065-preview2",
+            r"D:\Apps\FRACTURE-managed-v1",
             SERIES05_KEY
         ));
         assert!(valid_previous_destination(
@@ -1073,7 +1197,7 @@ mod tests {
             SERIES051_KEY
         ));
         assert!(!valid_previous_destination(
-            r"D:\Apps\FRACTURE-v065-preview2",
+            r"D:\Apps\FRACTURE-managed-v1",
             SERIES051_KEY
         ));
         assert!(valid_previous_destination(
@@ -1081,7 +1205,7 @@ mod tests {
             SERIES052_KEY
         ));
         assert!(!valid_previous_destination(
-            r"D:\Apps\FRACTURE-v065-preview2",
+            r"D:\Apps\FRACTURE-managed-v1",
             SERIES052_KEY
         ));
         assert!(valid_previous_destination(
@@ -1089,7 +1213,7 @@ mod tests {
             SERIES053_KEY
         ));
         assert!(!valid_previous_destination(
-            r"D:\Apps\FRACTURE-v065-preview2",
+            r"D:\Apps\FRACTURE-managed-v1",
             SERIES053_KEY
         ));
         assert!(valid_previous_destination(
@@ -1097,7 +1221,7 @@ mod tests {
             SERIES054_KEY
         ));
         assert!(!valid_previous_destination(
-            r"D:\Apps\FRACTURE-v065-preview2",
+            r"D:\Apps\FRACTURE-managed-v1",
             SERIES054_KEY
         ));
         assert!(valid_previous_destination(
@@ -1105,7 +1229,7 @@ mod tests {
             SERIES055_KEY
         ));
         assert!(!valid_previous_destination(
-            r"D:\Apps\FRACTURE-v065-preview2",
+            r"D:\Apps\FRACTURE-managed-v1",
             SERIES055_KEY
         ));
         assert!(valid_previous_destination(
@@ -1113,7 +1237,7 @@ mod tests {
             SERIES056_KEY
         ));
         assert!(!valid_previous_destination(
-            r"D:\Apps\FRACTURE-v065-preview2",
+            r"D:\Apps\FRACTURE-managed-v1",
             SERIES056_KEY
         ));
         assert!(valid_previous_destination(
@@ -1121,7 +1245,7 @@ mod tests {
             SERIES060_KEY
         ));
         assert!(!valid_previous_destination(
-            r"D:\Apps\FRACTURE-v065-preview2",
+            r"D:\Apps\FRACTURE-managed-v1",
             SERIES060_KEY
         ));
         assert!(valid_previous_destination(
@@ -1129,7 +1253,7 @@ mod tests {
             SERIES061_KEY
         ));
         assert!(!valid_previous_destination(
-            r"D:\Apps\FRACTURE-v065-preview2",
+            r"D:\Apps\FRACTURE-managed-v1",
             SERIES061_KEY
         ));
         assert!(!valid_previous_destination(
@@ -1145,16 +1269,16 @@ mod tests {
             THIS_KEY
         ));
         assert!(!valid_previous_destination(
-            r"D:\Apps\FRACTURE-v065-preview2\FRACTURE-v03",
+            r"D:\Apps\FRACTURE-managed-v1\FRACTURE-v03",
             SERIES03_KEY
         ));
     }
     #[test]
     fn alias_and_canonical_prior_installation_paths_are_refused() {
         for raw in [
-            r"D:\Apps\FRACTU~1\FRACTURE-v065-preview2",
-            r"D:\Apps\FRACTU~2\nested\FRACTURE-v065-preview2",
-            r"D:\Apps\fracTURE-v053\FRACTURE-v065-preview2",
+            r"D:\Apps\FRACTU~1\FRACTURE-managed-v1",
+            r"D:\Apps\FRACTU~2\nested\FRACTURE-managed-v1",
+            r"D:\Apps\fracTURE-v053\FRACTURE-managed-v1",
         ] {
             assert!(!valid_install_destination(raw));
         }
@@ -1167,7 +1291,7 @@ mod tests {
             SERIES053_KEY
         ));
         assert!(!valid_previous_destination(
-            r"D:\Apps\FRACTURE-v065-preview2",
+            r"D:\Apps\FRACTURE-managed-v1",
             SERIES053_KEY
         ));
         assert!(valid_previous_destination(
@@ -1175,7 +1299,7 @@ mod tests {
             SERIES054_KEY
         ));
         assert!(!valid_previous_destination(
-            r"D:\Apps\FRACTURE-v065-preview2",
+            r"D:\Apps\FRACTURE-managed-v1",
             SERIES054_KEY
         ));
         assert!(valid_previous_destination(
@@ -1183,7 +1307,7 @@ mod tests {
             SERIES055_KEY
         ));
         assert!(!valid_previous_destination(
-            r"D:\Apps\FRACTURE-v065-preview2",
+            r"D:\Apps\FRACTURE-managed-v1",
             SERIES055_KEY
         ));
         assert!(valid_previous_destination(
@@ -1191,7 +1315,7 @@ mod tests {
             SERIES056_KEY
         ));
         assert!(!valid_previous_destination(
-            r"D:\Apps\FRACTURE-v065-preview2",
+            r"D:\Apps\FRACTURE-managed-v1",
             SERIES056_KEY
         ));
         assert!(valid_previous_destination(
@@ -1199,7 +1323,7 @@ mod tests {
             SERIES060_KEY
         ));
         assert!(!valid_previous_destination(
-            r"D:\Apps\FRACTURE-v065-preview2",
+            r"D:\Apps\FRACTURE-managed-v1",
             SERIES060_KEY
         ));
         assert!(valid_previous_destination(
@@ -1207,32 +1331,32 @@ mod tests {
             SERIES061_KEY
         ));
         assert!(!valid_previous_destination(
-            r"D:\Apps\FRACTURE-v065-preview2",
+            r"D:\Apps\FRACTURE-managed-v1",
             SERIES061_KEY
         ));
         // Native preflight canonicalizes the pinned parent first, then reuses these exact checks.
-        let expanded = r"D:\Apps\FRACTURE-v054\FRACTURE-v065-preview2";
+        let expanded = r"D:\Apps\FRACTURE-v054\FRACTURE-managed-v1";
         assert!(!valid_install_destination(expanded));
     }
     #[test]
     fn path_hazards_and_long_names_are_rejected() {
         assert!(valid_local_path(r"C:\"));
         for s in [
-            r"C:relative\FRACTURE-v065-preview2",
-            r"C:\Apps\COM¹\FRACTURE-v065-preview2",
-            r"C:\Apps\NUL .txt\FRACTURE-v065-preview2",
-            r"C:\Apps\FRACTURE-v065-preview2.",
-            r"C:\Apps\FRACTURE-v065-preview2 ",
-            r"C:\Windows\FRACTURE-v065-preview2",
-            r"C:\Apps\x:ads\FRACTURE-v065-preview2",
-            r"\\server\share\FRACTURE-v065-preview2",
-            r"\\?\C:\Apps\FRACTURE-v065-preview2",
+            r"C:relative\FRACTURE-managed-v1",
+            r"C:\Apps\COM¹\FRACTURE-managed-v1",
+            r"C:\Apps\NUL .txt\FRACTURE-managed-v1",
+            r"C:\Apps\FRACTURE-managed-v1.",
+            r"C:\Apps\FRACTURE-managed-v1 ",
+            r"C:\Windows\FRACTURE-managed-v1",
+            r"C:\Apps\x:ads\FRACTURE-managed-v1",
+            r"\\server\share\FRACTURE-managed-v1",
+            r"\\?\C:\Apps\FRACTURE-managed-v1",
         ] {
             assert!(!valid_install_destination(s), "{s}");
         }
-        let bidi = format!("C:\\App{}s\\FRACTURE-v065-preview2", '\u{202e}');
+        let bidi = format!("C:\\App{}s\\FRACTURE-managed-v1", '\u{202e}');
         assert!(!valid_install_destination(&bidi));
-        let long = format!("C:\\{}\\FRACTURE-v065-preview2", "a".repeat(205));
+        let long = format!("C:\\{}\\FRACTURE-managed-v1", "a".repeat(205));
         assert!(!valid_install_destination(&long));
     }
     #[test]
@@ -1243,7 +1367,7 @@ mod tests {
             lang: "en".into(),
             desktop: false,
             start: false,
-            files: OWNED_NAMES[..OWNED_NAMES.len() - 1]
+            files: INITIAL_NAMES[..INITIAL_NAMES.len() - 1]
                 .iter()
                 .map(|n| Owned::of(n, b"fixture"))
                 .collect(),
@@ -1269,7 +1393,7 @@ mod tests {
         assert!(!expected_manifest_shape(&m));
         m.version = "0.6.2".into();
         assert!(!expected_manifest_shape(&m));
-        m.version = VERSION.into();
+        m.version = MANAGED_INITIAL_VERSION.into();
         assert!(expected_manifest_shape(&m));
     }
     #[test]
@@ -1395,7 +1519,7 @@ mod tests {
                 .ends_with(" --uninstall")
         );
         assert!(
-            prior_uninstall_command(SERIES062_KEY, "0.6.2", r"D:\Apps\FRACTURE-v065-preview2").is_none()
+            prior_uninstall_command(SERIES062_KEY, "0.6.2", r"D:\Apps\FRACTURE-managed-v1").is_none()
         );
     }
     /// Opt-in developer QA: copy exact released v062 package bytes into an
@@ -1523,7 +1647,7 @@ mod tests {
         fs::create_dir(&target).unwrap();
         fs::write(target.join("user-report.txt"), b"personal").unwrap();
         let h = digest(b"fixture");
-        let entries = OWNED_NAMES.map(|n| (n, b"fixture".as_slice(), h.as_str()));
+        let entries = INITIAL_NAMES.map(|n| (n, b"fixture".as_slice(), h.as_str()));
         assert!(commit_files(&target, &entries).is_err());
         assert_eq!(
             fs::read(target.join("user-report.txt")).unwrap(),
@@ -1535,7 +1659,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let target = d.path().join("FRACTURE");
         let h = digest(b"fixture");
-        let entries = OWNED_NAMES.map(|n| (n, b"fixture".as_slice(), h.as_str()));
+        let entries = INITIAL_NAMES.map(|n| (n, b"fixture".as_slice(), h.as_str()));
         let files = commit_files(&target, &entries).unwrap();
         verify_set(&target, &files).unwrap();
         fs::write(target.join("report.txt"), b"keep").unwrap();

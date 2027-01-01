@@ -1071,7 +1071,7 @@ impl Wizard {
                 self.label(
                     dc,
                     self.ui.large,
-                    self.t("Локальная установка", "Local installation"),
+                    self.t("Управляемая установка", "Managed installation"),
                     262,
                     206,
                     850,
@@ -1131,7 +1131,7 @@ impl Wizard {
                     WHITE,
                     DT_WORDBREAK | DT_END_ELLIPSIS,
                 );
-                self.label(dc,self.ui.small,&format!("{} {INSTALL_FOLDER}. {}",self.t("Выберите приватную папку через «Обзор». Будет создан каталог","Browse to a private folder. Setup creates directory"),self.t("Старые папки не меняются.","Older folders are untouched.")),248,348,863,416,DIM,DT_WORDBREAK);
+                self.label(dc,self.ui.small,&format!("{} {INSTALL_FOLDER}. {}",self.t("Выберите приватную папку через «Обзор». Будет создан каталог","Browse to a private folder. Setup creates directory"),self.t("Старая установка сохраняется. Обновления с подписью используют этот каталог.","Older installations are preserved. Signed updates use this folder.")),248,348,863,416,DIM,DT_WORDBREAK);
                 self.label(
                     dc,
                     self.ui.bold,

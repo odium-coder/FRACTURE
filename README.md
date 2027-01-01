@@ -1,3 +1,41 @@
+# FRACTURE 0.6.5-preview.2 · Windows x64 · authenticated managed update
+
+**Preview, PE numeric version 0.6.5.2.** This release implements the actual
+managed application update transaction separately from static analysis,
+known benign Debian/Mini OS and read-only Windows readiness. It is not a
+production-certified malware sandbox.
+
+- Новый Setup создаёт стабильную отдельную установку `FRACTURE-managed-v1`
+  с неизменяемым начальным подтверждением принадлежности. Для старых
+  Preview/Portable нужен однократный ручной переход; чужие папки и старые
+  регистрации не усыновляются и не очищаются автоматически.
+- Подписанные обновления: закреплённый независимый Ed25519 public key,
+  канонический манифест, точные версия/размер/SHA-256 EXE. После явного
+  согласия обновление готовится, перезапускает управляемое приложение,
+  проверяет реальную готовность нового GUI и текущую подписанную запись.
+  Предыдущая собственная копия удаляется только при подтверждённом успехе;
+  при сбое сохраняется/восстанавливается предыдущая версия либо остаётся
+  недеструктивное состояние восстановления. Проверка только публичных
+  метаданных каталога включена по умолчанию при запуске и раз в час, пока
+  открыто приложение. Прежний явный отказ сохранён; отключение доступно
+  в настройках без стартового модального окна. Это не разрешение
+  устанавливать обновление или перезапускать приложение.
+- Ed25519 подтверждает подписанные байты обновления, не является Windows
+  Authenticode. Setup/Portable не имеют подтверждённой Authenticode-подписи.
+  Не обходите системные предупреждения только из-за названия приложения.
+- Настройки `%LOCALAPPDATA%\OdiumFileGuard-desktop-preview-1` и независимые
+  данные `%LOCALAPPDATA%\FRACTURE\Systems` не заменяются при обновлении.
+  Запуск незащищённых/неизвестных программ и Windows guest отключён.
+- [Подробности управляемого обновления](docs/MANAGED-UPDATE-V1.md) ·
+  [Проверка подписанного релиза](docs/RELEASE-SIGNING-VERIFY.md) ·
+  [Setup](docs/QA-SETUP-MANAGED-SOURCE.md) · [QA](docs/QA-DESKTOP-PREVIEW.md).
+
+Native positive/update failure test scope is recorded in the release QA,
+not inferred from cross-build. Private clean guest development code and
+the private local-update QA switch are not included in the ordinary app.
+
+## Historical staging-only candidate and earlier releases (not the current updater)
+
 # FRACTURE 0.6.5-preview.2 · Windows x64 · Preview update workflow
 
 **Unsigned development preview, numeric Windows version 0.6.5.2.** Static file inspection and a known benign Debian Live Desktop controller. Not a production malware sandbox or a certified antivirus.

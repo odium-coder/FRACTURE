@@ -1,3 +1,19 @@
+# Current 0.6.5.2 managed signed update
+
+See [MANAGED-UPDATE-V1](MANAGED-UPDATE-V1.md) for the actual transaction and
+[RELEASE-SIGNING-VERIFY](RELEASE-SIGNING-VERIFY.md) for the detached Ed25519
+publisher signature. The stable managed installer-owned target may install
+a newer authenticated raw executable with explicit user consent, restart,
+verify new GUI health and commit ownership, then remove the exact owned old
+backup. A failed/ambiguous state preserves or restores known files; never
+adopt unrelated Portable/older Preview installations. Public metadata checks default on at normal opening and hourly while the app is
+open, honor existing explicit opt-outs and show no startup dialog. Metadata
+checking is not install/restart consent. Ordinary unsigned Portable releases
+are still manual. This is application-level signature verification, not
+Windows Authenticode. See release QA for the actual native test evidence.
+
+## Historical ZIP-stage-only candidate and previous designs (not current transaction)
+
 # Current FRACTURE 0.6.5 Preview 2 update workflow
 
 See [native update sidebar and explicit staged ZIP flow](UPDATE-SIDEBAR-0652.md) for the actual new behavior. The running version is 0.6.5-preview.2 / numeric 0.6.5.2. The startup consent is independent of AV, and only checks public GitHub metadata. A newer official canonical Portable asset with verified metadata may be downloaded on a separate explicit request into guarded inert staging; the bytes are not independently publisher-signed. No actual installation, self-replacement, UAC or deployment is implemented. Previous designs below are historical source context.
