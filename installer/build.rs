@@ -26,7 +26,7 @@ fn main() {
     let payload = std::fs::read(&app).expect("Read compiled application");
     assert!(
         payload_validation::expected_application(&payload),
-        "Expected bounded Windows x64 application with exact PE version 0.6.5.1"
+        "Expected bounded Windows x64 application with exact PE version 0.6.5.2"
     );
     assert_eq!(
         format!("{:x}", Sha256::digest(&payload)),

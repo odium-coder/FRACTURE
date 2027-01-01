@@ -1,3 +1,5 @@
+**0.6.5 Preview 2 update boundary:** explicit user-approved release ZIP staging checks exact GitHub HTTPS metadata size/SHA-256. This is not signature verification. The staged data remain inert; no extraction, launch, in-place executable replacement, automatic installation or removal of previous releases occurs. Startup metadata check requires opt-in. The ordinary release does not include the separate optional privileged clean Windows guest development backend.
+
 **Current 0.6.5 preview boundary:** the explicitly confirmed Debian media download is a single build-pinned official HTTPS data object with exact length/hash and guarded, no-replace staging. It never runs the object. Runtime/companion validation and guest launch are separate. The Windows readiness section does not install or launch Windows. See [provisioning](DEBIAN-PROVISIONING.md) and [host plan](WINDOWS-GUEST-READINESS.md). A successful static scan, approved download or known guest boot is not proof that arbitrary programs can safely be executed.
 
 # Security scope · FRACTURE 0.6.2 Preview

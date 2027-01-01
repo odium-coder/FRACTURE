@@ -140,7 +140,13 @@ fn open_final(path: &Path, create: bool) -> io::Result<File> {
 /// regular file. Existing contents must be validated by the consent writer
 /// before mutation. An exclusive handle prevents concurrent ordinary writes.
 pub fn open_auto_consent_file(path: &Path, create: bool) -> io::Result<File> {
-    if path.file_name().and_then(std::ffi::OsStr::to_str) != Some("auto-antivirus-consent-v1.txt") {
+    consent_file(path,create,"auto-antivirus-consent-v1.txt")
+}
+pub fn open_update_consent_file(path: &Path, create: bool) -> io::Result<File> {
+    consent_file(path,create,"startup-update-consent-v1.txt")
+}
+fn consent_file(path:&Path,create:bool,filename:&str)->io::Result<File>{
+    if path.file_name().and_then(std::ffi::OsStr::to_str) != Some(filename) {
         return Err(invalid("Unexpected consent filename"));
     }
     let name = disk_path(path)?;
@@ -252,4 +258,72 @@ mod provisioning_tests {
         second.rename_verified_target().unwrap();drop(second);
         assert!(!stage_file.exists());assert_eq!(std::fs::read(&final_file).unwrap(),b"known synthetic fixture");
     }
+}
+
+
+/// Fresh, handle-owned, inert ZIP data staging. Never open/replace/execute an
+/// existing file or turn unverified network metadata into a filename.
+pub struct UpdateStage {
+ file:File, target:std::path::PathBuf, _guard:DirectoryGuard, committed:bool
+}
+impl UpdateStage{
+ pub fn create(folder:&Path,package:&crate::updates::Portable)->io::Result<Self>{
+  use windows_sys::Win32::{Foundation::{GENERIC_READ,GENERIC_WRITE},Storage::FileSystem::DELETE};
+  let guard=guard_directory(folder)?;
+  let target=folder.join(package.stage_name());disk_path(&target)?;
+  let path=folder.join(format!("{}.partial",package.stage_name()));
+  let expected=disk_path(&path)?;
+  let f=OpenOptions::new().read(true).write(true).access_mode(GENERIC_READ|GENERIC_WRITE|DELETE).share_mode(0).create_new(true).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(&path)?;
+  let stage=Self{file:f,target,_guard:guard,committed:false};
+  check_handle(&stage.file,expected,false)?;Ok(stage)
+ }
+ pub fn file(&mut self)->&mut File{&mut self.file}
+ pub fn cleanup(&mut self)->io::Result<()>{
+  use windows_sys::Win32::Storage::FileSystem::{SetFileInformationByHandle,FileDispositionInfo,FILE_DISPOSITION_INFO};
+  if self.committed{return Ok(())}
+  let info=FILE_DISPOSITION_INFO{DeleteFile:1};
+  if unsafe{SetFileInformationByHandle(self.file.as_raw_handle(),FileDispositionInfo,(&info as *const FILE_DISPOSITION_INFO).cast(),std::mem::size_of_val(&info)as u32)}==0{return Err(io::Error::last_os_error())}
+  self.committed=true;Ok(())
+ }
+ pub fn commit(&mut self,package:&crate::updates::Portable)->io::Result<std::path::PathBuf>{
+  use std::io::{Seek,SeekFrom};
+  use windows_sys::Win32::Storage::FileSystem::{SetFileInformationByHandle,FileRenameInfo,FILE_RENAME_INFO};
+  if self.committed||self.target.file_name().and_then(|v|v.to_str())!=Some(package.stage_name().as_str()){return Err(invalid("Unexpected staging target"))}
+  self.file.sync_all()?;self.file.seek(SeekFrom::Start(0))?;
+  package.verify(&self.file,io::sink()).map_err(|_|invalid("ZIP staging integrity mismatch"))?;
+  let name=disk_path(&self.target)?.encode_utf16().collect::<Vec<_>>();
+  let off=std::mem::offset_of!(FILE_RENAME_INFO,FileName);
+  let size=(off+name.len()*2).max(std::mem::size_of::<FILE_RENAME_INFO>());
+  let mut buf=vec![0u64;size.div_ceil(8)];
+  let info=buf.as_mut_ptr().cast::<FILE_RENAME_INFO>();
+  unsafe {
+   (*info).FileNameLength=(name.len()*2)as u32;
+   std::ptr::copy_nonoverlapping(name.as_ptr(),std::ptr::addr_of_mut!((*info).FileName).cast::<u16>(),name.len());
+   // The zeroed ReplaceIfExists is false: no overwrite and no path unlink.
+   if SetFileInformationByHandle(self.file.as_raw_handle(),FileRenameInfo,info.cast(),size as u32)==0{return Err(io::Error::last_os_error())}
+  }
+  self.committed=true;Ok(self.target.clone())
+ }
+}
+impl Drop for UpdateStage{fn drop(&mut self){let _=self.cleanup();}}
+
+#[cfg(test)]
+mod update_stage_native_tests {
+ use super::*;use std::io::Write;use sha2::{Digest,Sha256};use serde_json::json;
+ #[test]fn stage_reuses_no_unverified_existing_paths(){
+  use crate::updates::{self,Installed,Version,Component,REPO};
+  let tag="v9.1.2.3";let name=format!("FRACTURE-{tag}-Portable-x64.zip");let data=b"safe test fixture only";
+  let json=json!([{"tag_name":tag,"html_url":format!("{REPO}/releases/tag/{tag}"),"draft":false,"prerelease":true,"assets":[{"name":name,"browser_download_url":format!("{REPO}/releases/download/{tag}/{name}"),"state":"uploaded","size":data.len(),"digest":format!("sha256:{:x}",Sha256::digest(data))}]}]);
+  let cat=updates::parse(&serde_json::to_vec(&json).unwrap(),Component::App).unwrap();
+  let p=cat.available_portable(Installed::Version(Version([0,6,4,1]))).unwrap();
+  let temp=tempfile::tempdir().unwrap();let dir=temp.path();let final_file=dir.join(p.stage_name());
+  let partial=dir.join(format!("{}.partial",p.stage_name()));
+  let mut s=UpdateStage::create(dir,p).unwrap();s.file().write_all(data).unwrap();
+  assert!(UpdateStage::create(dir,p).is_err());
+  std::fs::write(&final_file,b"existing").unwrap();assert!(s.commit(p).is_err());
+  s.cleanup().unwrap();drop(s);assert_eq!(std::fs::read(&final_file).unwrap(),b"existing");assert!(!partial.exists());
+  std::fs::remove_file(&final_file).unwrap();
+  let mut s=UpdateStage::create(dir,p).unwrap();s.file().write_all(data).unwrap();let dest=s.commit(p).unwrap();drop(s);
+  assert_eq!(dest,final_file);assert_eq!(std::fs::read(dest).unwrap(),data);assert!(!partial.exists());
+ }
 }

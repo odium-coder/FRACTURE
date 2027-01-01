@@ -1,3 +1,7 @@
+**0.6.5-preview.2:** current exact matching Setup uses a separate `FRACTURE-v065-preview2` install identity and fails closed unless payload PE version is 0.6.5.2 and its independent SHA-256 matches. Preview1 and shared Systems/settings are protected from removal. See [current source QA](QA-SETUP-0652-SOURCE.md). No native installation test or privilege elevation is claimed.
+
+## Previous Preview setup instructions (historical)
+
 **0.6.5-preview.1:** the matching native Setup now uses a dedicated FRACTURE-v065-preview1 install identity and validates the exact Windows x64 app payload SHA-256 and PE version 0.6.5.1 at build time before embedding it. See [current Setup QA](QA-SETUP-065-SOURCE.md). Instructions below describe prior releases, not a guarantee of native installation testing for this preview. Systems and app settings directories stay separate; no automatic privileged installation or launch.
 
 # FRACTURE Setup 0.6.2.5 BugFix · Native Rust preview

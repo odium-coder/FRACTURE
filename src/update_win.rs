@@ -64,3 +64,78 @@ pub fn installed(c:Component)->Installed{
 // requires a tested, package-identity-bound Windows deployment transaction
 // with immutable input and verification of final registration. This preview
 // intentionally exposes metadata discovery only, even if a publisher is pinned.
+
+/// One explicit portable ZIP data download. Metadata and byte digest are
+/// retrieved from the repository over HTTPS; the output is inert .stage data,
+/// not a signed installation. No archive extraction, launch, shell or UAC.
+pub fn stage(package:&updates::Portable)->Result<std::path::PathBuf,Error>{
+ use odium_fileguard::paths;
+ use std::{io::{self,Read},path::PathBuf};
+ use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+ fn request(session:&Handle,host:&str,path:&str)->Result<(Handle,Handle,u32),Error>{
+  let conn=Handle::new(unsafe{WinHttpConnect(session.0,wide(host).as_ptr(),443,0)})?;
+  let req=Handle::new(unsafe{WinHttpOpenRequest(conn.0,wide("GET").as_ptr(),wide(path).as_ptr(),null(),null(),null(),WINHTTP_FLAG_SECURE)})?;
+  req.set(WINHTTP_OPTION_DISABLE_FEATURE,WINHTTP_DISABLE_REDIRECTS|WINHTTP_DISABLE_COOKIES|WINHTTP_DISABLE_AUTHENTICATION|WINHTTP_DISABLE_KEEP_ALIVE)?;
+  req.set(WINHTTP_OPTION_REDIRECT_POLICY,WINHTTP_OPTION_REDIRECT_POLICY_NEVER)?;
+  req.set(WINHTTP_OPTION_AUTOLOGON_POLICY,WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH)?;
+  req.set(WINHTTP_OPTION_MAX_RESPONSE_HEADER_SIZE,32768)?;
+  let hdr=wide("Accept-Encoding: identity\r\n");
+  if unsafe{WinHttpSendRequest(req.0,hdr.as_ptr(),(hdr.len()-1)as u32,null(),0,0,0)}==0||unsafe{WinHttpReceiveResponse(req.0,null_mut())}==0{return Err(net_error())}
+  let mut status=0u32;let mut len=4;
+  if unsafe{WinHttpQueryHeaders(req.0,WINHTTP_QUERY_STATUS_CODE|WINHTTP_QUERY_FLAG_NUMBER,null(),(&mut status as *mut u32).cast(),&mut len,null_mut())}==0||len!=4{return Err(net_error())}
+  Ok((conn,req,status))
+ }
+ fn header(req:&Handle,kind:u32)->Result<String,Error>{
+  let mut buf=vec![0u16;16384];let mut bytes=(buf.len()*2)as u32;
+  if unsafe{WinHttpQueryHeaders(req.0,kind,null(),buf.as_mut_ptr().cast(),&mut bytes,null_mut())}==0||bytes%2!=0||bytes as usize>buf.len()*2{return Err(Error::Invalid)}
+  String::from_utf16(&buf[..bytes as usize/2]).map(|s|s.trim_end_matches('\0').to_string()).map_err(|_|Error::Invalid)
+ }
+ struct Body<'a>{req:&'a Handle,deadline:Instant}
+ impl Read for Body<'_>{fn read(&mut self,b:&mut[u8])->io::Result<usize>{
+  let left=self.deadline.saturating_duration_since(Instant::now()).as_millis().min(5000)as u32;
+  if left==0{return Err(io::ErrorKind::TimedOut.into())}
+  self.req.set(WINHTTP_OPTION_RECEIVE_TIMEOUT,left).map_err(|_|io::Error::other("receive timeout"))?;
+  let mut n=0;let cap=b.len().min(65536);
+  if unsafe{WinHttpReadData(self.req.0,b.as_mut_ptr().cast(),cap as u32,&mut n)}==0||n as usize>cap{return Err(io::Error::last_os_error())}
+  Ok(n as usize)
+ }}
+ // This per-user app data directory is not the program installation.
+ let(home,_guard)=crate::platform::guarded_home().map_err(|_|Error::Local)?;
+ let dir=home.join("updates-stage");
+ match std::fs::create_dir(&dir){Ok(())=>{},Err(e)if e.kind()==io::ErrorKind::AlreadyExists=>{},Err(_)=>return Err(Error::Local)}
+ let _dir_guard=paths::guard_directory(&dir).map_err(|_|Error::Local)?;
+ let target=dir.join(package.stage_name());
+ // An older download can be reused only after rechecking exact identity.
+ match std::fs::symlink_metadata(&target){
+  Ok(_)=>{
+   let f=paths::open_local_file(&target).map_err(|_|Error::Local)?;
+   package.verify(f,io::sink())?;return Ok(target)
+  }
+  Err(e)if e.kind()==io::ErrorKind::NotFound=>{},Err(_)=>return Err(Error::Local),
+ }
+ let mut free=0u64;
+ if unsafe{GetDiskFreeSpaceExW(wide(&dir).as_ptr(),&mut free,null_mut(),null_mut())}==0||free<package.size()+32*1024*1024{return Err(Error::Local)}
+ let mut stage=paths::UpdateStage::create(&dir,package).map_err(|_|Error::Local)?;
+ let result=(||->Result<PathBuf,Error>{
+  let session=Handle::new(unsafe{WinHttpOpen(wide("FRACTURE-Update-Center/1.1").as_ptr(),WINHTTP_ACCESS_TYPE_NO_PROXY,null(),null(),0)})?;
+  session.set(WINHTTP_OPTION_SECURE_PROTOCOLS,WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2|WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3)?;
+  session.set(WINHTTP_OPTION_CONNECT_RETRIES,1)?;
+  session.set(WINHTTP_OPTION_TLS_PROTOCOL_INSECURE_FALLBACK,0)?;
+  if unsafe{WinHttpSetTimeouts(session.0,5000,5000,5000,5000)}==0{return Err(net_error())}
+  let deadline=Instant::now()+Duration::from_secs(180);
+  let(_first_conn,first,status)=request(&session,"github.com",&package.path())?;
+  if status==200{
+   updates::zip_http_response(status,&header(&first,WINHTTP_QUERY_RAW_HEADERS_CRLF)?,package.size())?;
+   package.verify(Body{req:&first,deadline},stage.file())?;
+  }else if status==302||status==307{
+   let loc=header(&first,WINHTTP_QUERY_LOCATION)?;
+   let path=updates::cdn_path(&loc)?;
+   let(_cdn_conn,cdn,status)=request(&session,updates::CDN_HOST,path)?;
+   updates::zip_http_response(status,&header(&cdn,WINHTTP_QUERY_RAW_HEADERS_CRLF)?,package.size())?;
+   package.verify(Body{req:&cdn,deadline},stage.file())?;
+  }else{return Err(Error::Redirect)}
+  stage.commit(package).map_err(|_|Error::Local)
+ })();
+ if result.is_err(){stage.cleanup().map_err(|_|Error::Local)?;}
+ result
+}

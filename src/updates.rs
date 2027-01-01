@@ -6,7 +6,7 @@ use serde::Deserialize;
 use std::{cmp::Ordering,fmt};
 pub const API_PATH:&str="/repos/odium-coder/FRACTURE/releases?per_page=50";
 pub const MAX_BODY:usize=1024*1024;
-pub const APP_VERSION:Version=Version([0,6,5,1]);
+pub const APP_VERSION:Version=Version([0,6,5,2]);
 pub const REPO:&str="https://github.com/odium-coder/FRACTURE";
 // Exact semantic preview aliases, never stable candidates.
 fn semantic_preview_version(tag:&str)->Option<Version>{match tag{
@@ -16,6 +16,7 @@ fn semantic_preview_version(tag:&str)->Option<Version>{match tag{
  "v0.6.4-desktop.preview.2"=>Some(Version([0,6,4,2])),
  "v0.6.4-desktop.preview.3"=>Some(Version([0,6,4,3])),
  "v0.6.5-preview.1"=>Some(Version([0,6,5,1])),
+ "v0.6.5-preview.2"=>Some(Version([0,6,5,2])),
  _=>None,
 }}
 #[derive(Clone,Copy,Debug,Eq,PartialEq)]
@@ -36,7 +37,7 @@ struct Release{tag_name:String,html_url:String,draft:bool,prerelease:bool,assets
 #[derive(Deserialize)]
 struct Asset{name:String,browser_download_url:String,state:String,size:u64,#[serde(default)]digest:Option<String>}
 #[derive(Clone,Debug,Eq,PartialEq)]
-pub struct Found{pub tag:String,pub version:Version,pub preview:bool,pub size:Option<u64>,pub digest:Option<String>}
+pub struct Found{pub tag:String,pub version:Version,pub preview:bool,pub size:Option<u64>,pub digest:Option<String>,pub portable:Option<Portable>}
 #[derive(Clone,Debug,Eq,PartialEq)]
 pub struct Catalog{pub latest:Option<Found>,pub stable:Option<Found>,pub count:usize}
 #[derive(Clone,Copy,Debug,Eq,PartialEq)]
@@ -70,9 +71,82 @@ pub fn parse(body:&[u8],component:Component)->Result<Catalog,Error>{
   if a.browser_download_url!=format!("{REPO}/releases/download/{}/{}",r.tag_name,component.asset())||a.state!="uploaded"||a.size==0||a.size>ceiling{return Err(Error::Invalid)}
   candidate=Some((a.size,hash.to_string()));
  }
- let f=Found{tag:r.tag_name,version,preview:r.prerelease,size:candidate.as_ref().map(|x|x.0),digest:candidate.map(|x|x.1)};
+ let mut portable=None;
+ if component==Component::App {
+  let name=format!("FRACTURE-{}-Portable-x64.zip",r.tag_name);
+  for a in r.assets.iter().filter(|a|a.name==name){
+   if portable.is_some(){return Err(Error::Ambiguous)}
+   let hash=a.digest.as_ref().and_then(|s|s.strip_prefix("sha256:")).ok_or(Error::Invalid)?;
+   let p=Portable::new(&r.tag_name,version,&a.name,a.size,hash)?;
+   if a.state!="uploaded"||a.browser_download_url!=p.url(){return Err(Error::Invalid)}
+   portable=Some(p);
+  }
+ }
+ let f=Found{tag:r.tag_name,version,preview:r.prerelease,size:candidate.as_ref().map(|x|x.0),digest:candidate.map(|x|x.1),portable};
  latest(&mut out.latest,&f)?; if !f.preview {latest(&mut out.stable,&f)?;}out.count+=1;
  }Ok(out)}
+/// Official GitHub asset bytes are advisory data. Even a matching GitHub
+/// SHA-256 is not Authenticode or a separate release signature; never execute,
+/// extract, overwrite a running binary, or auto-deploy this stage.
+#[derive(Clone,Debug,Eq,PartialEq)]
+pub struct Portable {tag:String,version:Version,name:String,size:u64,digest:String}
+impl Portable {
+ fn new(tag:&str,version:Version,name:&str,size:u64,digest:&str)->Result<Self,Error>{
+  if Component::App.version(tag)!=Some(version)||name!=format!("FRACTURE-{tag}-Portable-x64.zip")||size==0||size>64*1024*1024||digest.len()!=64||!digest.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f')){return Err(Error::Invalid)}
+  Ok(Self{tag:tag.to_owned(),version,name:name.to_owned(),size,digest:digest.to_owned()})
+ }
+ pub fn version(&self)->Version{self.version}
+ pub fn name(&self)->&str{&self.name}
+ pub fn size(&self)->u64{self.size}
+ pub fn digest(&self)->&str{&self.digest}
+ pub fn path(&self)->String{format!("/odium-coder/FRACTURE/releases/download/{}/{}",self.tag,self.name)}
+ pub fn url(&self)->String{format!("https://github.com{}",self.path())}
+ pub fn stage_name(&self)->String{format!("{}.stage",self.name)}
+ pub fn verify(&self,mut source:impl std::io::Read,mut out:impl std::io::Write)->Result<(),Error>{
+  use sha2::{Digest,Sha256};
+  let mut hash=Sha256::new();let mut count=0u64;let mut buf=vec![0u8;65536];
+  loop {
+   let nmax=(self.size-count+1).min(buf.len()as u64)as usize;
+   let n=source.read(&mut buf[..nmax]).map_err(|_|Error::Network)?;
+   if n==0{break}if n as u64>self.size-count{return Err(Error::Invalid)}
+   hash.update(&buf[..n]);out.write_all(&buf[..n]).map_err(|_|Error::Local)?;count+=n as u64;
+  }
+  if count!=self.size||format!("{:x}",hash.finalize())!=self.digest{return Err(Error::Invalid)}
+  out.flush().map_err(|_|Error::Local)
+ }
+}
+pub const CDN_HOST:&str="release-assets.githubusercontent.com";
+/// One observed canonical GitHub release CDN redirect. No URL credentials,
+/// ports, other host, fragment, escapes in the path, or second redirect.
+pub fn cdn_path(location:&str)->Result<&str,Error>{
+ let prefix="https://release-assets.githubusercontent.com";
+ let tail=location.strip_prefix(prefix).ok_or(Error::Redirect)?;
+ if location.len()>8192||location.bytes().any(|b|!b.is_ascii_graphic()||matches!(b,b'\\'|b'#'|b'<'|b'>'|b'"')){return Err(Error::Redirect)}
+ let (base,query)=tail.split_once('?').ok_or(Error::Redirect)?;
+ if query.is_empty(){return Err(Error::Redirect)}
+ let p=base.strip_prefix("/github-production-release-asset/").or_else(||base.strip_prefix("/github-production-release-asset-2e65be/")).ok_or(Error::Redirect)?;
+ let (id,file)=p.split_once('/').ok_or(Error::Redirect)?;
+ if id.is_empty()||!id.bytes().all(|b|b.is_ascii_digit())||file.len()!=36||!file.bytes().enumerate().all(|(i,b)|if matches!(i,8|13|18|23){b==b'-'}else{b.is_ascii_hexdigit()}){return Err(Error::Redirect)}
+ Ok(tail)
+}
+pub fn zip_http_response(status:u32,headers:&str,size:u64)->Result<(),Error>{
+ if status!=200{return Err(Error::Http(status))}
+ if headers.len()>32768{return Err(Error::Limit)}
+ let mut length=None;let mut encoding=false;
+ for line in headers.lines().skip(1){
+  if line.is_empty(){continue}
+  let (k,v)=line.split_once(':').ok_or(Error::Invalid)?;let v=v.trim();
+  if k.eq_ignore_ascii_case("Content-Length"){
+   if length.is_some()||v.is_empty()||!v.bytes().all(|b|b.is_ascii_digit()){return Err(Error::Invalid)}length=Some(v.parse::<u64>().map_err(|_|Error::Invalid)?);
+  }else if k.eq_ignore_ascii_case("Content-Encoding"){
+   if encoding||!v.eq_ignore_ascii_case("identity"){return Err(Error::Invalid)}encoding=true;
+  }else if k.eq_ignore_ascii_case("Transfer-Encoding")||k.eq_ignore_ascii_case("Content-Range"){return Err(Error::Invalid)}
+ }
+ if length!=Some(size){return Err(Error::Invalid)}Ok(())
+}
+pub const UPDATE_CONSENT_ON:&[u8]=b"startup-update-v1=allow\n";
+pub const UPDATE_CONSENT_OFF:&[u8]=b"startup-update-v1=deny\n";
+pub fn parse_update_consent(b:&[u8])->Option<bool>{match b{UPDATE_CONSENT_ON=>Some(true),UPDATE_CONSENT_OFF=>Some(false),_=>None}}
 /// Compile-time owner-provided production certificate subject. Never derived
 /// from a network response, a registry value, the filename or user input.
 pub fn publisher()->Option<&'static str>{option_env!("FRACTURE_MSIX_PUBLISHER").filter(|s|valid_publisher(s))}
@@ -92,6 +166,12 @@ fn valid_publisher(s:&str)->bool{
 #[derive(Clone,Copy,Debug,Eq,PartialEq)]
 pub enum Installed{Version(Version),NotInstalled,Unknown}
 impl Catalog{
+ pub fn available_portable(&self,local:Installed)->Option<&Portable>{
+  let f=self.latest.as_ref()?;
+  let Installed::Version(v)=local else{return None};
+  if f.version<=v{return None}
+  f.portable.as_ref().filter(|p|p.version==f.version)
+ }
  // A prerelease may be displayed but never deployed. Never fall back from
  // a newer stable release with no package to an older stable package.
  pub fn action<'a>(&'a self,local:Installed,component:Component,issuer:Option<&str>)->Option<&'a Found>{
@@ -105,6 +185,10 @@ impl Catalog{
  s+=&format!("{}: {local}.\n",t("Локальная числовая версия","Local numeric version"));
  if let Some(f)=&self.latest{s+=&format!("{}: {}{}\n",t("Последний опубликованный выпуск","Latest published release"),f.tag,if f.preview{" (Preview)"}else{""});if let Installed::Version(v)=installed {if f.version<v{s+=t("Установленная версия новее; понижение запрещено.\n","The local version is newer; downgrades are blocked.\n")}else if f.version==v{s+=t("Числовые версии совпадают; замена не требуется.\n","Version numbers match; no replacement needed.\n")}}}
  else{s+=t("Для этого компонента нет опубликованных выпусков.\n","No published release for this component.\n")}
+ if c==Component::App {
+  if let Some(p)=self.available_portable(installed){s+=&format!("{}: {} ({} {}).\n",t("Доступен ZIP для явной загрузки","ZIP available for explicit download"),p.name(),p.size(),t("байт","bytes"));}
+  s+=t("Проверка SHA-256 по GitHub подтверждает целостность загрузки, а не подпись издателя. ZIP сохраняется без распаковки и исполнения.\n","SHA-256 from GitHub verifies download integrity, not publisher signature. The ZIP is staged without extraction or execution.\n");
+ }
  if let Some(stable)=&self.stable {s+=&format!("{}: {}\n",t("Стабильный выпуск","Stable release"),stable.tag);if let Some(size)=stable.size{s+=&format!("MSIX: {size} {}.\n",t("байт","bytes"))}else{s+=t("Пакета MSIX в этом выпуске нет.\n","This release contains no MSIX package.\n")}}
  else{s+=t("Стабильного пакета для установки нет.\n","There is no stable package to install.\n")}
  if publisher().is_none(){s+=t("Каналу пока не назначен доверенный издатель MSIX. Установка отключена.\n","No trusted MSIX publisher is provisioned for this channel yet. Installation is disabled.\n")}
@@ -143,12 +227,14 @@ pub fn descriptor(c:Component,found:&Found,issuer:&str,self_uri:&str)->Result<St
  assert_eq!(a.version("v0.6.4.2"),Some(Version([0,6,4,2])));
  assert_eq!(a.version("v0.6.4-desktop.preview.3"),Some(Version([0,6,4,3])));
  assert_eq!(a.version("v0.6.4.3"),Some(Version([0,6,4,3])));
- assert_eq!(a.version("v0.6.5-preview.1"),Some(APP_VERSION));
- assert_eq!(a.version("v0.6.5.1"),Some(APP_VERSION));
+ assert_eq!(a.version("v0.6.5-preview.1"),Some(Version([0,6,5,1])));
+ assert_eq!(a.version("v0.6.5-preview.2"),Some(APP_VERSION));
+ assert_eq!(a.version("v0.6.5.1"),Some(Version([0,6,5,1])));
+ assert_eq!(a.version("v0.6.5.2"),Some(APP_VERSION));
  assert_eq!(d.version("desktop-v0.6.3-ui.preview.3"),None);
  assert!(a.version("v0.6.3-ui.preview.4").is_none());
  let cat=p(vec![release(a,"v0.6.3-update.preview.2",true,false),release(a,"v0.6.3.3",true,false),release(a,"v0.6.4.1",true,false),release(a,"v0.6.4.2",true,false),release(a,"v0.6.4.3",true,false),release(a,"v0.6.5.1",true,false)],a).unwrap();
- assert_eq!(cat.latest.as_ref().unwrap().version,APP_VERSION);assert!(cat.stable.is_none());
+ assert_eq!(cat.latest.as_ref().unwrap().version,Version([0,6,5,1]));assert!(cat.stable.is_none());
  assert!(cat.action(Installed::Version(Version([0,6,3,0])),a,Some("CN=Test")).is_none());
  assert_eq!(p(vec![release(a,"v0.6.3-update.preview.2",false,true)],a),Err(Error::Invalid));
  assert_eq!(p(vec![release(a,"v0.6.3-ui.preview.3",false,true)],a),Err(Error::Invalid));
@@ -171,4 +257,42 @@ pub fn descriptor(c:Component,found:&Found,issuer:&str,self_uri:&str)->Result<St
  let xml=descriptor(a,f,issuer,"file:///C:/preview/up.appinstaller").unwrap();assert!(xml.contains("FRACTURE.LocalAnalyzer"));assert!(xml.contains("Version=\"1.2.3.0\""));assert!(xml.contains("https://github.com/odium-coder/FRACTURE/releases/download/v1.2.3/FRACTURE-App-x64.msix"));for forbidden in ["ForceUpdateFromAnyVersion","AutomaticBackgroundTask","OnLaunch","http://github.com"]{assert!(!xml.contains(forbidden))}
  assert!(descriptor(a,f,"CN=bad&evil","file:///C:/safe.appinstaller").is_err());assert!(descriptor(a,f,issuer,"https://example.org/anything").is_err());assert!(descriptor(Component::Desktop,f,issuer,"file:///C:/safe.appinstaller").is_err());
  assert!(q.action(Installed::Version(Version([2,0,0,0])),a,Some(issuer)).is_none());assert!(q.action(Installed::NotInstalled,a,Some(issuer)).is_none());}
+}
+
+#[cfg(test)]
+mod portable_tests{
+ use super::*;use serde_json::{json,Value};use sha2::{Digest,Sha256};
+ const TAG:&str="v0.6.9.2";
+ const BODY:&[u8]=b"benign portable fixture bytes";
+ fn release()->Value{let name=format!("FRACTURE-{TAG}-Portable-x64.zip");json!({"tag_name":TAG,"html_url":format!("{REPO}/releases/tag/{TAG}"),"draft":false,"prerelease":true,"assets":[{"name":name,"browser_download_url":format!("{REPO}/releases/download/{TAG}/{name}"),"state":"uploaded","size":BODY.len(),"digest":format!("sha256:{:x}",Sha256::digest(BODY))}]})}
+ fn catalog(r:Value)->Result<Catalog,Error>{parse(&serde_json::to_vec(&vec![r]).unwrap(),Component::App)}
+ #[test]fn actual_preview_asset_detected_but_not_installed(){
+  let q=catalog(release()).unwrap();let local=Installed::Version(Version([0,6,4,1]));
+  let p=q.available_portable(local).unwrap();assert_eq!(p.version(),Version([0,6,9,2]));assert!(p.stage_name().ends_with(".zip.stage"));
+  assert!(q.action(local,Component::App,Some("CN=Test")).is_none());
+  assert!(q.available_portable(Installed::Version(Version([0,6,9,2]))).is_none());
+  assert!(q.available_portable(Installed::Version(Version([1,0,0,0]))).is_none());
+  assert!(q.available_portable(Installed::Unknown).is_none());
+  let mut out=vec![];p.verify(BODY,&mut out).unwrap();assert_eq!(out,BODY);
+  for bad in [b"wrong".as_slice(),&BODY[..BODY.len()-1],&[BODY,b"x"].concat()]{assert!(p.verify(bad,Vec::new()).is_err())}
+ }
+ #[test]fn asset_metadata_tampering_blocks_even_preview(){
+  for(k,v)in[("size",json!(0)),("size",json!(67_108_865)),("digest",json!(null)),("digest",json!("sha256:bad")),("browser_download_url",json!("https://evil.example/FRACTURE.zip")),("state",json!("new"))]{
+   let mut q=release();q["assets"][0][k]=v;assert!(catalog(q).is_err(),"{k}");
+  }
+  let mut r=release();let a=r["assets"][0].clone();r["assets"].as_array_mut().unwrap().push(a);assert_eq!(catalog(r),Err(Error::Ambiguous));
+ }
+ #[test]fn transport_no_arbitrary_or_second_hop(){
+  let url="https://release-assets.githubusercontent.com/github-production-release-asset/123/703cf744-97db-423c-8671-4ea1f23aabb6?a=x%2Fy&test=123";
+  assert!(cdn_path(url).is_ok());
+  for b in [url.replace("https","http"),url.replace("githubusercontent.com","githubusercontent.com.evil"),url.replace("githubusercontent.com","githubusercontent.com:443"),url.replace("/123/","/../"),url.replace("/123/","/123/%2e%2e/"),format!("{url}#f"),format!("{url}\\x"),format!("{url}\n")]{assert!(cdn_path(&b).is_err(),"{b}")}
+  let h="HTTP/1.1 200 OK\r\nContent-Length: 10\r\n";
+  assert!(zip_http_response(200,h,10).is_ok());assert!(zip_http_response(302,h,10).is_err());
+  assert!(zip_http_response(200,h,9).is_err());
+  for suffix in ["Content-Encoding: gzip\r\n","Transfer-Encoding: chunked\r\n","Content-Length: 10\r\n","Content-Range: bytes 0-9/10\r\n"]{assert!(zip_http_response(200,&format!("{h}{suffix}"),10).is_err())}
+ }
+ #[test]fn startup_preference_separate_and_affirmative_only(){
+  assert_eq!(parse_update_consent(UPDATE_CONSENT_ON),Some(true));assert_eq!(parse_update_consent(UPDATE_CONSENT_OFF),Some(false));
+  for bad in [b"".as_slice(),b"allow",crate::av::AUTO_CONSENT_ON,b"startup-update-v1=allow",b"startup-update-v1=allow\nextra"]{assert_eq!(parse_update_consent(bad),None)}
+ }
 }

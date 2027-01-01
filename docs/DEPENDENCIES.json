@@ -109,7 +109,7 @@
     },
     {
       "name": "odium-fileguard",
-      "version": "0.6.5-preview.1"
+      "version": "0.6.5-preview.2"
     },
     {
       "name": "once_cell",
@@ -343,7 +343,7 @@
     },
     {
       "name": "fracture-setup",
-      "version": "0.6.5-preview.1"
+      "version": "0.6.5-preview.2"
     },
     {
       "name": "generic-array",

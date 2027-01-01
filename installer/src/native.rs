@@ -473,7 +473,7 @@ fn preflight_parent(target: &Path) -> io::Result<PathBuf> {
 }
 fn current_destination(p: &Path) -> io::Result<()> {
     if !p.to_str().is_some_and(core::valid_install_destination) {
-        return Err(err("Choose a new separate FRACTURE-v065-preview1 folder"));
+        return Err(err("Choose a new separate FRACTURE-v065-preview2 folder"));
     }
     local_tree(p)?;
     preflight_parent(p)?;
@@ -585,7 +585,7 @@ fn register(target: &Path, installed_bytes: u64) -> io::Result<()> {
         unsafe {
             RegCloseKey(h);
         }
-        return Err(err("FRACTURE v0.6.5-preview.1 is already registered"));
+        return Err(err("FRACTURE v0.6.5-preview.2 is already registered"));
     }
     let write = |name: &str, value: &str| -> io::Result<()> {
         let n = wide(name);
@@ -865,7 +865,7 @@ pub fn pick_folder(hwnd: HWND) -> Option<PathBuf> {
 pub fn check_destination(path: &Path) -> io::Result<()> {
     if def_registration()? {
         return Err(err(
-            "FRACTURE v0.6.5-preview.1 is already registered; remove it through Windows Apps first",
+            "FRACTURE v0.6.5-preview.2 is already registered; remove it through Windows Apps first",
         ));
     }
     if pending_journal()?.is_some() {
@@ -1098,7 +1098,7 @@ fn write_log(lines: &[String]) -> Option<PathBuf> {
     let folder = known(&FOLDERID_LocalAppData).ok()?;
     let _pins = pin_tree(&folder, true, false).ok()?;
     let mut log = tempfile::Builder::new()
-        .prefix("FRACTURE-v065-preview1-setup-")
+        .prefix("FRACTURE-v065-preview2-setup-")
         .suffix(".log")
         .tempfile_in(folder)
         .ok()?;
@@ -1117,7 +1117,7 @@ pub fn install(
     progress(12, "verified");
     if def_registration()? {
         return Err(err(
-            "FRACTURE v0.6.5-preview.1 is already registered. Uninstall it through Windows Apps first.",
+            "FRACTURE v0.6.5-preview.2 is already registered. Uninstall it through Windows Apps first.",
         ));
     }
     current_destination(&o.target)?;
@@ -1264,7 +1264,7 @@ pub fn install(
 
 pub fn validate_uninstall(path: &Path) -> io::Result<(Manifest, Vec<Owned>)> {
     if !path.to_str().is_some_and(core::valid_install_destination) {
-        return Err(err("Not a dedicated FRACTURE-v065-preview1 folder"));
+        return Err(err("Not a dedicated FRACTURE-v065-preview2 folder"));
     }
     local_tree(path)?;
     let parent = path
@@ -1294,7 +1294,7 @@ pub fn validate_uninstall(path: &Path) -> io::Result<(Manifest, Vec<Owned>)> {
         || !expect_reg(THIS_KEY, "UninstallString", &command)
     {
         return Err(err(
-            "Not a registered FRACTURE v0.6.5-preview.1 installation",
+            "Not a registered FRACTURE v0.6.5-preview.2 installation",
         ));
     }
     let json = core::read_bounded(&path.join("installation.json"))?;

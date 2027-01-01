@@ -1,3 +1,17 @@
+# FRACTURE 0.6.5-preview.2 · Windows x64 · Preview update workflow
+
+**Unsigned development preview, numeric Windows version 0.6.5.2.** Static file inspection and a known benign Debian Live Desktop controller. Not a production malware sandbox or a certified antivirus.
+
+- «Обновления»: можно включить автоматическую **проверку каталога** при запуске; это отдельное согласие, не настройка антивирусов. Новая официальная версия с ожидаемым Portable-архивом предлагает отдельное скачивание. Проверяется размер и SHA-256 из HTTPS-метаданных GitHub; это проверка загруженных байтов, не подпись издателя. Архив сохраняется как отдельный stage-файл без замены существующего; его целостность подтверждается на момент сохранения, не запускается, не распаковывается и не заменяет работающую программу. Для ручного перехода используйте отдельную папку/подтверждённый релиз. Автоустановка и неподтверждённая замена файлов не выполняются.
+- «Мини-система»: прежний локальный read-only probe и явная загрузка закреплённого Debian 13.8 XFCE Live (3.847 ГБ), фактический прогресс/отмена до сохранения, SHA-512/no-replace commit. Для запуска проверяются официальный ISO, точный 361-file runtime QEMU, CD оформления и RAM. QEMU и CD не скачиваются сами. Гостевая среда только для известного доброкачественного Linux, не для неизвестных файлов.
+- Windows Lab: фактическая проверка хоста и лицензированного clean-guest плана. Публичный EXE и Setup не включают экспериментальный административный backend; загрузка Windows, приглашение UAC, активация Hyper-V, запуск Windows и подозрительных файлов отключены. Отдельный opt-in исходный developer feature требует независимой проверки, уже авторизованной администраторской среды и легального точного образа; не является подтверждённой изоляцией.
+- Setup содержит ровно текущий проверенный EXE, отдельная установка `FRACTURE-v065-preview2`; прежний Preview1 и общие системные данные защищены. Настройки: `%LOCALAPPDATA%\OdiumFileGuard-desktop-preview-1`. Независимая системная папка: `%LOCALAPPDATA%\FRACTURE\Systems`. Нет удаления или перезаписи старого выпуска по умолчанию.
+- [Desktop](docs/DESKTOP-PREVIEW.md) · [Debian](docs/DEBIAN-PROVISIONING.md) · [Windows readiness](docs/WINDOWS-GUEST-READINESS.md) · [Update center](docs/UPDATE-CENTER.md) · [Setup source QA](docs/QA-SETUP-0652-SOURCE.md) · [Current QA](docs/QA-DESKTOP-PREVIEW.md).
+
+Native Windows installation, ordinary Debian boot/download, verified new-release download, visual flicker and independent guest isolation remain unverified for this build. No malware sample execution.
+
+## Historical releases (not current installation instructions)
+
 # FRACTURE 0.6.5-preview.1 · Windows x64 · Desktop provisioning preview
 
 **Unsigned development preview, numeric Windows version 0.6.5.1.** Native Rust static file inspection and a known benign Linux Desktop controller. This is not a tested production sandbox, full antivirus, or unrestricted Windows guest.

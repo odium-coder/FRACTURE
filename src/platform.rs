@@ -94,7 +94,7 @@ pub fn read_language() -> Option<Lang> {
     )
 }
 
-fn guarded_home() -> io::Result<(PathBuf, paths::DirectoryGuard)> {
+pub(crate) fn guarded_home() -> io::Result<(PathBuf, paths::DirectoryGuard)> {
     let home = home_dir()?;
     let base = home
         .parent()
@@ -147,6 +147,34 @@ fn open_consent_with_retry(path: &Path, create: bool) -> io::Result<fs::File> {
         }
     }
     Err(io::Error::other("Consent file access not confirmed"))
+}
+
+// A separate, exact startup-metadata consent is never inferred from AV or VT.
+const UPDATE_CONSENT_FILE:&str="startup-update-consent-v1.txt";
+fn read_update_consent(file:&mut fs::File)->io::Result<bool>{
+ file.seek(SeekFrom::Start(0))?;let mut b=Vec::new();file.take(64).read_to_end(&mut b)?;
+ odium_fileguard::updates::parse_update_consent(&b).ok_or_else(||io::Error::new(io::ErrorKind::InvalidData,"Invalid startup update consent"))
+}
+pub fn read_update_preference()->io::Result<Option<bool>>{
+ let(home,_guard)=guarded_home()?;
+ match paths::open_update_consent_file(&home.join(UPDATE_CONSENT_FILE),false){
+  Ok(mut f)=>read_update_consent(&mut f).map(Some),
+  Err(e)if e.kind()==io::ErrorKind::NotFound=>Ok(None),Err(e)=>Err(e)
+ }
+}
+pub fn save_update_preference(enabled:bool)->io::Result<()>{
+ let(home,_guard)=guarded_home()?;let p=home.join(UPDATE_CONSENT_FILE);
+ let mut f=match paths::open_update_consent_file(&p,false){
+  Ok(mut f)=>{read_update_consent(&mut f)?;f},
+  Err(e)if e.kind()==io::ErrorKind::NotFound=>paths::open_update_consent_file(&p,true)?,Err(e)=>return Err(e)
+ };
+ let result=(||{
+  f.set_len(0)?;f.seek(SeekFrom::Start(0))?;
+  f.write_all(if enabled{odium_fileguard::updates::UPDATE_CONSENT_ON}else{odium_fileguard::updates::UPDATE_CONSENT_OFF})?;
+  f.sync_all()?;if read_update_consent(&mut f)?!=enabled{return Err(io::Error::other("Preference not verified"))}Ok(())
+ })();
+ if result.is_err(){let _=f.set_len(0);let _=f.sync_all();}
+ result
 }
 
 /// Enabled only for the exact affirmative record in a verified private local
@@ -239,7 +267,7 @@ fn protected_regular(p: &Path) -> bool {
 /// retrieval, with a conservative exact signer organization allowlist.
 /// This is not an up-to-date revocation check, certificate pin or attestation
 /// of the scanner's dependencies. Any uncertainty blocks the scanner launch.
-fn publisher_trusted(path: &Path, file: &fs::File, expected: av::Publisher) -> bool {
+pub(crate) fn publisher_trusted(path: &Path, file: &fs::File, expected: av::Publisher) -> bool {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::{
         Foundation::{HANDLE, INVALID_HANDLE_VALUE},

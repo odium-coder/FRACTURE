@@ -1,6 +1,6 @@
-# Integration in FRACTURE 0.6.5-preview.1
+# Integration in FRACTURE 0.6.5-preview.2
 
-Open Mini-system → Windows / Mini OS → Check Windows. The report uses the existing actual read-only host checks through a conservative bridge. Unsupported or unmeasured prerequisites remain unconfirmed; WHP access denied or DLL presence cannot satisfy Gen2 preflight. The proposed numeric minimum is informational. The UI does not collect a license, acquire Microsoft ISO media, create a VM, enable host features, restart, or permit external guest-file execution. All readiness data in this build are local read-only diagnostics and a plan, not a working Windows guest.
+Open Mini-system → Windows / Mini OS → Check Windows. The report uses the existing actual read-only host checks through a conservative bridge. Unsupported or unmeasured prerequisites remain unconfirmed; WHP access denied or DLL presence cannot satisfy Gen2 preflight. The proposed numeric minimum is informational. The UI does not collect a license, acquire Microsoft ISO media, create a VM, enable host features, restart, or permit external guest-file execution. All public-app readiness data in this build are local read-only diagnostics and a plan, not a working Windows guest. The optional separate developer feature for a clean licensed guest is not compiled into the ordinary EXE or Setup. Native clean guest provisioning/boot and isolation are unverified.
 
 ## Original source-only architecture research
 

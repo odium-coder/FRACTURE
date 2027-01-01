@@ -24,3 +24,6 @@ pub mod download_intent;
 mod windows_guest_plan_tests;
 #[cfg(test)]
 mod windows_guest_bridge_tests;
+
+#[cfg(feature="windows-guest-admin")]
+pub mod clean_windows_guest;

@@ -1,3 +1,7 @@
+# Current FRACTURE 0.6.5 Preview 2 update workflow
+
+See [native update sidebar and explicit staged ZIP flow](UPDATE-SIDEBAR-0652.md) for the actual new behavior. The running version is 0.6.5-preview.2 / numeric 0.6.5.2. The startup consent is independent of AV, and only checks public GitHub metadata. A newer official canonical Portable asset with verified metadata may be downloaded on a separate explicit request into guarded inert staging; the bytes are not independently publisher-signed. No actual installation, self-replacement, UAC or deployment is implemented. Previous designs below are historical source context.
+
 # Update Center in UI Preview 3 (current)
 
 The current running build is 0.6.5-preview.1 with numeric comparison version 0.6.5.1. Exact semantic tag aliases v0.6.3-update.preview.2, v0.6.3-ui.preview.3, v0.6.4-desktop.preview.1, v0.6.4-desktop.preview.2, v0.6.4-desktop.preview.3 and v0.6.5-preview.1 must be explicitly marked prerelease. They are advisory only, rejected if represented as stable, and cannot become deployment descriptors. Windows deployment is still disabled; signed stable MSIX packages and native transaction tests are prerequisites. Separate matching Setup and Portable are provided; the update catalog does not run Setup. Explicit Debian media acquisition is a separate flow, not an application update.

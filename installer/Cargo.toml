@@ -1,6 +1,6 @@
 [package]
 name = "fracture-setup"
-version = "0.6.5-preview.1"
+version = "0.6.5-preview.2"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT"

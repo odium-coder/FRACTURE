@@ -88,6 +88,8 @@ const DESKTOP_CHECK: usize = 122;
 const DESKTOP_OPEN: usize = 123;
 const DEBIAN_ACTION: usize = 124;
 const MINI_TOOLS: usize = 125;
+const UPDATE_SIDEBAR: usize = 126;
+const UPDATE_AUTO: usize = 127;
 const ENGINE_NAMES: [&str; 4] = ["Microsoft Defender", "ClamAV", "ESET", "Dr.Web"];
 const N_ANALYSIS: usize = 201;
 const N_BEHAVIOR: usize = 202;
@@ -293,6 +295,9 @@ struct ButtonPaint {
     batch_running: bool,
     debian_caption: &'static str,
     mini_tools_caption: &'static str,
+    update_button: &'static str,
+    update_auto: bool,
+    update_available: bool,
     motion: NavMotion,
 }
 struct Ui {
@@ -902,8 +907,8 @@ fn windows_guest_policy_text(l:Lang,state:LabCheckState,evidence:Option<HostEvid
     let mut out=String::new();
     out.push_str(t("ПЛАН И ГОТОВНОСТЬ WINDOWS\n","WINDOWS PLAN AND READINESS\n"));
     out.push_str(t(
-        "Предлагаемый минимум: Hyper-V Gen2, Secure Boot, виртуальный TPM 2.0, 2 vCPU, 4 ГиБ RAM, 64 ГиБ диска и резерв для хоста. Наличие WHP DLL не означает, что можно создать ВМ.\n",
-        "Proposed minimum: Hyper-V Gen2, Secure Boot, virtual TPM 2.0, 2 vCPU, 4 GiB RAM, 64 GiB disk and host reserve. A WHP DLL does not establish VM creation access.\n"));
+        "Предлагаемый минимум: Hyper-V Gen2, Secure Boot, виртуальный TPM 2.0, 2 vCPU, 4 ГиБ гостевой RAM. Для отдельной чистой ВМ потребуется свободно не менее 6 ГиБ RAM и 64 ГиБ диска + размер проверенного ISO + 8 ГиБ резерва (как минимум 73 ГиБ). Эти объёмы текущий read-only probe не измеряет. Наличие WHP DLL не означает, что можно создать ВМ.\n",
+        "Proposed minimum: Hyper-V Gen2, Secure Boot, virtual TPM 2.0, 2 vCPU, 4 GiB guest RAM. A separate clean VM needs at least 6 GiB free RAM and 64 GiB disk + verified ISO size + 8 GiB reserve (at least 73 GiB). The current read-only probe does not measure those quantities. A WHP DLL does not establish VM creation access.\n"));
     out.push_str(t("Запуск Windows недоступен. Этап подготовки носителя: ","Windows launch unavailable. Media preparation stage: "));
     out.push_str(readiness_text::readiness_label(assessment.readiness,ru));
     out.push_str(".\n");
@@ -916,8 +921,8 @@ fn windows_guest_policy_text(l:Lang,state:LabCheckState,evidence:Option<HostEvid
         out.push_str(" • ");out.push_str(readiness_text::blocker_label(*b,ru));out.push_str("\n");
     }
     out.push_str(t(
-        "Эта сборка не устанавливает Hyper-V, не запрашивает UAC, не перезапускает компьютер и не загружает Windows. Отдельное право использования обязательное. Проверка хоста не является проверкой границы изоляции.\n",
-        "This build does not install Hyper-V, request elevation, restart the computer or download Windows. Separate use entitlement is required. Host checks do not attest the isolation boundary.\n"));
+        "Публичная сборка не содержит административного контроллера: не устанавливает Hyper-V, не запрашивает UAC, не перезапускает компьютер, не загружает и не запускает Windows. Требуется отдельное право использования. Подтверждённая изоляция не установлена.\n",
+        "This public build excludes the administrator backend: no Hyper-V setup, elevation, restart, Windows download or launch. Separate use entitlement is required. Host checks do not attest the isolation boundary.\n"));
     out.push_str(&format!("{}\n{}\n{}\n\n",
         t("Официальные сведения (можно скопировать):","Official references (copyable):"),
         wgp::MS_ISO_LANDING,wgp::MS_HYPERV_GUIDE));
@@ -1034,7 +1039,17 @@ impl DebianScreen {
         }
     }
 }
+type AppReleaseResult=Result<odium_fileguard::updates::Catalog,odium_fileguard::updates::Error>;
+type AppStageResult=Result<PathBuf,odium_fileguard::updates::Error>;
+enum UpdateEvent{Checked(odium_fileguard::updates::Installed,AppReleaseResult),Staged(odium_fileguard::updates::Version,AppStageResult)}
 struct Host {
+    auto_update: bool,
+    startup_update_choice: bool,
+    startup_update_once: bool,
+    update_job: Option<mpsc::Receiver<UpdateEvent>>,
+    update_downloading: bool,
+    staged_update: Option<(odium_fileguard::updates::Version,PathBuf)>,
+    stage_failed: bool,
     debian: DebianScreen,
     debian_cancel: Option<Arc<AtomicBool>>,
 
@@ -1068,6 +1083,8 @@ impl Default for Host {
     fn default() -> Self {
         Self {
             updates: [None,None],
+            auto_update:false,startup_update_choice:false,startup_update_once:false,
+            update_job:None,update_downloading:false,staged_update:None,stage_failed:false,
             debian: DebianScreen::Initial,
             debian_cancel: None,
             path: None,
@@ -1919,6 +1936,7 @@ fn create(l: Lang) {
         } else {
             String::new()
         };
+        let update_preference=platform::read_update_preference();
         let mut app = App {
             ui,
             l,
@@ -1930,11 +1948,16 @@ fn create(l: Lang) {
             auto_av,
             motion: NavMotion::new(Page::Analysis),
         };
+        app.host.auto_update=update_preference.as_ref().is_ok_and(|v|*v==Some(true));
+        app.host.startup_update_choice=matches!(update_preference,Ok(None));
+        app.host.startup_update_once=true;
         let ids: &[usize] = &[
             N_ANALYSIS,
             N_REPORT,
             N_BEHAVIOR,
             N_SETTINGS,
+            UPDATE_SIDEBAR,
+            UPDATE_AUTO,
             PICK,
             SCAN,
             AV,
@@ -2076,6 +2099,9 @@ impl App {
                 batch_running: self.host.batch.as_ref().is_some_and(|b| b.running),
                 debian_caption: self.debian_caption(),
                 mini_tools_caption: self.mini_tools_caption(),
+                update_button:self.update_button_caption(),
+                update_auto:self.host.auto_update,
+                update_available:self.pending_portable().is_some(),
                 motion: self.motion,
             }))
         });
@@ -2093,8 +2119,39 @@ impl App {
         if self.mini_diagnostics { self.t("К Debian", "Back to Debian") }
         else { self.t("Windows / Mini OS", "Windows / Mini OS") }
     }
+    fn pending_portable(&self)->Option<&odium_fileguard::updates::Portable>{
+        let (local,cat)=self.host.updates[0].as_ref()?;
+        let p=cat.as_ref().ok()?.available_portable(*local)?;
+        if self.host.staged_update.as_ref().is_some_and(|(v,_)|*v==p.version()){None}else{Some(p)}
+    }
+    fn update_button_caption(&self)->&'static str{
+        if self.host.update_job.is_some(){
+            if self.host.update_downloading{self.t("Загрузка…","Downloading…")}else{self.t("Проверка…","Checking…")}
+        }else if self.pending_portable().is_some(){self.t("Скачать ZIP","Download ZIP")}
+        else{self.t("Обновления","Updates")}
+    }
+    fn update_status_text(&self)->String{
+        use odium_fileguard::updates::{APP_VERSION,Installed};
+        if self.host.update_job.is_some(){return if self.host.update_downloading{self.t("Загрузка ZIP…","Downloading ZIP…")}else{self.t("Проверяем GitHub…","Checking GitHub…")}.into()}
+        if self.host.stage_failed{return self.t("Загрузка не удалась","Download failed").into()}
+        if self.pending_portable().is_none(){if let Some((v,_))=&self.host.staged_update{return format!("ZIP {v} · {}",self.t("сохранён","staged"))}}
+        match &self.host.updates[0]{
+            Some((Installed::Version(local),Ok(cat)))=>match &cat.latest{
+                Some(f)if f.version>*local=>format!("{} v{}",self.t("Доступна","Available"),f.version),
+                Some(f)if f.version==*local=>self.t("Версия актуальна","Up to date").into(),
+                Some(_)=>self.t("Локальная версия новее","Local version newer").into(),
+                None=>self.t("Нет релизов","No releases").into(),
+            },
+            Some((_,Err(_)))=>self.t("Ошибка проверки","Check failed").into(),
+            Some((_,Ok(_)))=>self.t("Версия не подтверждена","Version not verified").into(),
+            None=>if self.host.auto_update{format!("v{APP_VERSION} · {}",self.t("Авто","Auto"))}else{self.t("Автопроверка выкл.","Auto check off").into()},
+        }
+    }
     fn caption(&self, id: usize) -> &'static str {
-        if id == DEBIAN_ACTION {
+        if id==UPDATE_SIDEBAR {self.update_button_caption()}
+        else if id==UPDATE_AUTO {
+            if self.host.auto_update {self.t("GitHub при старте: вкл.","Startup GitHub: on")}else{self.t("GitHub при старте: выкл.","Startup GitHub: off")}
+        } else if id == DEBIAN_ACTION {
             self.debian_caption()
         } else if id == MINI_TOOLS {
             self.mini_tools_caption()
@@ -2239,7 +2296,7 @@ impl App {
                     if tools_visible { g.mini_tools_control() } else { None }
                 } else if debian_center {
                     if *id==DEBIAN_ACTION {Some(dp::Layout::new(g.left,g.right,g.h).button)}
-                    else if matches!(*id,N_ANALYSIS|N_REPORT|N_BEHAVIOR|N_SETTINGS){g.control(*id)}
+                    else if matches!(*id,N_ANALYSIS|N_REPORT|N_BEHAVIOR|N_SETTINGS|UPDATE_SIDEBAR){g.control(*id)}
                     else{None}
                 } else if *id==DEBIAN_ACTION {None} else {g.control(*id)};
                 if let Some((x, y, ww, hh)) = bounds {
@@ -2557,14 +2614,14 @@ impl App {
             // full name; don't cut off the wordmark.
             self.icon(hdc,(g.sidebar-28)/2,10,28);
         }
-        if h > 320 {
-            // Local mode is contextual, the version is the actual package
-            // metadata rather than a decorative development badge.
-            draw(hdc,self.ui.small,self.t("Локальный режим","Local mode"),
-                self.r(17,h-49,g.sidebar-12,h-28),TEXT,
-                DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);
-            draw(hdc,self.ui.small,env!("CARGO_PKG_VERSION"),
-                self.r(17,h-28,g.sidebar-12,h-7),DIM,
+        // Actual installed version and update state always stay in the rail.
+        let update_status=self.update_status_text();
+        if g.control(UPDATE_SIDEBAR).is_some(){
+            if h>=360 {
+                draw(hdc,self.ui.small,&update_status,self.r(13,h-90,g.sidebar-8,h-65),if self.pending_portable().is_some(){TEXT}else{DIM},
+                    DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);
+            }
+            draw(hdc,self.ui.small,&format!("v{}",odium_fileguard::updates::APP_VERSION),self.r(14,h-24,g.sidebar-8,h-4),DIM,
                 DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);
         }
         if self.debian_center() {
@@ -3353,7 +3410,7 @@ impl App {
         let body=match &self.host.updates[i]{
            Some((ins,Ok(cat)))=>cat.describe(component,*ins,self.l),
            Some((_,Err(e)))=>e.describe(self.l),
-           None if i==0=>self.t("Кнопка «Обновления» проверяет выпуски FRACTURE. Обновление программы отдельно от Desktop; проверка не запускается в фоне.","The Updates button checks FRACTURE releases. App and Desktop update independently; there is no background check.").into(),
+           None if i==0=>self.t("Кнопка «Обновления» проверяет выпуски FRACTURE. Проверка при запуске выполняется только с отдельного согласия. Загрузка ZIP только по команде.","The Updates button checks FRACTURE releases. Startup checks require separate consent. ZIP downloads require explicit action.").into(),
            None=>self.t("FRACTURE Desktop — отдельный необязательный пакет. Кнопка «Пакет ОС» проверяет доступность в GitHub. Встроенная Mini OS остаётся демо.","FRACTURE Desktop is an optional separate package. The OS package button checks GitHub availability. Built-in Mini OS remains a demo.").into()
         }; format!("{head}\n{body}\n\n")
     }
@@ -3370,7 +3427,15 @@ impl App {
                 g.lab_protocol_state,
                 g.lab_protocol.as_ref(),
             ) + "\n\n" + &self.update_text(odium_fileguard::updates::Component::Desktop),
-            Page::Settings => self.update_text(odium_fileguard::updates::Component::App)+&self.settings_contents(g),
+            Page::Settings => {
+                let mut t=self.update_text(odium_fileguard::updates::Component::App);
+                if let Some((version,path))=&g.staged_update {
+                    t+=&format!("\nZIP {version}: {}\n{}\n",path.display(),self.t("Только данные; установка не выполнена. Ctrl+A/C — копирование пути. Для ручного перехода закройте программу, сделайте отдельную копию архива, уберите .stage только с копии и сверьте опубликованный SHA-256. Извлекайте в новую папку, не поверх текущего EXE или Systems. Либо используйте официальный Setup по ссылке релиза, после проверки. Не запускайте неподтверждённые файлы.","Data only; not installed. Ctrl+A/C copies the path. For manual migration, close FRACTURE, make a separate archive copy, remove .stage from the copy and check the published SHA-256. Extract only to a new directory, not over the running EXE or Systems. Alternatively choose the verified official Setup from the release link. Do not execute unverified files."));
+                }
+                t+="\nhttps://github.com/odium-coder/FRACTURE/releases\n";
+                t+=&format!("\n{}\n",if g.auto_update{self.t("Проверка при запуске включена; только метаданные.","Startup check enabled; metadata only.")}else{self.t("Проверка при запуске выключена.","Startup check disabled.")});
+                t+&self.settings_contents(g)
+            },
         };
         if text == self.ui.report_text {
             return;
@@ -3419,7 +3484,9 @@ impl App {
         self.refresh_report(false);
         let g = &self.host;
         for (id, b) in &self.ui.buttons {
-            let active = if *id==DEBIAN_ACTION {
+            let active = if *id==UPDATE_SIDEBAR||*id==UPDATE_APP {g.update_job.is_none()}
+            else if *id==UPDATE_AUTO {g.update_job.is_none()}
+            else if *id==DEBIAN_ACTION {
                 self.debian_center() && !matches!(g.debian,DebianScreen::Probe|DebianScreen::CheckingComponents)
                   && if matches!(g.debian,DebianScreen::Download(_)|DebianScreen::Verify){g.debian_cancel.as_ref().is_some_and(|c|!c.load(Ordering::Acquire))}else{g.work.is_none()}
             } else if *id==MINI_TOOLS {
@@ -3453,6 +3520,66 @@ impl App {
             }
         }
         self.layout();
+    }
+    fn update_check(&mut self){
+        if self.host.update_job.is_some(){return}
+        let(tx,rx)=mpsc::channel();
+        self.host.update_job=Some(rx);self.host.update_downloading=false;self.host.stage_failed=false;
+        let spawn=std::thread::Builder::new().name("fracture-release-check".into()).spawn(move||{
+            use odium_fileguard::updates::Component::App;
+            let _=tx.send(UpdateEvent::Checked(crate::update_win::installed(App),crate::update_win::fetch(App)));
+        });
+        if spawn.is_err(){self.host.update_job=None;self.host.updates[0]=Some((odium_fileguard::updates::Installed::Version(odium_fileguard::updates::APP_VERSION),Err(odium_fileguard::updates::Error::Local)))}
+        self.refresh();
+    }
+    fn update_stage(&mut self){
+        if self.host.update_job.is_some(){return}
+        let Some(p)=self.pending_portable().cloned()else{self.update_check();return};
+        let prompt=format!("{}\n\n{} · {} {}\n\n{}",
+            self.t("Загрузить архив новой версии из официального репозитория?","Download the new version archive from the official repository?"),
+            p.name(),p.size(),self.t("байт","bytes"),
+            self.t("Будут проверены размер и SHA-256 GitHub. Это не подпись издателя. Архив сохраняется как данные; установка, распаковка и запуск не выполняются.","Size and GitHub SHA-256 will be checked. This is not a publisher signature. The archive is staged as data; no installation, extraction or execution."));
+        if msg(self.ui.hwnd,"FRACTURE",&prompt,MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)!=IDYES{return}
+        let(tx,rx)=mpsc::channel();
+        self.host.update_job=Some(rx);self.host.update_downloading=true;self.host.stage_failed=false;
+        let spawn=std::thread::Builder::new().name("fracture-release-stage".into()).spawn(move||{
+            let result=crate::update_win::stage(&p);let _=tx.send(UpdateEvent::Staged(p.version(),result));
+        });
+        if spawn.is_err(){self.host.update_job=None;self.host.update_downloading=false;self.host.stage_failed=true}
+        self.refresh();
+    }
+    fn update_preference(&mut self,enabled:bool){
+        self.host.startup_update_choice=false;
+        let saved=platform::save_update_preference(enabled);
+        self.host.auto_update=enabled&&saved.is_ok();
+        if saved.is_err(){msg(self.ui.hwnd,"FRACTURE",self.t("Не удалось сохранить выбор. Автопроверка отключена в этом сеансе; предыдущая запись могла сохраниться.","Could not save preference. Auto check is disabled for this session; the prior record may remain."),MB_OK|MB_ICONWARNING);}
+        self.refresh();
+    }
+    fn tick_updates(&mut self){
+        if self.host.startup_update_once {
+            self.host.startup_update_once=false;
+            if self.host.startup_update_choice {
+                let answer=msg(self.ui.hwnd,"FRACTURE",self.t("Проверять новые версии при запуске? Запрашиваются только публичные метаданные GitHub. Ваши файлы, хеши образцов и ключи не передаются. Загрузка и установка не запускаются автоматически.","Check for new versions at startup? Only public GitHub metadata are requested. No files, sample hashes or keys are sent. Downloads and installation are never automatic."),MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2);
+                self.update_preference(answer==IDYES);
+            }
+            if self.host.auto_update&&platform::read_update_preference().is_ok_and(|v|v==Some(true)){self.update_check();}
+        }
+        let Some(r)=self.host.update_job.as_ref().map(|rx|rx.try_recv())else{return};
+        let event=match r{Ok(e)=>Some(e),Err(mpsc::TryRecvError::Empty)=>return,Err(mpsc::TryRecvError::Disconnected)=>None};
+        self.host.update_job=None;
+        let was_download=self.host.update_downloading;self.host.update_downloading=false;
+        match event{
+            Some(UpdateEvent::Checked(local,result))=>{self.host.updates[0]=Some((local,result));}
+            Some(UpdateEvent::Staged(v,Ok(path)))=>{
+                self.host.staged_update=Some((v,path.clone()));self.host.stage_failed=false;
+                msg(self.ui.hwnd,"FRACTURE",&format!("{}\n\n{}\n\n{}",self.t("ZIP сохранён и проверен по SHA-256 GitHub.","ZIP staged and checked against GitHub SHA-256."),path.display(),self.t("Подпись издателя не подтверждена. Обновление не установлено; текущая программа и данные не изменены. Путь можно скопировать из Настроек. Для ручного перехода используй официальный релиз GitHub и проверь его контрольную сумму.","Publisher signature is not verified. No update was installed; the current app and data are unchanged. Copy the path from Settings. For a manual migration, use the official GitHub release and verify its checksum.")),MB_OK|MB_ICONINFORMATION);
+            }
+            Some(UpdateEvent::Staged(_,Err(e)))=>{
+                self.host.stage_failed=true;msg(self.ui.hwnd,"FRACTURE",&e.describe(self.l),MB_OK|MB_ICONWARNING);
+            }
+            None=>if was_download{self.host.stage_failed=true}else{self.host.updates[0]=Some((odium_fileguard::updates::Installed::Version(odium_fileguard::updates::APP_VERSION),Err(odium_fileguard::updates::Error::Local)))},
+        }
+        self.refresh();
     }
     fn run_work<F: FnOnce(&mpsc::Sender<Work>) -> Work + Send + 'static>(
         &mut self,
@@ -3770,6 +3897,11 @@ SHA-512 is verified after transfer. Existing media is not replaced; Linux is not
         if let Some(page) = page {
             self.navigate(page);
             return;
+        }
+        if id==UPDATE_SIDEBAR {self.update_stage();return}
+        if id==UPDATE_APP&&self.page==Page::Settings {self.update_check();return}
+        if id==UPDATE_AUTO&&self.page==Page::Settings&&self.host.update_job.is_none() {
+            self.update_preference(!self.host.auto_update);return
         }
         if id==DEBIAN_ACTION {self.debian_action();return}
         if id==MINI_TOOLS {
@@ -4693,6 +4825,7 @@ SHA-512 is verified after transfer. Existing media is not replaced; Linux is not
             }
             WM_TIMER => {
                 if w == 1 {
+                    self.tick_updates();
                     self.tick();
                     self.refresh_scrollbar();
                     if self
@@ -4735,7 +4868,7 @@ SHA-512 is verified after transfer. Existing media is not replaced; Linux is not
                     desktop_win::close();
                     return Some(0);
                 }
-                if self.host.work.is_some() {
+                if self.host.work.is_some() || self.host.update_downloading {
                     if matches!(self.host.debian,DebianScreen::Download(_)|DebianScreen::Verify) && self.host.debian_cancel.is_some() {
                         if msg(hwnd,"FRACTURE Desktop",self.t(
                             "Отменить загрузку Debian? Временный файл будет закрыт и удалён, если это возможно; уже сохранённый образ не удаляется. Закройте программу после завершения отмены.",
@@ -4871,7 +5004,8 @@ impl ButtonPaint {
         shade(p.hDC, r, backdrop);
         let primary = (id == PICK && !self.has_file)
             || (id == SCAN && self.has_file)
-            || matches!(id, DESKTOP_OPEN|DEBIAN_ACTION);
+            || matches!(id, DESKTOP_OPEN|DEBIAN_ACTION)
+            || (id==UPDATE_SIDEBAR && self.update_available);
         // AV is always an optional secondary action. Export is in Settings.
         let edge = if focus {
             TEXT
@@ -4968,7 +5102,13 @@ impl ButtonPaint {
         }
         r.top += self.s(2);
         r.bottom -= self.s(2);
-        let caption = if id==DEBIAN_ACTION {self.debian_caption} else if id==MINI_TOOLS {
+        let caption = if id==UPDATE_SIDEBAR {self.update_button}
+        else if id==UPDATE_AUTO {
+            if control_width<self.s(155){
+                if self.update_auto{self.lang.t("GitHub: вкл.","GitHub: on")}else{self.lang.t("GitHub: выкл.","GitHub: off")}
+            }else if self.update_auto{self.lang.t("GitHub при старте: вкл.","Startup GitHub: on")}else{self.lang.t("GitHub при старте: выкл.","Startup GitHub: off")}
+        }
+        else if id==DEBIAN_ACTION {self.debian_caption} else if id==MINI_TOOLS {
             if control_width<self.s(145) && self.mini_tools_caption=="Windows / Mini OS" { self.lang.t("Другие среды", "Other systems") }
             else { self.mini_tools_caption }
         } else if id == RESET && self.batch_running {
@@ -5379,6 +5519,7 @@ impl Layout {
             N_REPORT => (nav_x, nav_y + nav_stride, nav_w, nav_h),
             N_BEHAVIOR => (nav_x, nav_y + 2 * nav_stride, nav_w, nav_h),
             N_SETTINGS => (nav_x, nav_y + 3 * nav_stride, nav_w, nav_h),
+            UPDATE_SIDEBAR if self.h>=nav_y+3*nav_stride+nav_h+65 => (nav_x,self.h-62,nav_w,33),
             PICK if self.page == Page::Analysis => {
                 let width = (content / 3).clamp(104, 188);
                 (r - 14 - width, y + 10, width, 42)
@@ -5423,7 +5564,7 @@ impl Layout {
                 let width = (content * 2 / 5).clamp(92, 174);
                 (r - 13 - width, self.report_top + 5, width, 33)
             }
-            LANGUAGE | DETAILS | SAVE | IMPORT | VT_LOOKUP | CLEAR_RECENT | AUTO_AV | UPDATE_APP
+            LANGUAGE | DETAILS | SAVE | IMPORT | VT_LOOKUP | CLEAR_RECENT | AUTO_AV | UPDATE_APP | UPDATE_AUTO
                 if self.page == Page::Settings =>
             {
                 let split = Self::split_settings(content,self.h);
@@ -5436,8 +5577,9 @@ impl Layout {
                     CLEAR_RECENT if split => (2,1,2),
                     VT_LOOKUP => (1, 2, 4),
                     CLEAR_RECENT => (1, 3, 4),
-                    AUTO_AV => (self.settings_group_row(2), 0, 2),
-                    _ => (self.settings_group_row(2), 1, 2),
+                    AUTO_AV => (self.settings_group_row(2), 0, 3),
+                    UPDATE_AUTO => (self.settings_group_row(2), 1, 3),
+                    _ => (self.settings_group_row(2), 2, 3),
                 };
                 let col = ((content - 28).min(920) - (columns - 1) * 10).max(columns) / columns;
                 let dy = if self.compact { 4 } else { 21 };

@@ -14,6 +14,8 @@ mod platform;
 mod win;
 #[cfg(windows)]
 mod update_win;
+#[cfg(all(windows,feature="windows-guest-admin"))]
+mod clean_windows_guest_win;
 
 /// All CLI entry points use a new report file and never overwrite it.
 fn validate_output_name(out: &Path) -> io::Result<()> {
@@ -565,6 +567,28 @@ fn main() {
         std::process::exit(2);
     }
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    #[cfg(feature="windows-guest-admin")]
+    if args.first().is_some_and(|arg|arg=="--windows-guest") {
+        if args.len()==2 && args[1]=="help" {
+            println!("{}",odium_fileguard::clean_windows_guest::HELP);return;
+        }
+        #[cfg(windows)]
+        match clean_windows_guest_win::cli(&args[1..]) {
+            Ok(true)=>return,Ok(false)=>std::process::exit(3),
+            Err(e)=>{eprintln!("{e}");std::process::exit(2)}
+        }
+        #[cfg(not(windows))]
+        {
+            use odium_fileguard::clean_windows_guest as guest;
+            let result=(||->io::Result<()>{
+                let req=guest::parse(&args[1..])?;
+                let result=guest::Observation::blocked(req.action,"native_windows_hyperv_required");
+                write_json_report(&req.report,&serde_json::to_vec_pretty(&result).map_err(io::Error::other)?)
+            })();
+            match result {Ok(())=>std::process::exit(3),Err(e)=>{eprintln!("{e}");std::process::exit(2)}}
+        }
+    }
+
     #[cfg(all(windows,feature="desktop-qa"))]
     if args.len()==1 && args[0]=="--fixed-desktop-qa-selftest" {
         if let Err(e)=win::run_fixed_desktop_selftest(){eprintln!("{e}");std::process::exit(1)} return;

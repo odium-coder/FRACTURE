@@ -23,12 +23,13 @@ out+='''
 #[test]
 fn sweep_all_control_groups_at_layout_breakpoints() {
  let nav=[N_ANALYSIS,N_REPORT,N_BEHAVIOR,N_SETTINGS];
- let pages=[(Page::Analysis,vec![PICK,SCAN,AV,BATCH_PICK,RESET]),(Page::Report,vec![DETAILS,SAVE,IMPORT,VT_LOOKUP]),(Page::Behavior,vec![DESKTOP_CHECK,DESKTOP_OPEN,LAB_CHECK,LAB_START,UPDATE_DESKTOP,LAB_PROTOCOL_TEST]),(Page::Settings,vec![LANGUAGE,DETAILS,SAVE,IMPORT,VT_LOOKUP,CLEAR_RECENT,AUTO_AV,UPDATE_APP,ENGINE_CHECK])];
+ let pages=[(Page::Analysis,vec![PICK,SCAN,AV,BATCH_PICK,RESET]),(Page::Report,vec![DETAILS,SAVE,IMPORT,VT_LOOKUP]),(Page::Behavior,vec![DESKTOP_CHECK,DESKTOP_OPEN,LAB_CHECK,LAB_START,UPDATE_DESKTOP,LAB_PROTOCOL_TEST]),(Page::Settings,vec![LANGUAGE,DETAILS,SAVE,IMPORT,VT_LOOKUP,CLEAR_RECENT,AUTO_AV,UPDATE_AUTO,UPDATE_APP,ENGINE_CHECK])];
  for w in [420,479,480,509,510,583,584,619,620,639,640,719,720,819,820,849,850,899,900,1049,1050,1199,1200,1366,1920] {
   for h in [320,339,340,349,350,389,390,395,396,439,440,454,455,459,460,479,480,519,520,559,560,600,720,780,1080] {
    for (page,ids) in &pages{
     let l=Layout::new(w,h,*page);
-    let all:Vec<_>=nav.iter().chain(ids.iter()).map(|id|l.control(*id).unwrap()).collect();
+    let mut all:Vec<_>=nav.iter().chain(ids.iter()).map(|id|l.control(*id).unwrap()).collect();
+    if let Some(update)=l.control(UPDATE_SIDEBAR){assert!(update.0+update.2<=l.sidebar&&update.1+update.3<=h-24);all.push(update);}
     for i in 0..all.len(){let a=all[i];assert!(a.2>0&&a.3>0&&a.0>=0&&a.0+a.2<=w&&a.1>=0&&a.1+a.3<=h,"{w}x{h} {a:?}");
       for b in &all[i+1..]{assert!(a.0+a.2<=b.0||b.0+b.2<=a.0||a.1+a.3<=b.1||b.1+b.3<=a.1,"{w}x{h} {a:?} {b:?}");}}
     let head=match page{Page::Settings=>l.settings_header_height(),Page::Behavior=>l.lab_header_height(),_=>42};
