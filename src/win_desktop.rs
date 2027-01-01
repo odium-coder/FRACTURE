@@ -75,7 +75,7 @@ impl Worker {
      }
      thread::sleep(Duration::from_millis(10))
     }
-    guest.stop(&mut events);Ok(())
+    guest.stop(&mut events);guest.stopped_and_runtime_verified()?;Ok(())
    };
    let result=run();if let Ok(mut m)=s.lock(){m.frame=None;m.state=if result.is_ok(){State::Stopped}else{m.add(Log::Fault);State::Fault};m.add(Log::Close)}
   });Self{shared,tx,stop,power,release,cursor,join}

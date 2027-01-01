@@ -834,7 +834,7 @@ impl DesktopCheckState {
             Self::Unchecked => t("Локальные компоненты ещё не проверялись. Нажмите «Проверить среду».", "Local components have not been checked. Select Check environment."),
             Self::Checking => t("Проверяются локальные компоненты. Ни гостевая система, ни установка не запущены.", "Checking local components. No guest or installation has been started."),
             Self::Interrupted => t("Проверка не завершена; открытие контроллера заблокировано.", "Validation incomplete; opening the controller is blocked."),
-            Self::Checked { readiness: DesktopReadiness::RuntimeUnavailable, .. } => t("Доверенный локальный комплект среды выполнения не подтверждён (отсутствует или не удовлетворяет проверкам). Установка не запускалась.", "A trusted local runtime was not confirmed (missing or failed validation). No installer was started."),
+            Self::Checked { readiness: DesktopReadiness::RuntimeUnavailable, .. } => t("Точный локальный комплект QEMU не подтверждён. Отсутствующие, изменённые и лишние файлы также блокируют запуск. Сначала проверьте комплект; программа не удаляет файлы и не запускает установку.", "The exact local QEMU package was not confirmed. Missing, changed or extra files also block launch. Validate the package first; the app does not delete files or start an installer."),
             Self::Checked { readiness: DesktopReadiness::MediaUnavailable, .. } => t("Требуемый официальный образ Linux или подготовленные компоненты Desktop не подтверждены. Произвольные образы и файлы не принимаются.", "The required official Linux image or prepared Desktop components were not confirmed. Arbitrary images and files are not accepted."),
             Self::Checked { readiness: DesktopReadiness::RamUnavailable, .. } => t("Нет подтверждённого доступного варианта объёма RAM с резервом памяти хоста. Запуск заблокирован.", "No RAM option with the required host memory reserve was confirmed. Launch is blocked."),
             Self::Checked { readiness: DesktopReadiness::Ready, .. } if self.can_open() => t("Локальные компоненты прошли проверку. Можно открыть отдельный контроллер, который повторно проверит среду и предложит объём RAM. Это не доказательство загрузки гостя или надёжности изоляции.", "Local components passed validation. Open the separate controller, which revalidates the environment and offers RAM choices. This is not proof of guest boot or isolation security."),
@@ -1694,7 +1694,7 @@ fn draw_caption(hdc: HDC, f: HFONT, text: &str, rect: RECT, color: u32, left_ali
 fn create(l: Lang) {
     unsafe {
         let instance = GetModuleHandleW(null());
-        let class = wide("FractureDesktopPreview1");
+        let class = wide("FractureDesktopPreview2");
         let mut wc: WNDCLASSW = std::mem::zeroed();
         wc.hInstance = instance;
         wc.lpfnWndProc = Some(wnd);

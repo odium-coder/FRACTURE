@@ -6,13 +6,14 @@ use serde::Deserialize;
 use std::{cmp::Ordering,fmt};
 pub const API_PATH:&str="/repos/odium-coder/FRACTURE/releases?per_page=50";
 pub const MAX_BODY:usize=1024*1024;
-pub const APP_VERSION:Version=Version([0,6,4,1]);
+pub const APP_VERSION:Version=Version([0,6,4,2]);
 pub const REPO:&str="https://github.com/odium-coder/FRACTURE";
 // Exact semantic preview aliases, never stable candidates.
 fn semantic_preview_version(tag:&str)->Option<Version>{match tag{
  "v0.6.3-update.preview.2"=>Some(Version([0,6,3,2])),
  "v0.6.3-ui.preview.3"=>Some(Version([0,6,3,3])),
  "v0.6.4-desktop.preview.1"=>Some(Version([0,6,4,1])),
+ "v0.6.4-desktop.preview.2"=>Some(Version([0,6,4,2])),
  _=>None,
 }}
 #[derive(Clone,Copy,Debug,Eq,PartialEq)]
@@ -134,16 +135,19 @@ pub fn descriptor(c:Component,found:&Found,issuer:&str,self_uri:&str)->Result<St
  assert_eq!(a.version("v0.6.3-update.preview.2"),Some(Version([0,6,3,2])));
  assert_eq!(a.version("v0.6.3-ui.preview.3"),Some(Version([0,6,3,3])));
  assert_eq!(a.version("v0.6.3.3"),Some(Version([0,6,3,3])));
- assert_eq!(a.version("v0.6.4-desktop.preview.1"),Some(APP_VERSION));
- assert_eq!(a.version("v0.6.4.1"),Some(APP_VERSION));
+ assert_eq!(a.version("v0.6.4-desktop.preview.1"),Some(Version([0,6,4,1])));
+ assert_eq!(a.version("v0.6.4.1"),Some(Version([0,6,4,1])));
+ assert_eq!(a.version("v0.6.4-desktop.preview.2"),Some(APP_VERSION));
+ assert_eq!(a.version("v0.6.4.2"),Some(APP_VERSION));
  assert_eq!(d.version("desktop-v0.6.3-ui.preview.3"),None);
  assert!(a.version("v0.6.3-ui.preview.4").is_none());
- let cat=p(vec![release(a,"v0.6.3-update.preview.2",true,false),release(a,"v0.6.3.3",true,false),release(a,"v0.6.4.1",true,false)],a).unwrap();
+ let cat=p(vec![release(a,"v0.6.3-update.preview.2",true,false),release(a,"v0.6.3.3",true,false),release(a,"v0.6.4.1",true,false),release(a,"v0.6.4.2",true,false)],a).unwrap();
  assert_eq!(cat.latest.as_ref().unwrap().version,APP_VERSION);assert!(cat.stable.is_none());
  assert!(cat.action(Installed::Version(Version([0,6,3,0])),a,Some("CN=Test")).is_none());
  assert_eq!(p(vec![release(a,"v0.6.3-update.preview.2",false,true)],a),Err(Error::Invalid));
  assert_eq!(p(vec![release(a,"v0.6.3-ui.preview.3",false,true)],a),Err(Error::Invalid));
  assert_eq!(p(vec![release(a,"v0.6.4-desktop.preview.1",false,true)],a),Err(Error::Invalid));
+ assert_eq!(p(vec![release(a,"v0.6.4-desktop.preview.2",false,true)],a),Err(Error::Invalid));
  }
  #[test]fn advisory_preview_not_deployable(){let a=Component::App;let q=p(vec![release(a,"v0.6.2.5BugFix",true,false)],a).unwrap();
  assert_eq!(q.latest.as_ref().unwrap().tag,"v0.6.2.5BugFix");assert!(q.stable.is_none());assert!(q.action(Installed::Version(APP_VERSION),a,Some("CN=Test Publisher")).is_none());assert!(q.describe(a,Installed::Version(APP_VERSION),Lang::Ru).contains("понижение"));}

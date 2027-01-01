@@ -117,6 +117,37 @@ pub fn ppm(mut r:impl BufRead)->io::Result<Frame> {
 pub fn quote_arg(s:&str)->io::Result<String>{if s.contains('\0') {return Err(bad("arg contains NUL"))}
  let mut o=String::from("\"");let mut n=0;for c in s.chars(){if c=='\\'{n+=1;continue}if c=='"'{o.extend(std::iter::repeat_n('\\',n*2+1))}else{o.extend(std::iter::repeat_n('\\',n))}n=0;o.push(c)}o.extend(std::iter::repeat_n('\\',n*2));o.push('"');Ok(o)}
 pub fn drive(path:&Path,index:u8)->io::Result<String>{if !matches!(index,2|3){return Err(bad("CD slot"))}let s=path.to_str().ok_or_else(||bad("CD path Unicode"))?;if s.contains(['\r','\n','\0']){return Err(bad("CD path controls"))}Ok(format!("file={},if=ide,index={index},media=cdrom,format=raw,readonly=on",s.replace(',',",,")))}
+/// Child-only environment policy. The OS directory and trusted package bin
+/// remain real; all application writable paths are under one private session.
+pub const SESSION_DIRS:&[&str]=&["work","temp","home","roaming","local","drive","drive/ProgramData","cache","config","data","runtime"];
+pub fn session_subpath(session:&Path,sub:&str)->io::Result<PathBuf>{
+ if !SESSION_DIRS.contains(&sub){return Err(bad("unknown private session directory"))}
+ // PathBuf::join("drive/ProgramData") can preserve '/' on Windows.
+ // Join one canonical DOS component at a time; the strict guard rejects aliases.
+ Ok(sub.split('/').fold(session.to_path_buf(),|p,c|p.join(c)))
+}
+pub fn session_environment(session:&Path,bin:&Path,system32:&Path)->io::Result<Vec<String>>{
+ fn t(p:&Path)->io::Result<&str>{p.to_str().filter(|s|!s.contains(['\0','\r','\n'])).ok_or_else(||bad("session path Unicode or controls"))}
+ if !session.is_absolute()||!bin.is_absolute()||!system32.is_absolute(){return Err(bad("session paths must be absolute"))}
+ // An inherited PATH or shell environment is never used. Reject delimiters
+ // in both entries rather than quietly creating another DLL search directory.
+ if t(bin)?.contains(';')||t(system32)?.contains(';'){return Err(bad("unsafe runtime or system search path"))}
+ if session.starts_with(bin)||bin.starts_with(session)||session.starts_with(system32)||system32.starts_with(session){return Err(bad("private session and trusted installation must be separate"))}
+ let windows=system32.parent().ok_or_else(||bad("Windows directory"))?;
+ let value=|name:&str,sub:&str|->io::Result<String>{Ok(format!("{name}={}",t(&session_subpath(session,sub)?)?))};
+ let mut env=vec![
+   format!("PATH={};{}",t(bin)?,t(system32)?),format!("SystemRoot={}",t(windows)?),format!("WINDIR={}",t(windows)?),
+   value("TEMP","temp")?,value("TMP","temp")?,value("HOME","home")?,value("USERPROFILE","home")?,
+   value("APPDATA","roaming")?,value("LOCALAPPDATA","local")?,
+   // Windows library/registry cache expansion of %SystemDrive% must resolve
+   // to PRIVATE scratch, never to the actual OS ProgramData or trusted bin.
+   // This intentionally acts as a child-only path prefix, not a real drive.
+   value("SystemDrive","drive")?,value("ProgramData","drive/ProgramData")?,value("ALLUSERSPROFILE","drive/ProgramData")?,
+   value("XDG_CACHE_HOME","cache")?,value("XDG_CONFIG_HOME","config")?,value("XDG_DATA_HOME","data")?,value("XDG_RUNTIME_DIR","runtime")?
+ ];
+ env.sort_by_key(|s|s.split_once('=').map(|(k,_)|k.to_ascii_lowercase()).unwrap_or_default());Ok(env)
+}
+pub fn private_cwd(session:&Path)->PathBuf {session.join("work")}
 /// Build closed QEMU argument policy. The Windows caller separately verifies and
 /// locks paths in complete pinned media/runtime trees before invoking this.
 pub fn desktop_args(runtime:&Path,media:&Path,companion:&Path,ram:u32)->io::Result<Vec<String>> {
@@ -171,5 +202,22 @@ mod tests {
  }
  #[cfg(feature="desktop-qa")]
  #[test]fn only_fixed_qa_name(){let a=fixed_qa_args(Path::new("trusted"),Path::new(QA_IMAGE),2304).unwrap();assert!(a.iter().any(|v|v.contains("if=floppy,index=0,format=raw,readonly=on")));assert!(fixed_qa_args(Path::new("trusted"),Path::new("other.img"),2304).is_err());}
+ #[test]fn session_environment_does_not_write_runtime(){
+ let root=if cfg!(windows){PathBuf::from(r"C:\")}else{PathBuf::from("/")};
+ let session=root.join("scratch").join("private-session");let bin=root.join("trusted").join("runtime").join("ucrt64").join("bin");let sys=root.join("windows").join("System32");
+ let (session,bin,sys)=(session.as_path(),bin.as_path(),sys.as_path());
+ let env=session_environment(session,bin,sys).unwrap();let entries:std::collections::BTreeMap<_,_>=env.iter().map(|v|v.split_once('=').unwrap()).collect();
+ assert_eq!(private_cwd(session),session.join("work"));
+ assert_eq!(entries["PATH"],format!("{};{}",bin.display(),sys.display()));
+ assert_eq!(entries["SystemRoot"],sys.parent().unwrap().to_str().unwrap());assert_eq!(entries["WINDIR"],sys.parent().unwrap().to_str().unwrap());
+ for key in ["TEMP","TMP","USERPROFILE","HOME","APPDATA","LOCALAPPDATA","SystemDrive","ProgramData","ALLUSERSPROFILE","XDG_CACHE_HOME","XDG_CONFIG_HOME","XDG_DATA_HOME","XDG_RUNTIME_DIR"]{assert!(Path::new(entries[key]).starts_with(session),"{key}");assert!(!Path::new(entries[key]).starts_with(bin),"{key}");}
+ assert_eq!(Path::new(entries["SystemDrive"]).join("ProgramData"),Path::new(entries["ProgramData"]));
+ assert!(session_environment(bin,bin,sys).is_err());assert!(session_environment(&bin.join("session"),bin,sys).is_err());
+ assert!(session_environment(session,&root.join("trusted").join("bin;unknown"),sys).is_err());assert!(session_environment(Path::new("relative"),bin,sys).is_err());
+ assert!(SESSION_DIRS.contains(&"work")&&SESSION_DIRS.contains(&"drive/ProgramData"));
+ assert_eq!(session_subpath(session,"drive/ProgramData").unwrap(),session.join("drive").join("ProgramData"));
+ assert!(session_subpath(session,"drive/../outside").is_err());
+ if cfg!(windows){assert!(!session_subpath(session,"drive/ProgramData").unwrap().to_string_lossy().contains('/'));assert!(!entries["ProgramData"].contains('/'));}
+ }
  #[test]fn sha(){assert!(verify_sha256(Cursor::new(b"abc"),3,"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad").is_ok());assert!(verify_sha256(Cursor::new(b"abc"),2,"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad").is_err())}
 }

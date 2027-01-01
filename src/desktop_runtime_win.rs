@@ -16,6 +16,7 @@ pub fn memory()->Option<Memory>{let mut m:MEMORYSTATUSEX=unsafe{std::mem::zeroed
 pub enum Profile {Desktop,#[cfg(feature="desktop-qa")] FixedQa}
 pub struct Approved {
  pub profile:Profile,
+ pub runtime_file_count:usize,
  pub runtime:PathBuf,
  pub exe:PathBuf,
  pub media:PathBuf,
@@ -65,14 +66,14 @@ pub fn readiness()->d::Readiness{
 }
 pub fn approve(ram:u32,profile:Profile)->io::Result<Approved>{
  if memory().is_none_or(|m|!m.permits(ram)){return Err(d::bad("Insufficient memory"))}
- let r=root()?;let runtime=r.join("runtime").join("qemu-msys2-ucrt64-11.2.0-1");let (mut files,mut guards)=verify_tree(&runtime)?;
+ let r=root()?;let runtime=r.join("runtime").join("qemu-msys2-ucrt64-11.2.0-1");let (mut files,mut guards)=verify_tree(&runtime)?;let runtime_file_count=files.len();
  let (media,companion,mut media_files,guard)=match profile{
  Profile::Desktop=>verify_media(&r)?,
  #[cfg(feature="desktop-qa")]
  Profile::FixedQa=>{let folder=r.join("qa");let guard=paths::guard_directory(&folder)?;let path=folder.join(d::QA_IMAGE);let f=paths::open_local_file(&path)?;d::verify_sha256(&f,d::QA_SIZE,d::QA_HASH)?;(path,None,vec![f],guard)}
  };files.append(&mut media_files);guards.push(guard);
  if memory().is_none_or(|m|!m.permits(ram)){return Err(d::bad("Available memory changed"))}
- Ok(Approved{profile,exe:runtime.join(d::RUNTIME_EXE),runtime,media,companion,_files:files,_dirs:guards})
+ Ok(Approved{profile,runtime_file_count,exe:runtime.join(d::RUNTIME_EXE),runtime,media,companion,_files:files,_dirs:guards})
 }
 struct Handle(HANDLE);
 impl Handle{fn new(v:HANDLE)->io::Result<Self>{if v.is_null()||v==INVALID_HANDLE_VALUE{Err(err())}else{Ok(Self(v))}}fn into_file(self)->File{let h=self.0;std::mem::forget(self);unsafe{File::from_raw_handle(h.cast())}}}
@@ -85,7 +86,6 @@ impl Drop for Attributes{fn drop(&mut self){unsafe{DeleteProcThreadAttributeList
 struct Process{job:Handle,process:Handle}
 impl Process{fn running(&self)->bool{(unsafe{WaitForSingleObject(self.process.0,0)})==WAIT_TIMEOUT}}
 impl Drop for Process{fn drop(&mut self){unsafe{TerminateJobObject(self.job.0,1);WaitForSingleObject(self.process.0,3000);}}}
-fn path_str(p:&Path)->io::Result<&str>{p.to_str().ok_or_else(||d::bad("non-Unicode Windows path"))}
 fn system32()->io::Result<String>{let mut b=[0u16;4096];let n=unsafe{GetSystemDirectoryW(b.as_mut_ptr(),b.len()as u32)}as usize;if n==0||n>=b.len(){return Err(err())}String::from_utf16(&b[..n]).map_err(|_|d::bad("Windows system directory"))}
 fn start_direct(a:&Approved,ram:u32,tmp:&Path)->io::Result<(Process,File,File)>{
  let (in_child,in_parent)=pipe()?;no_inherit(&in_parent)?;
@@ -103,12 +103,15 @@ fn start_direct(a:&Approved,ram:u32,tmp:&Path)->io::Result<(Process,File,File)>{
  #[cfg(feature="desktop-qa")] Profile::FixedQa=>d::fixed_qa_args(&a.runtime,&a.media,ram)?,
  };
  let mut line=wide(args.iter().map(|a|d::quote_arg(a)).collect::<io::Result<Vec<_>>>()?.join(" "));
- let sys=system32()?;let bin=a.exe.parent().ok_or_else(||d::bad("runtime bin"))?;let win=Path::new(&sys).parent().ok_or_else(||d::bad("Windows directory"))?;
- // Do not inherit host PATH, proxy/plugin/loader or debug settings.
- let mut env:Vec<u16>=Vec::new();for e in [format!("PATH={};{sys}",path_str(bin)?),format!("SystemRoot={}",path_str(win)?),format!("TEMP={}",path_str(tmp)?),format!("TMP={}",path_str(tmp)?),format!("WINDIR={}",path_str(win)?)] {env.extend(e.encode_utf16());env.push(0)}env.push(0);
+ let sys=system32()?;let bin=a.exe.parent().ok_or_else(||d::bad("runtime bin"))?;
+ let cwd=d::private_cwd(tmp);
+ let cwd_w=wide(&cwd);
+ // Explicit absolute exe, BIOS and firmware still resolve in the verified package.
+ // Cwd, cache and profile paths now resolve ONLY under this private session.
+ let mut env:Vec<u16>=Vec::new();for e in d::session_environment(tmp,bin,Path::new(&sys))?{env.extend(e.encode_utf16());env.push(0)}env.push(0);
  let mut pi:PROCESS_INFORMATION=unsafe{std::mem::zeroed()};
  if memory().is_none_or(|m|!m.permits(ram)){return Err(d::bad("Available memory changed"))}
- let ok=unsafe{CreateProcessW(wide(&a.exe).as_ptr(),line.as_mut_ptr(),null(),null(),1,CREATE_SUSPENDED|CREATE_NO_WINDOW|CREATE_UNICODE_ENVIRONMENT|EXTENDED_STARTUPINFO_PRESENT,env.as_ptr().cast(),wide(bin).as_ptr(),&startup.StartupInfo,&mut pi)};
+ let ok=unsafe{CreateProcessW(wide(&a.exe).as_ptr(),line.as_mut_ptr(),null(),null(),1,CREATE_SUSPENDED|CREATE_NO_WINDOW|CREATE_UNICODE_ENVIRONMENT|EXTENDED_STARTUPINFO_PRESENT,env.as_ptr().cast(),cwd_w.as_ptr(),&startup.StartupInfo,&mut pi)};
  if ok==0{return Err(err())}
  let process=Handle::new(pi.hProcess)?;let main=Handle::new(pi.hThread)?;
  if unsafe{AssignProcessToJobObject(job.0,process.0)}==0{unsafe{TerminateProcess(process.0,1);WaitForSingleObject(process.0,3000);}return Err(d::bad("VM process could not be contained in its owned job"))}
@@ -116,11 +119,30 @@ fn start_direct(a:&Approved,ram:u32,tmp:&Path)->io::Result<(Process,File,File)>{
  drop((in_child,out_child,nul,main));
  Ok((process,in_parent.into_file(),out_parent.into_file()))
 }
+#[derive(Debug)]
+pub struct StopEvidence {pub runtime_before:usize,pub runtime_after:usize,pub private_cache_files:usize}
+fn private_file_count(root:&Path)->io::Result<usize>{
+ use std::os::windows::fs::MetadataExt;
+ let mut stack=vec![root.to_path_buf()];let mut files=0usize;let mut count=0usize;
+ while let Some(p)=stack.pop(){
+   let m=fs::symlink_metadata(&p)?;
+   if m.file_attributes()&FILE_ATTRIBUTE_REPARSE_POINT!=0{return Err(d::bad("unexpected reparse object in private cache"))}
+   if m.is_dir(){for e in fs::read_dir(p)?{stack.push(e?.path());count+=1;if count>4096{return Err(d::bad("private cache count bound"))}}}
+   else if m.is_file(){files+=1;}else{return Err(d::bad("unexpected private cache object"))}
+ }Ok(files)
+}
 pub struct Guest{process:Process,tx:File,rx:Receiver<io::Result<serde_json::Value>>,serial:u64,pub actual_ram_mib:u32,frame:PathBuf,_folder:tempfile::TempDir,_approved:Approved}
 impl Guest {
  pub fn start(a:Approved,ram:u32)->io::Result<Self>{
   // No arbitrary file path accepted. Same-user tampering is not a security boundary.
   let folder=tempfile::Builder::new().prefix("fracture-known-desktop-").tempdir()?;let _guard=paths::guard_directory(folder.path())?;drop(_guard);
+  for sub in d::SESSION_DIRS{
+       let dir=d::session_subpath(folder.path(),sub)?;
+       fs::create_dir(&dir)?;
+       // Refuse reparse/alias filesystem paths. Do not hold write-sharing
+       // locks on private directories because this child may write its own cache.
+       drop(paths::guard_directory(&dir)?);
+  }
   let frame=folder.path().join("frame.ppm");let (process,tx,rx)=start_direct(&a,ram,folder.path())?;
   let (sender,receiver)=mpsc::sync_channel(16);
   thread::spawn(move||{let mut r=BufReader::new(rx);loop{let value=d::line(&mut r);let stop=value.is_err();if sender.send(value).is_err()||stop{break}}});
@@ -145,8 +167,16 @@ impl Guest {
  }
  pub fn running(&self)->bool{self.process.running()}
  pub fn stop(&mut self,events:&mut impl FnMut(d::Event)){if self.running(){let _=self.call(Command::Quit,events);}}
- #[cfg(feature="desktop-qa")]
- pub fn wait_stopped(&self)->bool{(unsafe{WaitForSingleObject(self.process.process.0,3500)})==WAIT_OBJECT_0}
+ pub fn stopped_and_runtime_verified(&self)->io::Result<StopEvidence>{
+   let mut stopped=(unsafe{WaitForSingleObject(self.process.process.0,3500)})==WAIT_OBJECT_0;
+   if !stopped {unsafe{TerminateJobObject(self.process.job.0,1)};stopped=(unsafe{WaitForSingleObject(self.process.process.0,3500)})==WAIT_OBJECT_0;}
+   if !stopped{return Err(d::bad("owned runtime process did not exit"))}
+   // Still holding original runtime handles. Every pinned file is hashed
+   // again and EVERY new entry is refused. No cleanup inside runtime.
+   let (files,_guards)=verify_tree(&self._approved.runtime)?;
+   let private_cache_files=private_file_count(&self._folder.path().join("drive").join("ProgramData"))?.checked_add(private_file_count(&self._folder.path().join("cache"))?).ok_or_else(||d::bad("cache count"))?;
+   Ok(StopEvidence{runtime_before:self._approved.runtime_file_count,runtime_after:files.len(),private_cache_files})
+ }
 }
 
 #[cfg(feature="desktop-qa")]
@@ -171,9 +201,9 @@ pub fn fixed_selftest()->io::Result<()>{
     thread::sleep(Duration::from_secs(1));let text=g.frame(&mut event)?;
     g.call(Command::Key{code:"g",down:true},&mut event)?;thread::sleep(Duration::from_millis(100));g.call(Command::Key{code:"g",down:false},&mut event)?;
     thread::sleep(Duration::from_secs(1));let graphics=g.frame(&mut event)?;
-    stage="owned-process shutdown";let ram_actual=g.actual_ram_mib;g.stop(&mut event);let stopped=g.wait_stopped();
+    stage="owned-process shutdown and exact runtime revalidation";let ram_actual=g.actual_ram_mib;g.stop(&mut event);let evidence=g.stopped_and_runtime_verified()?;let stopped=true;
     let changed=frame_hash(&text)!=frame_hash(&graphics);
-    Ok(json!({"schema":1,"qa_only":true,"mode":"fixed BIOS fixture; not Debian or Windows guest","pin_sha256":d::QA_HASH,"qmp_handshake":true,"ram_requested_mib":ram,"ram_qmp_mib":ram_actual,"dimensions_initial":[initial.width,initial.height],"dimensions":[graphics.width,graphics.height],"frame_sha256_initial":frame_hash(&initial),"frame_sha256_before":before_hash,"frame_sha256_text":frame_hash(&text),"frame_sha256_graphics":frame_hash(&graphics),"guest_key_navigation_changed_frame":changed,"qemu_process_exited":stopped,"guest_shutdown_claimed":false,"events":observed,"passed":changed&&stopped}))
+    Ok(json!({"schema":1,"qa_only":true,"mode":"fixed BIOS fixture; not Debian or Windows guest","pin_sha256":d::QA_HASH,"qmp_handshake":true,"ram_requested_mib":ram,"ram_qmp_mib":ram_actual,"dimensions_initial":[initial.width,initial.height],"dimensions":[graphics.width,graphics.height],"frame_sha256_initial":frame_hash(&initial),"frame_sha256_before":before_hash,"frame_sha256_text":frame_hash(&text),"frame_sha256_graphics":frame_hash(&graphics),"guest_key_navigation_changed_frame":changed,"qemu_process_exited":stopped,"runtime_tree_after_exit_verified":stopped,"runtime_file_count_before":evidence.runtime_before,"runtime_file_count_after":evidence.runtime_after,"child_cwd_kind":"private session/work","private_cache_files":evidence.private_cache_files,"runtime_manifest_sha256":"c216e03f2bd20edd51afc631101f09e7f053a3dba855d69f9a7e692ac474e170","guest_shutdown_claimed":false,"events":observed,"passed":changed&&stopped}))
  };
  let result=run();
  let report=match result{Ok(doc)=>doc,Err(ref e)=>json!({"schema":1,"qa_only":true,"mode":"fixed BIOS fixture only","passed":false,"stage":stage,"error":e.to_string(),"guest_shutdown_claimed":false})};

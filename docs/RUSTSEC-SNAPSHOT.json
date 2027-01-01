@@ -3,7 +3,7 @@
   "official_snapshot_url": "https://github.com/RustSec/advisory-db/archive/refs/heads/main.tar.gz",
   "snapshot_sha256": "22aff8997d67c6e360b4850af6c9908b840d29b0af5d7c6623d589a88fa6db84",
   "lock_sha256": {
-    "Cargo.lock": "9be79b388caf44dbb189f2b18880253fe7e7c8762d4ee337d6fbc705aa085a85",
+    "Cargo.lock": "7ad148045a20cc85a9e471669a855890a4e292222c8834239cd63de4aa8b7115",
     "installer/Cargo.lock": "0e7584eb51b285ca2e969ffee42fd9d760f382e0ca42bdeb3de606d8433ebc39"
   },
   "distinct_lock_versions": 54,

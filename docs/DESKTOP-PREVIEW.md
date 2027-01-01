@@ -1,10 +1,14 @@
-# FRACTURE Desktop 0.6.4-desktop.preview.1
+# FRACTURE Desktop 0.6.4-desktop.preview.2
 
 ## Scope
 
 This is a native Windows viewer/controller for one known benign Debian Live XFCE image with a pinned FRACTURE Field Edition companion. It is **not a newly written Windows-compatible OS**, behavioral malware sandbox, hypervisor security certification or authorization to launch unknown files. The current Debian guest boots the stock desktop; the read-only companion is attached but does not silently apply every theme or install the guest system. The fixed Mini OS remains a different, embedded original x86 demo. The future licensed Windows guest is blocked.
 
-The application is portable-only (PE numeric 0.6.4.1); settings `%LOCALAPPDATA%\OdiumFileGuard-desktop-preview-1`. System data under `%LOCALAPPDATA%\FRACTURE\Systems` is independent of application location. No automatic provisioning, installer, privileged action, auto-update installation or prior data deletion occurs.
+The application is portable-only (PE numeric 0.6.4.2); settings `%LOCALAPPDATA%\OdiumFileGuard-desktop-preview-1`. System data under `%LOCALAPPDATA%\FRACTURE\Systems` is independent of application location. No automatic provisioning, installer, privileged action, auto-update installation or prior data deletion occurs.
+
+## 0.6.4.2 runtime cache fix
+
+The previous native Windows fixed QA session succeeded, then the normal preflight correctly rejected unexpected runtime cache files. The observed QEMU working-directory/environment interaction resolved literal `%SystemDrive%` inside the verified runtime bin tree. The corrected controller uses a separate owned per-session working directory and child-only environment for mutable runtime data. Every allowed private subdirectory is joined as individual DOS path components (not a slash-containing string), preserving the strict Windows directory guard. The controller re-verifies the pinned runtime after its owned process exits. The complete pinned tree must still match; no extra objects are allowed and the app does not delete pre-existing unexpected files. Restore only the independently verified runtime package if an earlier session dirtied it; do not bypass validation. The preceding fixed guest smoke is not proof of Debian boot in this corrected build.
 
 ## Known local components
 
