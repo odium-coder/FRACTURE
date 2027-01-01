@@ -1,3 +1,17 @@
+# FRACTURE 0.6.5-preview.1 · Windows x64 · Desktop provisioning preview
+
+**Unsigned development preview, numeric Windows version 0.6.5.1.** Native Rust static file inspection and a known benign Linux Desktop controller. This is not a tested production sandbox, full antivirus, or unrestricted Windows guest.
+
+- Portable: распакуйте архив в новую приватную локальную папку и откройте FRACTURE.exe. Setup устанавливает этот же точный EXE в отдельную папку выпуска; старые версии не удаляются без отдельного выбора.
+- «Мини-система» сразу проверяет локальный образ Debian; если он отсутствует, предлагает **Установить Linux Debian?**. После отдельного подтверждения загружается только известный официальный Debian 13.8 XFCE Live ISO (3.847 ГБ). Показаны фактические байты, процент и примерно оставшееся время; отмена доступна до сохранения. SHA-512 проверяется перед неперезаписывающим сохранением. Это подготовка образа, не запуск и не установка гостевой ОС.
+- Запуск Linux возможен только после повторной проверки закреплённого комплекта QEMU, образа, CD оформления и доступной RAM. QEMU и CD пока не поставляются и не скачиваются автоматически. Windows Lab и встроенная Mini OS (демо) доступны в отдельном разделе «Windows / Mini OS»; Windows-готовность использует реальные сведения хоста, но требования и отдельная лицензия не подтверждены, установка и запуск Windows отключены.
+- Настройки этого Preview: `%LOCALAPPDATA%\OdiumFileGuard-desktop-preview-1`; системные образы и runtime хранятся независимо: `%LOCALAPPDATA%\FRACTURE\Systems`. Setup/Portable и проверка обновлений не удаляют системные данные.
+- [Debian provisioning](docs/DEBIAN-PROVISIONING.md) · [Desktop controller](docs/DESKTOP-PREVIEW.md) · [Windows readiness](docs/WINDOWS-GUEST-READINESS.md) · [Setup 0.6.5](docs/QA-SETUP-065-SOURCE.md) · [QA](docs/QA-DESKTOP-PREVIEW.md).
+
+This build preserves the previous strict 361-file QEMU manifest, private runtime working/cache paths and reusable GDI backbuffer. Native Windows end-to-end downloads, ordinary Debian Desktop boot, visual flicker and independent isolation verification remain untested for this build. No arbitrary guest files, elevation, host feature activation, automatic application deployment or private QA executable.
+
+## Historical releases (not setup instructions for this Preview)
+
 # FRACTURE 0.6.4-desktop.preview.3 · Windows x64 Desktop Preview · viewport fix
 
 **Unsigned, portable development preview.** This release is not a new Setup and is not a verified production sandbox. Earlier Setup and app instructions remain historical below. Do not install an older Setup expecting this build.

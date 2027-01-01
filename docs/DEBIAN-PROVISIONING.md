@@ -1,0 +1,23 @@
+# FRACTURE Desktop — real Debian media download
+## User flow
+The new Mini-system tab opens with a centered single-purpose state:
+1. Read-only local probe (never downloads automatically). If the pinned ISO is missing, the window displays **Установить Linux Debian?** / **Install Linux Debian?** and the exact planned 3.847 GB.
+2. The install button requests explicit confirmation of the exact planned 3,847,454,720-byte ISO, location and no automatic launch before initiating an HTTPS download of the exact known benign Debian 13.8 XFCE Live ISO. The same page shows bytes written, decimal GB (1 GB = 1,000,000,000 bytes), percentage rounded down, and estimated remaining time from bytes and elapsed time. Cancellation is cooperative; an in-progress network read can finish or time out first.
+3. Complete transfer is not deployment. SHA-512 is checked while streaming and rechecked through the exclusively held file before a same-volume atomic, non-replacing rename. After the atomic save, component verification is distinct and no longer cancellable as a download. The completion screen and Done button report an image download, not a running OS. Existing saved images are not deleted.
+4. Launch is enabled only if the existing full local verified-runtime, official ISO, companion-CD, and RAM preflight succeeds. A missing QEMU tree or companion remains a real blocker and has its own status. The existing controller revalidates before session launch. No unknown files, installer execution, UAC, host feature changes, shared folders or guest network are introduced.
+
+The exact file is saved in `%LOCALAPPDATA%\FRACTURE\Systems\desktop\debian-live-13.8.0-amd64-xfce.iso`. Existing final files are verified, never silently replaced or deleted. The exclusive fresh staging name is `debian-download.partial`, dropped/marked for deletion via its owned Win32 handle on ordinary failure/cancel. After abrupt termination, a leftover stage may remain; the program will not reuse or automatically delete it. On that status, close other FRACTURE sessions and inspect the specific leftover file before taking any manual deletion action. This is not protection from privileged or same-account tampering.
+
+## Immutable download identity
+- Exact single HTTPS URL: `https://gemmei.ftp.acc.umu.se/debian-cd/current-live/amd64/iso-hybrid/debian-live-13.8.0-amd64-xfce.iso`.
+- Expected length: 3,847,454,720 bytes.
+- SHA-512: `71e9088e8ed73828d77c28a2f6da8b0d1885c0fe669ef359beb1aa92316358786e1cf15cfa9fe2fc84f1746dc38275acbe56f1aad67496b8e6be73c716fcbd45`.
+- This mirror/file/hash combination is the previously verified official Debian image (Debian-signed SHA512SUMS in the independent reference build). Debian's [official mirror list](https://www.debian.org/CD/http-ftp/) lists the Swedish main image server and ftp.acc.umu.se. See Debian's [image verification guidance](https://www.debian.org/CD/verify).
+- The file name is version-pinned even though the current-live parent directory can change when the next Debian release arrives. A vanished 13.8 file returns a clear error. No newer ISO, arbitrary mirror, automatically followed redirect, credential or insecure fallback.
+- Before writing, require exact HTTP 200, exact Content-Length, absence of conflicting lengths, transfer/range/encoding ambiguity, direct TLS 1.2/1.3, valid certificate, elapsed-time bounds and available local free disk space including 256 MiB reserve. The 1 MiB streaming buffer never scales with image size.
+- No vendor runtime or companion auto-download is claimed by this module. Image media and application/guest package update channels remain independent.
+
+A secondary Windows / Mini OS control preserves access to existing diagnostics, read-only Windows host readiness and the embedded original x86 demo when no Debian operation is active. Neither the control nor local probe requests an external URL, downloads anything, starts a guest or enables host virtualization features.
+
+## QA boundaries
+The Linux pure policy tests exercise deterministic short benign buffers: exact length/hash, wrong hash, early EOF, oversized response, cancellation, status/header parser, real ETA calculation and centered responsive geometry. The x64 Windows build compiles the actual WinHTTP and handle-owned rename path. A Windows-only test (compiled in test builds) exercises stage exclusivity, preservation of a pre-existing destination, cleanup and no-replacing rename with a benign synthetic file. The cloud run does not download the 3.8 GB ISO and does not claim native Windows end-to-end verification. Production readiness remains gated independently.

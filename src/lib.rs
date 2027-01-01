@@ -14,3 +14,13 @@ pub mod signatures;
 pub mod updates;
 
 pub mod desktop;
+pub mod debian_provision;
+
+pub mod windows_guest_plan;
+pub mod readiness_text;
+pub mod lab_host_bridge;
+pub mod download_intent;
+#[cfg(test)]
+mod windows_guest_plan_tests;
+#[cfg(test)]
+mod windows_guest_bridge_tests;

@@ -14,7 +14,7 @@ def section(s,a,b):
 constants='\n'.join(re.search(r'^pub const '+n+r'\s*:\s*u32\s*=\s*\d+;',policy,re.M).group() for n in ('MIN_RAM','MAX_RAM','STEP'))
 readiness=section(policy,'#[derive(Clone,Copy,Debug,Eq,PartialEq)]\npub enum Readiness','#[derive(Clone,Copy,Debug,Eq,PartialEq)]\npub struct Memory')
 lang=section(locale,'#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]\npub enum Lang','#[derive(Clone, Copy, Debug, PartialEq, Eq)]\npub enum Defender')
-state=section(source,'#[derive(Clone, Debug, Default, PartialEq, Eq)]\nenum DesktopCheckState','fn lab_card_text(')
+state=section(source,'#[derive(Clone, Debug, Default, PartialEq, Eq)]\nenum DesktopCheckState','// A completed *read-only* probe')
 checks='''
 #[test]
 fn invalid_states_never_allow_open() {

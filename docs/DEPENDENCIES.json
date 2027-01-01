@@ -1,5 +1,5 @@
 {
-  "scope": "Pinned Cargo lockfile entries across all target platforms; not a runtime dependency or vulnerability attestation. Installer inventory describes the preceding historical UI Preview; this release has no Setup.",
+  "scope": "Pinned Cargo lockfile entries across all target platforms; not a runtime dependency or vulnerability attestation.",
   "app": [
     {
       "name": "aho-corasick",
@@ -109,7 +109,7 @@
     },
     {
       "name": "odium-fileguard",
-      "version": "0.6.4-desktop.preview.3"
+      "version": "0.6.5-preview.1"
     },
     {
       "name": "once_cell",
@@ -343,7 +343,7 @@
     },
     {
       "name": "fracture-setup",
-      "version": "0.6.3-ui.preview.3"
+      "version": "0.6.5-preview.1"
     },
     {
       "name": "generic-array",
@@ -622,12 +622,6 @@
       "name": "Dr.Web Console Scanner (v12)",
       "bundled": false,
       "reference": "https://cdn-download.drweb.com/pub/drweb/windows/workstation/12.0/documentation/html/ss/en/scanner_console.html"
-    },
-    {
-      "name": "QEMU exact pinned Windows runtime 11.2.0-1",
-      "bundled": false,
-      "manifest": "src/desktop-runtime-manifest.json",
-      "manifest_sha256": "c216e03f2bd20edd51afc631101f09e7f053a3dba855d69f9a7e692ac474e170"
     }
   ],
   "guest_os_bundled": false

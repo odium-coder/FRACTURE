@@ -168,3 +168,88 @@ pub fn open_auto_consent_file(path: &Path, create: bool) -> io::Result<File> {
     }
     Ok(file)
 }
+
+/// Provision only a fresh temporary Debian ISO in the locked Systems/desktop
+/// folder. The handle itself owns cleanup/rename; never unlink an uncontrolled
+/// path or overwrite the final ISO. This does not defend against same-account
+/// processes or the operating system.
+pub struct DebianStage {
+    file: File,
+    folder: std::path::PathBuf,
+    _guard: DirectoryGuard,
+    committed: bool,
+}
+impl DebianStage {
+    pub fn create(folder: &Path) -> io::Result<Self> {
+        use windows_sys::Win32::{Foundation::{GENERIC_READ,GENERIC_WRITE},Storage::FileSystem::DELETE};
+        let guard=guard_directory(folder)?;
+        // Fixed exclusive stage name also serializes downloads across instances.
+        // A stale crash artifact is never automatically removed/reused.
+        let path=folder.join("debian-download.partial");let expected=disk_path(&path)?;
+        let file=OpenOptions::new().read(true).write(true).access_mode(GENERIC_READ|GENERIC_WRITE|DELETE).share_mode(0)
+            .create_new(true).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(&path)?;
+        let stage=Self{file,folder:folder.to_path_buf(),_guard:guard,committed:false};
+        check_handle(&stage.file,expected,false)?;Ok(stage)
+    }
+    pub fn file(&mut self)->&mut File{&mut self.file}
+    pub fn cleanup(&mut self)->io::Result<()>{
+        use windows_sys::Win32::Storage::FileSystem::{SetFileInformationByHandle,FileDispositionInfo,FILE_DISPOSITION_INFO};
+        if self.committed{return Ok(())}
+        let info=FILE_DISPOSITION_INFO{DeleteFile:1};
+        let ok=unsafe{SetFileInformationByHandle(self.file.as_raw_handle(),FileDispositionInfo,(&info as *const FILE_DISPOSITION_INFO).cast(),std::mem::size_of_val(&info)as u32)};
+        if ok==0{return Err(io::Error::last_os_error())}self.committed=true;Ok(())
+    }
+    /// All verification occurs with this exclusive handle. Windows performs
+    /// one non-replacing rename in the same guarded directory and filesystem.
+    pub fn commit(&mut self,cancel:&std::sync::atomic::AtomicBool)->io::Result<()>{
+        use std::io::{Seek,SeekFrom};
+        if self.committed{return Err(invalid("Staging is already closed"))}
+        self.file.sync_all()?;self.file.seek(SeekFrom::Start(0))?;
+        crate::debian_provision::stream(&self.file,io::sink(),crate::desktop::ISO_SIZE,crate::desktop::ISO_SHA512,||cancel.load(std::sync::atomic::Ordering::Acquire),|_|{}).map_err(|_|invalid("Staged ISO recheck failed"))?;
+        if cancel.load(std::sync::atomic::Ordering::Acquire){return Err(io::ErrorKind::Interrupted.into())}
+        self.rename_verified_target()
+    }
+    fn rename_verified_target(&mut self)->io::Result<()> {
+        use windows_sys::Win32::Storage::FileSystem::{SetFileInformationByHandle,FileRenameInfo,FILE_RENAME_INFO};
+        let target=self.folder.join(crate::desktop::ISO);let name=disk_path(&target)?.encode_utf16().collect::<Vec<_>>();
+        let off=std::mem::offset_of!(FILE_RENAME_INFO,FileName);
+        let size=(off+2*name.len()).max(std::mem::size_of::<FILE_RENAME_INFO>());
+        let mut buf=vec![0u64;size.div_ceil(8)];
+        let info=buf.as_mut_ptr().cast::<FILE_RENAME_INFO>();
+        unsafe{
+            (*info).FileNameLength=(name.len()*2) as u32;
+            std::ptr::copy_nonoverlapping(name.as_ptr(),std::ptr::addr_of_mut!((*info).FileName).cast::<u16>(),name.len());
+            // ReplaceIfExists=FALSE and RootDirectory=NULL were zeroed.
+            if SetFileInformationByHandle(self.file.as_raw_handle(),FileRenameInfo,info.cast(),size as u32)==0{return Err(io::Error::last_os_error())}
+        }
+        self.committed=true;Ok(())
+    }
+}
+impl Drop for DebianStage {fn drop(&mut self){let _=self.cleanup();}}
+
+
+#[cfg(test)]
+mod provisioning_tests {
+    use super::*;
+    use std::io::Write;
+    #[test]
+    fn stage_owns_only_fresh_partial_and_refuses_existing_final() {
+        let temp=tempfile::tempdir().unwrap();
+        let dir=temp.path();
+        let final_file=dir.join(crate::desktop::ISO);
+        let stage_file=dir.join("debian-download.partial");
+        let mut first=DebianStage::create(dir).unwrap();
+        first.file().write_all(b"benign fixture").unwrap();
+        assert!(DebianStage::create(dir).is_err(),"second instance may not reuse first's stage");
+        std::fs::write(&final_file,b"existing fixture").unwrap();
+        assert!(first.rename_verified_target().is_err(),"existing final must not be replaced");
+        first.cleanup().unwrap();drop(first);
+        assert!(!stage_file.exists());assert_eq!(std::fs::read(&final_file).unwrap(),b"existing fixture");
+        std::fs::remove_file(&final_file).unwrap();
+        let mut second=DebianStage::create(dir).unwrap();
+        second.file().write_all(b"known synthetic fixture").unwrap();
+        second.file().sync_all().unwrap();
+        second.rename_verified_target().unwrap();drop(second);
+        assert!(!stage_file.exists());assert_eq!(std::fs::read(&final_file).unwrap(),b"known synthetic fixture");
+    }
+}

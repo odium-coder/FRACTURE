@@ -11,7 +11,10 @@ out+=sec(s,'const PICK: usize','const WID: i32')
 out+=sec(s,'#[derive(Clone, Copy, PartialEq, Eq)]\nenum Page','#[derive(Clone, Copy)]\nstruct NavMotion')
 out+=sec(s,'const LAB_CARD_COUNT: usize','fn lab_notice_text')
 out+=sec(s,'#[derive(Clone, Copy)]\nstruct Layout','// Animated hover only')
-for name in ('lab_controls_are_distinct_bounded_and_never_enable_guest_actions','settings_controls_and_engine_cards_have_nonoverlapping_layouts','home_actions_fit_and_split_layouts_preserve_access_to_updates'):
+dp=(root/'src/debian_provision.rs').read_text()
+out+='mod dp {\n'+sec(dp,'#[derive(Clone,Copy,Debug,Eq,PartialEq)]\npub struct Layout','#[cfg(test)]')+'\n}\n'
+
+for name in ('lab_controls_are_distinct_bounded_and_never_enable_guest_actions','centered_debian_and_secondary_navigation_do_not_overlap','settings_controls_and_engine_cards_have_nonoverlapping_layouts','home_actions_fit_and_split_layouts_preserve_access_to_updates'):
     i=s.index('    #[test]\n    fn '+name);j=s.index('\n    #[test]',i+12);out+=s[i:j]+'\n'
 out+=sec(u,'fn toggle_group(', 'fn measure_text(')
 out+='fn scale(dpi:u32,v:i32)->i32{(dpi as i32*v+48)/96}\n'

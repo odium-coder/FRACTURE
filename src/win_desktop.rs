@@ -10,6 +10,7 @@ use windows_sys::Win32::{Foundation::*,Graphics::Gdi::*,System::LibraryLoader::G
 const CLASS:&str="FractureKnownDesktopWindowV1";
 const START:usize=711;const CHOOSE:usize=712;const EXIT:usize=713;const TIMER:usize=714;
 thread_local!{static WINDOW:Cell<HWND>=const{Cell::new(null_mut())};static REGISTERED:Cell<bool>=const{Cell::new(false)};}
+pub(super) fn systems_root()->std::io::Result<std::path::PathBuf>{rt::root()}
 pub(super) fn readiness()->d::Readiness{rt::readiness()}
 pub(super) fn ram_choices()->Vec<u32>{rt::memory().map(d::Memory::choices).unwrap_or_default()}
 pub(super) fn is_open()->bool{WINDOW.with(|w|!w.get().is_null())}

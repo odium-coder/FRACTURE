@@ -1096,8 +1096,8 @@ impl Wizard {
                     dc,
                     self.ui.small,
                     self.t(
-                        "Настройки и отчёты предыдущих версий не удаляются.",
-                        "Settings and reports from previous versions are preserved.",
+                        "Сохраняются настройки, отчёты и общая папка Systems. Debian устанавливается отдельно из приложения.",
+                        "Settings, reports and shared Systems are preserved. Debian setup is separate in the app.",
                     ),
                     249,
                     419,
@@ -1264,7 +1264,7 @@ impl Wizard {
                         DT_SINGLELINE | DT_PATH_ELLIPSIS | DT_VCENTER,
                     );
                 }
-                self.label(dc,self.ui.small,self.t("Отметь проверенные версии для удаления после новой установки. Изменённые файлы, отчёты и настройки остаются.","Select verified releases for cleanup after the new installation. Modified files, reports and settings are kept."),248,492,865,529,DIM,DT_WORDBREAK);
+                self.label(dc,self.ui.small,self.t("Можно явно выбрать проверенные старые версии. Общая папка Systems, изменённые файлы и настройки сохраняются.","Select only verified older releases for cleanup. Shared Systems, modified files and settings are preserved."),248,492,865,529,DIM,DT_WORDBREAK);
             }
             Page::Review => {
                 self.box_at(dc, 245, 187, 871, 422, PANEL);

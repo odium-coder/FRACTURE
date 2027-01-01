@@ -1,6 +1,6 @@
 # Update Center in UI Preview 3 (current)
 
-The current running build is 0.6.4-desktop.preview.3 with numeric comparison version 0.6.4.3. Exact semantic tag aliases v0.6.3-update.preview.2, v0.6.3-ui.preview.3, v0.6.4-desktop.preview.1, v0.6.4-desktop.preview.2 and v0.6.4-desktop.preview.3 must be explicitly marked prerelease. They are advisory only, rejected if represented as stable, and cannot become deployment descriptors. Windows deployment is still disabled; signed stable MSIX packages and native transaction tests are prerequisites. This is a portable-only preview. Previous Setup instructions remain historical; no new Setup is supplied.
+The current running build is 0.6.5-preview.1 with numeric comparison version 0.6.5.1. Exact semantic tag aliases v0.6.3-update.preview.2, v0.6.3-ui.preview.3, v0.6.4-desktop.preview.1, v0.6.4-desktop.preview.2, v0.6.4-desktop.preview.3 and v0.6.5-preview.1 must be explicitly marked prerelease. They are advisory only, rejected if represented as stable, and cannot become deployment descriptors. Windows deployment is still disabled; signed stable MSIX packages and native transaction tests are prerequisites. Separate matching Setup and Portable are provided; the update catalog does not run Setup. Explicit Debian media acquisition is a separate flow, not an application update.
 
 The following notes describe the underlying previous Update Center preview and unchanged metadata-only boundary.
 
@@ -8,7 +8,7 @@ The following notes describe the underlying previous Update Center preview and u
 
 # Центр обновлений FRACTURE
 
-**Эта portable-сборка — предпросмотр.** Она проверяет настоящий каталог релизов в GitHub; отсутствие подписанного стабильного пакета не маскируется кнопкой «готово». Запуск установщика из интернета, автоматическое обновление по таймеру и установка сертификатов отсутствуют.
+**Эта сборка — предпросмотр.** Она проверяет настоящий каталог релизов в GitHub; отсутствие подписанного стабильного пакета не маскируется кнопкой «готово». Запуск установщика из интернета, автоматическое обновление по таймеру и установка сертификатов отсутствуют.
 
 ## Что нажать
 

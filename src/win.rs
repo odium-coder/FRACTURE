@@ -4,6 +4,9 @@ mod guest_demo;
 // Separate controller for the pinned benign Linux Desktop, never arbitrary files.
 #[path = "win_desktop.rs"]
 mod desktop_win;
+#[path = "debian_provision_win.rs"]
+mod debian_win;
+use odium_fileguard::debian_provision as dp;
 #[allow(dead_code)]
 #[path = "../research/ingress_protocol_model.rs"]
 mod protocol_model;
@@ -16,6 +19,7 @@ use odium_fileguard::{
     av::{self, AutoDecision, Progress},
     desktop::{Readiness as DesktopReadiness, MIN_RAM, MAX_RAM, STEP},
     lab::{self, HostEvidence},
+    windows_guest_plan as wgp, readiness_text, lab_host_bridge,
     locale::{self, Clam, Defender, DrWeb, Eset, EvidenceLevel, Lang},
     reputation::{self, Reputation},
     vt_api::{self, ApiKey, LookupError},
@@ -82,6 +86,8 @@ const UPDATE_APP: usize=120;
 const UPDATE_DESKTOP: usize=121;
 const DESKTOP_CHECK: usize = 122;
 const DESKTOP_OPEN: usize = 123;
+const DEBIAN_ACTION: usize = 124;
+const MINI_TOOLS: usize = 125;
 const ENGINE_NAMES: [&str; 4] = ["Microsoft Defender", "ClamAV", "ESET", "Dr.Web"];
 const N_ANALYSIS: usize = 201;
 const N_BEHAVIOR: usize = 202;
@@ -285,6 +291,8 @@ struct ButtonPaint {
     show_details: bool,
     auto_av: bool,
     batch_running: bool,
+    debian_caption: &'static str,
+    mini_tools_caption: &'static str,
     motion: NavMotion,
 }
 struct Ui {
@@ -316,6 +324,10 @@ enum Work {
     Lab(HostEvidence),
     LabProtocol(protocol_model::Report),
     DesktopReady(DesktopReadiness, Vec<u32>),
+    DebianProgress(dp::Progress),
+    DebianVerifying,
+    DebianCommitted,
+    DebianDone(dp::Local, bool),
     Readiness([bool; 4]),
     AutoConsentChanged,
 }
@@ -853,11 +865,69 @@ impl DesktopCheckState {
         out
     }
 }
-fn lab_card_text(l: Lang, i: usize, desktop: &DesktopCheckState) -> (&'static str, &'static str, u32) {
+// A completed *read-only* probe contributes only measured host facts.
+// Every uncollected prerequisite remains unknown. No download/install or
+// hypervisor permission, local ISO, license or consent is inferred.
+fn windows_guest_assessment(state: LabCheckState, evidence: Option<HostEvidence>) -> wgp::GuestAssessment {
+    let host = if state == LabCheckState::Completed {
+        evidence.as_ref().map(lab_host_bridge::from_readonly_lab).unwrap_or_default()
+    } else { wgp::HostEvidence::default() };
+    let plan = wgp::GuestPlan {
+        generation: 2, vcpus: 2, ram_mib: 4096, disk_bytes: 64 * wgp::GIB,
+        data_slot: "windows-guest-01".to_owned(),
+        ..Default::default()
+    };
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs()).unwrap_or(0);
+    wgp::assess_guest(&host, &Default::default(), &Default::default(), &plan,
+        &Default::default(), &Default::default(), now)
+}
+fn windows_guest_card_status(l:Lang,state:LabCheckState,evidence:Option<HostEvidence>)->&'static str {
+    match state {
+        LabCheckState::Unchecked => l.t("Не проверено","Not checked"),
+        LabCheckState::Checking => l.t("Проверяется…","Checking…"),
+        LabCheckState::Interrupted => l.t("Не завершено","Incomplete"),
+        LabCheckState::Completed => {
+            if evidence.as_ref().map(lab_host_bridge::from_readonly_lab).is_some_and(|h|
+                h.backend == wgp::BackendObservation::WhpAccessDenied) {
+                l.t("WHP: отказано в доступе","WHP: access denied")
+            } else { l.t("Требования не подтверждены","Requirements unverified") }
+        }
+    }
+}
+fn windows_guest_policy_text(l:Lang,state:LabCheckState,evidence:Option<HostEvidence>)->String {
+    let t=|ru,en|l.t(ru,en);
+    let ru=matches!(l,Lang::Ru);
+    let assessment=windows_guest_assessment(state,evidence);
+    let mut out=String::new();
+    out.push_str(t("ПЛАН И ГОТОВНОСТЬ WINDOWS\n","WINDOWS PLAN AND READINESS\n"));
+    out.push_str(t(
+        "Предлагаемый минимум: Hyper-V Gen2, Secure Boot, виртуальный TPM 2.0, 2 vCPU, 4 ГиБ RAM, 64 ГиБ диска и резерв для хоста. Наличие WHP DLL не означает, что можно создать ВМ.\n",
+        "Proposed minimum: Hyper-V Gen2, Secure Boot, virtual TPM 2.0, 2 vCPU, 4 GiB RAM, 64 GiB disk and host reserve. A WHP DLL does not establish VM creation access.\n"));
+    out.push_str(t("Запуск Windows недоступен. Этап подготовки носителя: ","Windows launch unavailable. Media preparation stage: "));
+    out.push_str(readiness_text::readiness_label(assessment.readiness,ru));
+    out.push_str(".\n");
+    out.push_str(t("Требования хоста, которые не подтверждены:\n","Host requirements not confirmed:\n"));
+    for b in &assessment.host_blockers {
+        out.push_str(" • ");out.push_str(readiness_text::blocker_label(*b,ru));out.push_str("\n");
+    }
+    out.push_str(t("Требования к носителю и лицензии:\n","Media and licensing requirements:\n"));
+    for b in &assessment.media_blockers {
+        out.push_str(" • ");out.push_str(readiness_text::blocker_label(*b,ru));out.push_str("\n");
+    }
+    out.push_str(t(
+        "Эта сборка не устанавливает Hyper-V, не запрашивает UAC, не перезапускает компьютер и не загружает Windows. Отдельное право использования обязательное. Проверка хоста не является проверкой границы изоляции.\n",
+        "This build does not install Hyper-V, request elevation, restart the computer or download Windows. Separate use entitlement is required. Host checks do not attest the isolation boundary.\n"));
+    out.push_str(&format!("{}\n{}\n{}\n\n",
+        t("Официальные сведения (можно скопировать):","Official references (copyable):"),
+        wgp::MS_ISO_LANDING,wgp::MS_HYPERV_GUIDE));
+    out
+}
+fn lab_card_text(l: Lang, i: usize, desktop: &DesktopCheckState, state:LabCheckState,evidence:Option<HostEvidence>) -> (&'static str, &'static str, u32) {
     match i {
         0 => ("Desktop · Linux", desktop.label(l), if desktop.can_open(){TEXT}else{DIM}),
         1 => ("Mini OS", l.t("Встроенное демо", "Built-in demo"), TEXT),
-        _ => (l.t("Windows · лаборатория", "Windows · lab"), l.t("Недоступна", "Unavailable"), CAUTION),
+        _ => (l.t("Windows · готовность", "Windows · readiness"), windows_guest_card_status(l,state,evidence), CAUTION),
     }
 }
 fn lab_workspace_contents(
@@ -879,8 +949,8 @@ fn lab_workspace_contents(
             t("Проверяется только предусмотренный сборкой комплект, без запуска компонентов.", "Only the build-pinned package is checked, without starting components.")
         },
         desktop.description(l),
-        t("Только подготовленная доброкачественная среда Desktop. Выбор RAM и просмотр сеанса доступны в отдельном контроллере после проверки. Файлы пользователя не передаются, динамическое исследование неизвестных файлов не разрешено. Установка компонентов отдельная; проверка пакета ОС получает только метаданные, без загрузки и установки. Системная папка: %LOCALAPPDATA%\\FRACTURE\\Systems (отдельно от приложения). Проверка не удаляет её.",
-          "Prepared benign Desktop environment only. RAM selection and session display are in the separate controller after validation. User files are not transferred; dynamic analysis of unknown files is not allowed. Component provisioning is separate; OS package check reads metadata, without download or installation. System folder: %LOCALAPPDATA%\\FRACTURE\\Systems (separate from the app). Validation does not delete it."),
+        t("Только подготовленная доброкачественная среда Desktop. Выбор RAM и просмотр сеанса доступны в отдельном контроллере после проверки. Файлы пользователя не передаются, динамическое исследование неизвестных файлов не разрешено. Вернитесь к Debian, чтобы проверить или явно запросить загрузку официального Live-образа. QEMU и CD оформления отдельно проверяются; обновление приложения лишь получает метаданные. Системная папка: %LOCALAPPDATA%\\FRACTURE\\Systems (отдельно от приложения). Проверка не удаляет её.",
+          "Prepared benign Desktop environment only. RAM selection and session display are in the separate controller after validation. User files are not transferred; dynamic analysis of unknown files is not allowed. Return to Debian to validate or explicitly request the official Live image download. QEMU and the companion CD are validated separately; the app update check reads metadata only. System folder: %LOCALAPPDATA%\\FRACTURE\\Systems (separate from the app). Validation does not delete it."),
         t("MINI OS · ВСТРОЕННОЕ ДЕМО", "MINI OS · BUILT-IN DEMO"),
         t("«Mini OS (демо)» запускает фиксированный x86-образ в программном интерпретаторе, с настоящим гостевым экраном и журналом собственных действий. Только встроенный инертный образец; это не Windows, не антивирус и не проверенная песочница.",
           "Mini OS (demo) runs a fixed x86 guest image in a software interpreter, with its actual display and journal of its own actions. Inert embedded fixture only; not Windows, antivirus or a verified sandbox.")
@@ -888,7 +958,8 @@ fn lab_workspace_contents(
     s.push_str("\n\n");
     s.push_str(t("WINDOWS · ЛАБОРАТОРИЯ (НЕДОСТУПНА)\n", "WINDOWS · LAB (UNAVAILABLE)\n"));
     s.push_str(&lab_block_reason(l, state, evidence));
-    s.push_str("\n");
+    s.push_str("\n\n");
+    s.push_str(&windows_guest_policy_text(l,state,evidence));
     s.push_str(t(
         "Для отдельного гостя нужна легальная Windows, подтверждённый загрузочный образ, проверенная граница изоляции и контроль завершения сеанса. Эти условия не подтверждены. Запуск изолированной Windows и внешних файлов недоступен.\n\nФАЙЛ И ПЕРЕДАЧА\nФайл не передан. Канал приёма закрыт; файл, выбранный для статического анализа, не считается файлом гостя. В лаборатории Windows общие папки, буфер и сеть гостя не создавались.\n\nЖУРНАЛ ГОСТЯ\nСобытия изолированной Windows не получены: работающей гостевой системы и наблюдателя нет. Журнал встроенного демо отображается только в его отдельном окне.\n\nОТЧЁТ ГОСТЯ\nПоведенческих наблюдений нет. Обнаружение, отсутствие угроз или итог изоляции не установлены. Сохранение гостевого отчёта недоступно.\n\n",
         "A separate guest requires a licensed Windows environment, a verified boot image, verified isolation boundary and session teardown control. These prerequisites are not established. Isolated Windows and external file execution are unavailable.\n\nFILE AND INGRESS\nNo file has been transferred. Inbound transfer is closed; a file selected for static inspection is not a guest file. No Windows guest shared folders, clipboard or network were created.\n\nGUEST LOG\nNo isolated Windows guest events have been received: no running Windows guest or observer exists. The built-in demo journal is displayed in its own window.\n\nGUEST REPORT\nNo behavioral observations exist. Detection, absence of threats and isolation outcome are unestablished. Guest report export is unavailable.\n\n"
@@ -945,7 +1016,28 @@ fn lab_workspace_contents(
         "\n\nHost evidence can be selected and copied. It does not authorize execution or constitute a behavioral report.\n"));
     s
 }
+#[derive(Clone,Copy,Debug,Eq,PartialEq)]
+enum DebianScreen { Initial, Probe, Local(dp::Local), Download(dp::Progress), Verify, CheckingComponents, Complete(dp::Local) }
+impl DebianScreen {
+    fn caption(self,l:Lang,stopping:bool)->&'static str {
+        use dp::{Local,Fault};
+        match self{
+            Self::Initial=>l.t("Проверить","Check"),
+            Self::Probe|Self::CheckingComponents=>l.t("Проверяем…","Checking…"),
+            Self::Download(_)|Self::Verify=>if stopping{l.t("Отменяем…","Cancelling…")}else{l.t("Отменить","Cancel")},
+            Self::Complete(_)=>l.t("Готово","Done"),
+            Self::Local(Local::Missing)=>l.t("Установить","Install"),
+            Self::Local(Local::Failed(Fault::Existing|Fault::Locked|Fault::Local|Fault::Cleanup))=>l.t("Проверить снова","Check again"),
+            Self::Local(Local::Failed(_))=>l.t("Повторить загрузку","Retry download"),
+            Self::Local(Local::Image(DesktopReadiness::Ready))=>l.t("Запустить","Launch"),
+            Self::Local(Local::Image(_))=>l.t("Проверить компоненты","Check components"),
+        }
+    }
+}
 struct Host {
+    debian: DebianScreen,
+    debian_cancel: Option<Arc<AtomicBool>>,
+
     updates: [Option<(odium_fileguard::updates::Installed,Result<odium_fileguard::updates::Catalog,odium_fileguard::updates::Error>)>;2],
     path: Option<PathBuf>,
     selection_size: Option<u64>,
@@ -976,6 +1068,8 @@ impl Default for Host {
     fn default() -> Self {
         Self {
             updates: [None,None],
+            debian: DebianScreen::Initial,
+            debian_cancel: None,
             path: None,
             selection_size: None,
             report: None,
@@ -1227,6 +1321,7 @@ struct App {
     host: Host,
     status: String,
     page: Page,
+    mini_diagnostics: bool,
     show_details: bool,
     auto_av: bool,
     motion: NavMotion,
@@ -1694,7 +1789,7 @@ fn draw_caption(hdc: HDC, f: HFONT, text: &str, rect: RECT, color: u32, left_ali
 fn create(l: Lang) {
     unsafe {
         let instance = GetModuleHandleW(null());
-        let class = wide("FractureDesktopPreview3");
+        let class = wide("FractureDesktopPreview65");
         let mut wc: WNDCLASSW = std::mem::zeroed();
         wc.hInstance = instance;
         wc.lpfnWndProc = Some(wnd);
@@ -1830,6 +1925,7 @@ fn create(l: Lang) {
             host: Host::default(),
             status: initial_status,
             page: Page::Analysis,
+            mini_diagnostics: false,
             show_details: false,
             auto_av,
             motion: NavMotion::new(Page::Analysis),
@@ -1854,6 +1950,8 @@ fn create(l: Lang) {
             ENGINE_CHECK,
             DESKTOP_CHECK,
             DESKTOP_OPEN,
+            DEBIAN_ACTION,
+            MINI_TOOLS,
             UPDATE_DESKTOP,
             LAB_START,
             LAB_CHECK,
@@ -1976,12 +2074,31 @@ impl App {
                 show_details: self.show_details,
                 auto_av: self.auto_av,
                 batch_running: self.host.batch.as_ref().is_some_and(|b| b.running),
+                debian_caption: self.debian_caption(),
+                mini_tools_caption: self.mini_tools_caption(),
                 motion: self.motion,
             }))
         });
     }
+    fn debian_caption(&self)->&'static str {
+        self.host.debian.caption(self.l,self.host.debian_cancel.as_ref().is_some_and(|c|c.load(Ordering::Acquire)))
+    }
+    fn debian_center(&self) -> bool { self.page == Page::Behavior && !self.mini_diagnostics }
+    fn debian_busy(&self) -> bool {
+        matches!(self.host.debian, DebianScreen::Probe | DebianScreen::Download(_) | DebianScreen::Verify | DebianScreen::CheckingComponents)
+            && self.host.work.is_some()
+    }
+    fn mini_tools_visible(&self) -> bool { self.page == Page::Behavior && !self.debian_busy() }
+    fn mini_tools_caption(&self) -> &'static str {
+        if self.mini_diagnostics { self.t("К Debian", "Back to Debian") }
+        else { self.t("Windows / Mini OS", "Windows / Mini OS") }
+    }
     fn caption(&self, id: usize) -> &'static str {
-        if id == RESET && self.host.batch.as_ref().is_some_and(|b| b.running) {
+        if id == DEBIAN_ACTION {
+            self.debian_caption()
+        } else if id == MINI_TOOLS {
+            self.mini_tools_caption()
+        } else if id == RESET && self.host.batch.as_ref().is_some_and(|b| b.running) {
             self.t("Стоп", "Stop")
         } else if id == AUTO_AV {
             auto_caption(self.l, self.auto_av)
@@ -2097,7 +2214,13 @@ impl App {
             g.right - 13,
             (g.bottom - 9).max(g.report_top + self.report_header_height(g) + 1),
         );
-        self.ui.scroll_track = Some(self.r(xx - 15, y, xx, yy));
+        let debian_center = self.debian_center();
+        let tools_visible = self.mini_tools_visible();
+        self.ui.scroll_track = (!debian_center).then(||self.r(xx - 15, y, xx, yy));
+        if debian_center && self.ui.scroll_dragging {
+            self.ui.scroll_dragging = false;
+            unsafe { ReleaseCapture(); }
+        }
         self.ui.last_scroll = (-1, -1);
         unsafe {
             // Absolute bounds derived from one common layout; the GDI labels
@@ -2110,9 +2233,16 @@ impl App {
                 self.s((yy - y).max(1)),
                 1,
             );
-            ShowWindow(self.ui.report, SW_SHOW);
+            ShowWindow(self.ui.report, if debian_center {SW_HIDE}else{SW_SHOW});
             for (id, b) in &self.ui.buttons {
-                if let Some((x, y, ww, hh)) = g.control(*id) {
+                let bounds=if *id==MINI_TOOLS {
+                    if tools_visible { g.mini_tools_control() } else { None }
+                } else if debian_center {
+                    if *id==DEBIAN_ACTION {Some(dp::Layout::new(g.left,g.right,g.h).button)}
+                    else if matches!(*id,N_ANALYSIS|N_REPORT|N_BEHAVIOR|N_SETTINGS){g.control(*id)}
+                    else{None}
+                } else if *id==DEBIAN_ACTION {None} else {g.control(*id)};
+                if let Some((x, y, ww, hh)) = bounds {
                     MoveWindow(*b, self.s(x), self.s(y), self.s(ww.max(1)), self.s(hh), 1);
                     ShowWindow(*b, SW_SHOW);
                 } else {
@@ -2121,7 +2251,10 @@ impl App {
                 InvalidateRect(*b, null(), 0);
             }
             let focus = GetFocus();
-            if !focus.is_null()
+            if debian_center && focus == self.ui.report {
+                if let Some(b) = self.button(DEBIAN_ACTION).filter(|b| IsWindowEnabled(*b)!=0) { SetFocus(b); }
+                else if let Some(b) = self.button(N_BEHAVIOR) { SetFocus(b); }
+            } else if !focus.is_null()
                 && focus != self.ui.report
                 && self.ui.buttons.iter().any(|(_, b)| *b == focus)
                 && (IsWindowVisible(focus) == 0 || IsWindowEnabled(focus) == 0)
@@ -2275,6 +2408,68 @@ impl App {
             DeleteObject(pen);
         }
     }
+    fn paint_debian(&self,dc:HDC,g:Layout){
+        use dp::Local;
+        let a=dp::Layout::new(g.left,g.right,g.h);
+        let (x,y,w)=(a.x,a.y,a.width);
+        let t=|ru,en|self.t(ru,en);
+        let center=DT_SINGLELINE|DT_VCENTER|DT_CENTER|DT_END_ELLIPSIS;
+        let state=self.host.debian;
+        // Real byte count, not an animated or simulated percentage.
+        let (title,subtitle,warning)=match state{
+            DebianScreen::Initial if self.host.work.is_some()=>(t("Подождите…","Please wait…"),t("Завершается другая операция.","Another operation is finishing."),false),
+            DebianScreen::Initial|DebianScreen::Probe=>(t("Проверка Debian","Checking Debian"),t("Проверяем официальный образ и локальные компоненты.","Checking the official image and local components."),false),
+            DebianScreen::Local(Local::Missing)=>(t("Установить Linux Debian?","Install Linux Debian?"),t("Debian XFCE · 3.847 ГБ · Live-образ","Debian XFCE · 3.847 GB · Live image"),false),
+            DebianScreen::Download(_)=>(t("Загрузка Linux Debian","Downloading Linux Debian"),t("Официальный образ Debian 13.8 XFCE","Official Debian 13.8 XFCE image"),false),
+            DebianScreen::Verify=>(t("Проверка образа","Verifying image"),t("SHA-512 · проверяем временный файл","SHA-512 · checking temporary file"),false),
+            DebianScreen::CheckingComponents=>(t("Образ Debian сохранён","Debian image saved"),t("SHA-512 подтверждён · проверяем компоненты","SHA-512 verified · checking components"),false),
+            DebianScreen::Complete(Local::Image(_))=>(t("Образ Debian загружен","Debian image downloaded"),t("Размер и SHA-512 подтверждены","Size and SHA-512 verified"),false),
+            DebianScreen::Local(Local::Image(DesktopReadiness::Ready))=>(t("Linux Debian готов","Linux Debian ready"),t("Образ, QEMU и CD подтверждены при проверке","Image, QEMU and CD verified at check"),false),
+            DebianScreen::Local(Local::Image(_))=>(t("Образ Debian проверен","Debian image verified"),t("Для запуска нужны все компоненты","All components are required to launch"),true),
+            DebianScreen::Local(Local::Failed(_))|DebianScreen::Complete(Local::Failed(_))=>(t("Подготовка не завершена","Not ready"),t("Официальный образ не заменяется","The existing official image is not overwritten"),true),
+            DebianScreen::Complete(Local::Missing)=>(t("Образ не найден","Image not found"),"",true),
+        };
+        let title_font=if w<360 {self.ui.bold}else{self.ui.title};
+        draw(dc,title_font,title,self.r(x,y,x+w,y+42),TEXT,center);
+        draw(dc,self.ui.font,subtitle,self.r(x,y+44,x+w,y+68),DIM,center);
+        match state{
+            DebianScreen::Download(p)=>{
+                let (amount,eta)=p.labels(self.l);
+                shade(dc,self.r(x,y+80,x+w,y+88),CARD);
+                let n=(w as u64*p.bytes/dp::TOTAL)as i32;
+                if n>0{shade(dc,self.r(x,y+80,x+n,y+88),TEXT);}
+                draw(dc,self.ui.small,&amount,self.r(x,y+89,x+w,y+109),TEXT,center);
+                let exact=format!("{} / {} {}",p.bytes,dp::TOTAL,t("байт","bytes"));
+                draw(dc,self.ui.small,&exact,self.r(x,y+110,x+w,y+127),DIM,center);
+                draw(dc,self.ui.small,&eta,self.r(x,y+127,x+w,y+146),DIM,center);
+            }
+            DebianScreen::Verify|DebianScreen::CheckingComponents|DebianScreen::Complete(Local::Image(_))=>{
+                shade(dc,self.r(x,y+80,x+w,y+88),TEXT);
+                draw(dc,self.ui.small,t("3.847 / 3.847 ГБ · 100%","3.847 / 3.847 GB · 100%"),self.r(x,y+92,x+w,y+115),TEXT,center);
+                let msg=match state {
+                    DebianScreen::Verify=>t("Проверяем SHA-512 перед сохранением…","Verifying SHA-512 before saving…"),
+                    DebianScreen::CheckingComponents=>t("Образ сохранён; запуск ещё не разрешён","Image saved; launch not yet authorized"),
+                    DebianScreen::Complete(Local::Image(DesktopReadiness::Ready))=>t("Локальные компоненты подтверждены","Local components verified"),
+                    _=>t("Запуск ещё не подтверждён","Desktop launch not yet available"),
+                };
+                draw(dc,self.ui.small,msg,self.r(x,y+117,x+w,y+140),DIM,center);
+            }
+            DebianScreen::Local(Local::Failed(e))|DebianScreen::Complete(Local::Failed(e))=>{
+                draw(dc,self.ui.small,e.text(self.l),self.r(x,y+76,x+w,y+146),if warning{CAUTION}else{DIM},DT_CENTER|DT_WORDBREAK|DT_END_ELLIPSIS);
+            }
+            DebianScreen::Local(Local::Image(r)) if r!=DesktopReadiness::Ready=>{
+                let reason=match r {DesktopReadiness::RuntimeUnavailable=>t("Комплект QEMU не подтверждён: отсутствующие, изменённые или лишние файлы блокируют запуск.","Exact QEMU package not verified: missing, changed or extra files block launch."),DesktopReadiness::MediaUnavailable=>t("Нужно подтвердить официальный ISO и CD оформления FRACTURE Desktop.","The official ISO and FRACTURE Desktop companion CD must be verified."),_=>t("Недостаточно доступной оперативной памяти.","Insufficient available RAM.")};
+                draw(dc,self.ui.small,reason,self.r(x,y+76,x+w,y+144),CAUTION,DT_CENTER|DT_WORDBREAK);
+            }
+            DebianScreen::Local(Local::Missing)=>{
+                draw(dc,self.ui.small,t("Загрузка Live-образа · без запуска и UAC","Live image download · no launch or elevation"),self.r(x,y+87,x+w,y+116),DIM,center);
+            }
+            _=>{}
+        }
+        if matches!(state,DebianScreen::Local(Local::Image(_))) {
+            draw(dc,self.ui.small,t("Перед запуском повторная проверка · Live-система","Revalidated before launch · Live system"),self.r(x,y+200,x+w,y+220),DIM,center);
+        }
+    }
     fn paint_lab_hub(&self, dc: HDC, g: Layout) {
         let l = g.left;
         let r = g.right;
@@ -2320,7 +2515,7 @@ impl App {
             let Some((x, y, w, h)) = g.lab_card(i) else {
                 return;
             };
-            let (title, status, color) = lab_card_text(self.l, i, &self.host.desktop);
+            let (title, status, color) = lab_card_text(self.l, i, &self.host.desktop, self.host.lab_check, self.host.lab_evidence);
             self.panel(dc, x, y, x + w, y + h, INSET);
             draw(
                 dc,
@@ -2372,6 +2567,10 @@ impl App {
                 self.r(17,h-28,g.sidebar-12,h-7),DIM,
                 DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);
         }
+        if self.debian_center() {
+            self.paint_debian(hdc,g);
+            return;
+        }
         // Quiet top bar. Keep enough room for real activity status.
         let status_width=if r-l>=420 {144}else{110};
         draw(
@@ -2382,7 +2581,7 @@ impl App {
             DIM,
             DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS,
         );
-        if r - l >= 240 {
+        if r - l >= 240 && !self.mini_tools_visible() {
             let text = if self.page == Page::Behavior {
                 if host.work.is_some() {
                     self.t("Проверяется…", "Checking…")
@@ -2972,6 +3171,7 @@ impl App {
             "FRACTURE DESKTOP · LINUX PREVIEW",
             self.t("MINI OS · ВСТРОЕННОЕ ДЕМО", "MINI OS · BUILT-IN DEMO"),
             self.t("WINDOWS · ЛАБОРАТОРИЯ (НЕДОСТУПНА)", "WINDOWS · LAB (UNAVAILABLE)"),
+            self.t("ПЛАН И ГОТОВНОСТЬ WINDOWS", "WINDOWS PLAN AND READINESS"),
             self.t("ФАЙЛ И ПЕРЕДАЧА", "FILE AND INGRESS"),
             self.t("ЖУРНАЛ ГОСТЯ", "GUEST LOG"),
             self.t(
@@ -3158,6 +3358,7 @@ impl App {
         }; format!("{head}\n{body}\n\n")
     }
     fn refresh_report(&mut self, preserve_scroll: bool) {
+        if self.debian_center(){return}
         let g = &self.host;
         let text = match self.page {
             Page::Analysis | Page::Report => self.report_contents(g),
@@ -3218,7 +3419,12 @@ impl App {
         self.refresh_report(false);
         let g = &self.host;
         for (id, b) in &self.ui.buttons {
-            let active = if guest_control(*id) {
+            let active = if *id==DEBIAN_ACTION {
+                self.debian_center() && !matches!(g.debian,DebianScreen::Probe|DebianScreen::CheckingComponents)
+                  && if matches!(g.debian,DebianScreen::Download(_)|DebianScreen::Verify){g.debian_cancel.as_ref().is_some_and(|c|!c.load(Ordering::Acquire))}else{g.work.is_none()}
+            } else if *id==MINI_TOOLS {
+                self.mini_tools_visible()
+            } else if guest_control(*id) {
                 false // No external ingress or isolated Windows report channel exists.
             } else if matches!(*id, N_ANALYSIS | N_BEHAVIOR | N_REPORT | N_SETTINGS) {
                 true
@@ -3396,6 +3602,8 @@ impl App {
         self.motion = NavMotion::begin(self.page, next);
         self.page = next;
         if next == Page::Behavior {
+            // The centered Debian screen is the default, not a secondary action.
+            self.mini_diagnostics = false;
             self.host.lab_notice = None;
         }
         if self.motion.animated {
@@ -3406,6 +3614,56 @@ impl App {
             }
         }
         self.refresh();
+        self.maybe_debian_probe();
+    }
+    fn maybe_debian_probe(&mut self) {
+        if self.debian_center() && self.host.debian==DebianScreen::Initial && self.host.work.is_none(){self.debian_probe();}
+    }
+    fn debian_probe(&mut self){
+        if self.host.work.is_some() || !self.debian_center() { return; }
+        self.host.debian=DebianScreen::Probe;
+        self.run_work(self.t("Проверяем Debian…","Checking Debian…"),|_|Work::DebianDone(debian_win::probe(),false));
+        if self.host.work.is_none(){self.host.debian=DebianScreen::Local(dp::Local::Failed(dp::Fault::Local));self.refresh();}
+    }
+    fn debian_action(&mut self){
+        use dp::{Local,Fault};
+        if !self.debian_center(){return}
+        if matches!(self.host.debian,DebianScreen::Download(_)|DebianScreen::Verify){
+            if let Some(c)=&self.host.debian_cancel{c.store(true,Ordering::Release);self.refresh();}
+            return
+        }
+        if self.host.work.is_some(){return}
+        match self.host.debian{
+            DebianScreen::Complete(local)=>{self.host.debian=DebianScreen::Local(local);self.refresh();}
+            DebianScreen::Local(Local::Image(DesktopReadiness::Ready))=>{
+                if let Err(e)=desktop_win::open(self.ui.hwnd,self.l){
+                    self.host.debian=DebianScreen::Initial;
+                    msg(self.ui.hwnd,"FRACTURE Desktop",&analysis::sanitize_display(&e,240),MB_OK|MB_ICONWARNING);
+                    self.refresh();
+                    self.maybe_debian_probe();
+                }
+            }
+            DebianScreen::Local(Local::Missing)|DebianScreen::Local(Local::Failed(Fault::Network|Fault::Response|Fault::Integrity|Fault::Disk|Fault::Cancelled|Fault::SourceGone))=>{
+                let question=self.t(
+                    "Загрузить официальный Debian 13.8 XFCE Live ISO (3 847 454 720 байт, около 3,85 ГБ) в отдельную папку Systems\\desktop?
+
+После загрузки проверим SHA-512. Существующий образ не заменяется; Linux не запускается автоматически.",
+                    "Download the official Debian 13.8 XFCE Live ISO (3,847,454,720 bytes, about 3.85 GB) to the separate Systems\\desktop folder?
+
+SHA-512 is verified after transfer. Existing media is not replaced; Linux is not launched automatically."
+                );
+                if msg(self.ui.hwnd,"FRACTURE Desktop",question,MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)!=IDYES{return;}
+                let cancel=Arc::new(AtomicBool::new(false));
+                self.host.debian=DebianScreen::Download(dp::Progress{bytes:0,elapsed_ms:0});self.host.debian_cancel=Some(cancel.clone());
+                self.run_work(self.t("Загрузка Debian…","Downloading Debian…"),move|tx|{
+                    let result=debian_win::download(&cancel,|p|{let _=tx.send(Work::DebianProgress(p));},||{let _=tx.send(Work::DebianVerifying);},||{let _=tx.send(Work::DebianCommitted);});
+                    Work::DebianDone(result,true)
+                });
+                if self.host.work.is_none(){self.host.debian_cancel=None;self.host.debian=DebianScreen::Local(Local::Failed(Fault::Local));self.refresh();}
+            }
+            DebianScreen::Probe|DebianScreen::CheckingComponents=>{},
+            _=>self.debian_probe(),
+        }
     }
     fn invalidate_nav(&self) {
         let g = self.geometry();
@@ -3513,6 +3771,16 @@ impl App {
             self.navigate(page);
             return;
         }
+        if id==DEBIAN_ACTION {self.debian_action();return}
+        if id==MINI_TOOLS {
+            if self.mini_tools_visible() {
+                self.mini_diagnostics = !self.mini_diagnostics;
+                self.refresh();
+                self.maybe_debian_probe();
+            }
+            return;
+        }
+        if self.debian_center()&&matches!(id,DESKTOP_OPEN|DESKTOP_CHECK|UPDATE_DESKTOP|LAB_START|LAB_CHECK|LAB_PROTOCOL_TEST){return}
         // The disabled controls also fail closed at dispatch, independently
         // of ENABLE/DISABLE or synthetic keyboard/window messages.
         if guest_control(id) {
@@ -3987,15 +4255,35 @@ impl App {
     }
     fn tick(&mut self) {
         if self.host.work.is_none() {
+            self.maybe_debian_probe();
             return;
         }
         let mut latest_progress = false;
+        let mut debian_progress_changed = false;
+        let mut debian_phase_changed = false;
         let mut terminal = None;
         // At most a few AV milestones per engine; drain them without issuing
         // layouts or a full control refresh for each event.
         for _ in 0..16 {
             let received = self.host.work.as_ref().map(|rx| rx.try_recv());
             match received {
+                Some(Ok(Work::DebianProgress(progress)))=>{
+                    if matches!(self.host.debian,DebianScreen::Download(old) if progress.bytes>=old.bytes && progress!=old) {
+                        self.host.debian=DebianScreen::Download(progress);latest_progress=true;debian_progress_changed=true;
+                    }
+                }
+                Some(Ok(Work::DebianVerifying))=>{
+                    if matches!(self.host.debian,DebianScreen::Download(_)) {
+                        self.host.debian=DebianScreen::Verify;latest_progress=true;debian_progress_changed=true;
+                    }
+                }
+                Some(Ok(Work::DebianCommitted))=>{
+                    if matches!(self.host.debian,DebianScreen::Verify|DebianScreen::Download(_)) {
+                        self.host.debian=DebianScreen::CheckingComponents;
+                        self.host.debian_cancel=None; // committed image cannot be cancelled/deleted
+                        latest_progress=true;debian_progress_changed=true;debian_phase_changed=true;
+                    }
+                }
                 Some(Ok(Work::AvProgress(event))) => {
                     self.receive_av_progress(event);
                     latest_progress = true;
@@ -4034,11 +4322,17 @@ impl App {
         }
         let Some(work) = terminal else {
             if latest_progress {
-                self.refresh_report(true);
-                if self.host.batch.as_ref().is_some_and(|b| b.running) {
-                    self.paint_now();
+                if debian_phase_changed {
+                    self.refresh(); // update cancel -> noncancellable verification once
+                } else if self.debian_center() {
+                    if debian_progress_changed {
+                        let g=self.geometry();let a=dp::Layout::new(g.left,g.right,g.h);
+                        let r=self.r(a.x,a.y,a.x+a.width,a.y+148);unsafe{InvalidateRect(self.ui.hwnd,&r,0);}
+                    }
                 } else {
-                    self.invalidate_live();
+                    self.refresh_report(true);
+                    if self.host.batch.as_ref().is_some_and(|b| b.running) {self.paint_now();}
+                    else {self.invalidate_live();}
                 }
             }
             return;
@@ -4076,6 +4370,9 @@ impl App {
         }
         if h.desktop == DesktopCheckState::Checking && !matches!(&work, Some(Work::DesktopReady(..))) {
             h.desktop = DesktopCheckState::Interrupted;
+        }
+        if matches!(h.debian,DebianScreen::Probe|DebianScreen::Download(_)|DebianScreen::Verify|DebianScreen::CheckingComponents)&&!matches!(&work,Some(Work::DebianDone(..))){
+            h.debian=DebianScreen::Local(dp::Local::Failed(dp::Fault::Local));h.debian_cancel=None;
         }
         let mut detail = None;
         let mut next_auto = None;
@@ -4228,9 +4525,15 @@ impl App {
                 msg(self.ui.hwnd, title, &body, MB_OK | MB_ICONINFORMATION);
                 t("Проверка завершена. Установка не запускалась.", "Check finished. No installation was started.")
             }
+            Some(Work::DebianDone(local,was_download))=>{
+                h.debian_cancel=None;
+                h.debian=if was_download&&matches!(local,dp::Local::Image(_)){DebianScreen::Complete(local)}else{DebianScreen::Local(local)};
+                t("Проверка Debian завершена.","Debian check finished.")
+            }
             Some(Work::DesktopReady(readiness, ram)) => {
                 h.desktop = DesktopCheckState::checked(readiness, ram);
                 h.lab_notice = None;
+                if !matches!(h.debian,DebianScreen::Complete(_)) { h.debian=DebianScreen::Initial; }
                 h.desktop.label(l)
             }
             Some(Work::LabProtocol(proof)) => {
@@ -4250,6 +4553,9 @@ impl App {
             }
             None
             | Some(Work::AvProgress(_))
+            | Some(Work::DebianProgress(_))
+            | Some(Work::DebianVerifying)
+            | Some(Work::DebianCommitted)
             | Some(Work::BatchStarted(_))
             | Some(Work::BatchItem(..)) => t(
                 "Задача прервана. Полученные результаты могут быть неполными.",
@@ -4430,6 +4736,15 @@ impl App {
                     return Some(0);
                 }
                 if self.host.work.is_some() {
+                    if matches!(self.host.debian,DebianScreen::Download(_)|DebianScreen::Verify) && self.host.debian_cancel.is_some() {
+                        if msg(hwnd,"FRACTURE Desktop",self.t(
+                            "Отменить загрузку Debian? Временный файл будет закрыт и удалён, если это возможно; уже сохранённый образ не удаляется. Закройте программу после завершения отмены.",
+                            "Cancel the Debian download? Its owned temporary file will be closed and removed when possible; any already saved image is kept. Close the app after cancellation completes."),MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)==IDYES {
+                            if let Some(c)=&self.host.debian_cancel {c.store(true,Ordering::Release);}
+                            self.refresh();
+                        }
+                        return Some(0);
+                    }
                     msg(
                         hwnd,
                         "FRACTURE",
@@ -4556,7 +4871,7 @@ impl ButtonPaint {
         shade(p.hDC, r, backdrop);
         let primary = (id == PICK && !self.has_file)
             || (id == SCAN && self.has_file)
-            || matches!(id, DESKTOP_OPEN);
+            || matches!(id, DESKTOP_OPEN|DEBIAN_ACTION);
         // AV is always an optional secondary action. Export is in Settings.
         let edge = if focus {
             TEXT
@@ -4653,7 +4968,10 @@ impl ButtonPaint {
         }
         r.top += self.s(2);
         r.bottom -= self.s(2);
-        let caption = if id == RESET && self.batch_running {
+        let caption = if id==DEBIAN_ACTION {self.debian_caption} else if id==MINI_TOOLS {
+            if control_width<self.s(145) && self.mini_tools_caption=="Windows / Mini OS" { self.lang.t("Другие среды", "Other systems") }
+            else { self.mini_tools_caption }
+        } else if id == RESET && self.batch_running {
             self.lang.t("Стоп", "Stop")
         } else if id == AUTO_AV {
             auto_caption(self.lang, self.auto_av)
@@ -4668,7 +4986,7 @@ impl ButtonPaint {
                 LAB_START => self.lang.t("Демо", "Demo"),
                 LAB_TRANSFER => self.lang.t("Файл", "File"),
                 LAB_REPORT => self.lang.t("Отчёт", "Report"),
-                LAB_CHECK => self.lang.t("Хост", "Host"),
+                LAB_CHECK => "Windows",
                 UPDATE_DESKTOP => self.lang.t("Пакет", "OS"),
                 UPDATE_APP => self.lang.t("Обновл.", "Update"),
                 _ => compact_caption_for(self.lang,id,self.show_details),
@@ -4736,7 +5054,7 @@ fn caption_for(l: Lang, id: usize, details: bool) -> &'static str {
         AV => l.t("Антивирусы", "Antivirus"),
         DESKTOP_CHECK => l.t("Проверить среду", "Check environment"),
         DESKTOP_OPEN => l.t("Открыть Desktop…", "Open Desktop…"),
-        LAB_CHECK => l.t("Диагностика хоста", "Check host"),
+        LAB_CHECK => l.t("Проверить Windows", "Check Windows"),
         UPDATE_APP => l.t("Проверить обновления", "Check updates"),
         UPDATE_DESKTOP => l.t("Проверить пакет ОС", "Check OS package"),
         LAB_PROTOCOL_TEST => l.t("Тест протокола (не VM)", "Protocol test (not VM)"),
@@ -4774,7 +5092,7 @@ fn compact_caption_for(l: Lang, id: usize, details: bool) -> &'static str {
         VT_LOOKUP => l.t("Запрос VT…", "VT lookup…"),
         DESKTOP_CHECK => l.t("Проверить", "Check"),
         DESKTOP_OPEN => l.t("Desktop…", "Desktop…"),
-        LAB_CHECK => l.t("Хост", "Host"),
+        LAB_CHECK => l.t("Windows", "Windows"),
         UPDATE_APP => l.t("Обновления", "Updates"),
         UPDATE_DESKTOP => l.t("Пакет ОС", "OS pack"),
         LAB_PROTOCOL_TEST => l.t("Тест (не VM)", "Test (not VM)"),
@@ -5039,6 +5357,12 @@ impl Layout {
             w,
             42,
         ))
+    }
+    fn mini_tools_control(&self) -> Option<(i32,i32,i32,i32)> {
+        if self.page!=Page::Behavior { return None; }
+        let content=(self.right-self.left).max(1);
+        let width=(content/2).clamp(90,174).min(content);
+        Some((self.right-width,8,width,31))
     }
     fn control(&self, id: usize) -> Option<(i32, i32, i32, i32)> {
         let (l, r, y) = (self.left, self.right, self.body_top);
@@ -5452,6 +5776,22 @@ mod live_progress_tests {
         assert!(!guest_control(LAB_START) && !guest_control(LAB_CHECK) && !guest_control(LAB_PROTOCOL_TEST));
     }
     #[test]
+    fn centered_debian_and_secondary_navigation_do_not_overlap() {
+        for w in [420,480,584,640,720,900,1152,1366,1920] {
+            for h in [320,340,396,460,480,600,720,768,1080] {
+                let g=Layout::new(w,h,Page::Behavior);
+                let p=dp::Layout::new(g.left,g.right,g.h);
+                let (x,y,bw,bh)=p.button;
+                let (tx,ty,tw,th)=g.mini_tools_control().unwrap();
+                assert!(tx>=g.left && tx+tw<=g.right && ty+th<=48);
+                assert!(p.y>=54 && tx+tw<=g.right && ty+th<p.y);
+                assert!(p.x>=g.left && p.x+p.width<=g.right);
+                assert!(x>=p.x && x+bw<=p.x+p.width && y+bh<=g.bottom);
+            }
+        }
+        assert!(Layout::new(900,600,Page::Analysis).mini_tools_control().is_none());
+    }
+    #[test]
     fn desktop_validation_is_independent_and_fail_closed() {
         assert!(!DesktopCheckState::Unchecked.can_open());
         assert!(!DesktopCheckState::Checking.can_open());
@@ -5516,6 +5856,27 @@ mod live_progress_tests {
             assert!(report.contains("No behavioral observations exist"));
             assert!(report.contains("HOST DIAGNOSTICS (NOT GUEST LOG)"));
         }
+    }
+    #[test]
+    fn windows_guest_policy_in_ui_is_measured_and_fail_closed() {
+        let evidence=HostEvidence {
+            slat_reported:true, firmware_virtualization_reported:true,
+            hyper_v_service:lab::HyperVService::Running,
+            whp:lab::Whp::CapabilityQueryFailed(0x80070005_u32 as i32),
+            native_architecture:lab::NativeArchitecture::X64,elapsed_ms:1,
+        };
+        for state in [LabCheckState::Unchecked, LabCheckState::Checking,
+            LabCheckState::Interrupted, LabCheckState::Completed] {
+            let a=windows_guest_assessment(state,Some(evidence));
+            assert!(!a.may_stage_official_media && !a.may_request_clean_install);
+            assert!(!a.may_enable_host_features && !a.may_restart_host && !a.malware_execution_enabled);
+            assert!(!a.local_official_iso_verified);
+            assert!(a.host_blockers.contains(&wgp::Blocker::SupportedBackendUnverified));
+            assert!(a.media_blockers.contains(&wgp::Blocker::LicenseUnavailable));
+            assert!(windows_guest_policy_text(Lang::En,state,Some(evidence)).contains(wgp::MS_ISO_LANDING));
+        }
+        assert_eq!(windows_guest_card_status(Lang::En,LabCheckState::Completed,Some(evidence)),"WHP: access denied");
+        assert_eq!(windows_guest_card_status(Lang::En,LabCheckState::Unchecked,Some(evidence)),"Not checked");
     }
     #[test]
     fn inert_protocol_report_does_not_create_guest_evidence() {
