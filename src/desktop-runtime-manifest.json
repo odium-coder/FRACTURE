@@ -1,0 +1,1811 @@
+{
+  "schema": 1,
+  "product": "qemu-msys2-ucrt64-11.2.0-1",
+  "files": [
+    {
+      "path": "ucrt64/bin/SDL2.dll",
+      "size": 380332,
+      "sha256": "7fa24ddb2eb8a5a456456b503e0615618074a5f644baff489590e8a9e48eec38"
+    },
+    {
+      "path": "ucrt64/bin/SDL2_image.dll",
+      "size": 160521,
+      "sha256": "8ac32fcc1115aa897ff8200c30bf5f9bbca518e498fa6b06af78b50008f71c51"
+    },
+    {
+      "path": "ucrt64/bin/SDL3.dll",
+      "size": 4033450,
+      "sha256": "14999b0289da085915de5f3932cee1970d239440a9bf76b665feea75d8772258"
+    },
+    {
+      "path": "ucrt64/bin/edit.dll",
+      "size": 86687,
+      "sha256": "4a52a91d0c5c3bad66c3512e23c78229615bc555c9d4ae41c8531b0effa1f953"
+    },
+    {
+      "path": "ucrt64/bin/freebl3.dll",
+      "size": 1289009,
+      "sha256": "cc98b204aafa0fd46f79d6b157f919380029ee4e048ec10b137ad0df2398fc95"
+    },
+    {
+      "path": "ucrt64/bin/libEGL.dll",
+      "size": 252928,
+      "sha256": "625af4e343a115422c906ecee1cc1c7cb9d9f1a5b3827620f80f30e6577f8a4a"
+    },
+    {
+      "path": "ucrt64/bin/libEGL_vulkan_secondaries.dll",
+      "size": 252928,
+      "sha256": "2c10cdf839393719dbdc096a5f4ab07ad52ef31af6e3e3a26f8f7c07c9b3dcf6"
+    },
+    {
+      "path": "ucrt64/bin/libFLAC++.dll",
+      "size": 97152,
+      "sha256": "efc329ea979e5e6118b929807d1c839bab2bce9dbe8abc9aed639ed98d2d2a1d"
+    },
+    {
+      "path": "ucrt64/bin/libFLAC.dll",
+      "size": 462197,
+      "sha256": "6982ad51fa4f723b76e32ba80a8d2c379fdf7ed9cd40b832d3b318eeb1855e3e"
+    },
+    {
+      "path": "ucrt64/bin/libGLESv1_CM.dll",
+      "size": 26112,
+      "sha256": "31cc2e96bc6d0d3d0f6519e45b233228c181a12c535a60baa4630386f949eb7f"
+    },
+    {
+      "path": "ucrt64/bin/libGLESv2.dll",
+      "size": 11592704,
+      "sha256": "710e246f405a6f63005c0d91f385a1b7e62fb1cfc566fd0fbde01b7319a0d6a4"
+    },
+    {
+      "path": "ucrt64/bin/libGLESv2_vulkan_secondaries.dll",
+      "size": 11576320,
+      "sha256": "4fb6dba90dab4849eb34ef554335834cb1e749d62d5b09c9164c6914af0abd3a"
+    },
+    {
+      "path": "ucrt64/bin/libGLESv2_with_capture.dll",
+      "size": 13452288,
+      "sha256": "d2d504fe2e905a1cf95d4a6c5151093ac18c8fb04899adb88620dbeafbb8d571"
+    },
+    {
+      "path": "ucrt64/bin/libIex-3_5.dll",
+      "size": 362604,
+      "sha256": "efd60e1a56ea257176d9af24cea9a2321cb083313b121aba492e25bbafad8e7d"
+    },
+    {
+      "path": "ucrt64/bin/libIlmThread-3_5.dll",
+      "size": 37293,
+      "sha256": "fa1471e0b96b815de434d11de27d553386f0afbd08871bf777425eafde2737c3"
+    },
+    {
+      "path": "ucrt64/bin/libImath-3_2.dll",
+      "size": 342024,
+      "sha256": "09e33cfe1cb6bc41fac8a0ca29e7832aaf92574196f57605bd2516b052e5d0f2"
+    },
+    {
+      "path": "ucrt64/bin/libLerc.dll",
+      "size": 811432,
+      "sha256": "38c23821711894afa4fa25e83b5000dbac0c486a41c1fe1e22da3d314b16a1d4"
+    },
+    {
+      "path": "ucrt64/bin/libOpenEXR-3_5.dll",
+      "size": 1258956,
+      "sha256": "fcfb9b3445be287e73143658ad36d71d72a889249759ead05e0180c28b9c864a"
+    },
+    {
+      "path": "ucrt64/bin/libOpenEXRCore-3_5.dll",
+      "size": 503305,
+      "sha256": "fda0c8b9c1fc1e1a83eab8d8b21e4083077cd3021a17bea92d629ba152d77a26"
+    },
+    {
+      "path": "ucrt64/bin/libOpenEXRUtil-3_5.dll",
+      "size": 242986,
+      "sha256": "6e2c4ceca68c7e3f4e577c83c16ba285800820fb0b4ed07d0748b1b135bc66f3"
+    },
+    {
+      "path": "ucrt64/bin/libPyImath_Python3_14-3_2.dll",
+      "size": 25852622,
+      "sha256": "2f60ef6088adb888b50fe4d62d829e6b60451fcf438712a6a87785428e49f5c2"
+    },
+    {
+      "path": "ucrt64/bin/libSvtAv1Enc-4.dll",
+      "size": 8108766,
+      "sha256": "47cce3ebe92893cd5ea12f478d1aff6d250119b26a7a7c13648c25714544b4a0"
+    },
+    {
+      "path": "ucrt64/bin/libVkICD_mock_icd.dll",
+      "size": 208384,
+      "sha256": "c9edceef9a69a2cbd35746c328bc9a86b8fc6b202ff3045aeac0bc813500e215"
+    },
+    {
+      "path": "ucrt64/bin/libaom.dll",
+      "size": 9682038,
+      "sha256": "9b2bf9122f924b9ad7f9c2be31133758331fd7a7fd33261a63a6d620b31f1883"
+    },
+    {
+      "path": "ucrt64/bin/libasprintf-0.dll",
+      "size": 133693,
+      "sha256": "4633c93d7e8bf2a3b05b334b20598d65385e748906f996041d91274806da79b0"
+    },
+    {
+      "path": "ucrt64/bin/libatk-1.0-0.dll",
+      "size": 158876,
+      "sha256": "c6eabaa9b926a5cf0ff6ebba68546cff6689d2385ead86545bf0cf72704f8d56"
+    },
+    {
+      "path": "ucrt64/bin/libavif-16.dll",
+      "size": 322832,
+      "sha256": "73275b8df832b25a9fc8e12ff3b6a57e86f0f971d3090098a3762ec396d102cd"
+    },
+    {
+      "path": "ucrt64/bin/libbrotlicommon.dll",
+      "size": 139131,
+      "sha256": "6b8455686657435bdc1f254f90fe3b9bb49b89063cb91948e06482f989ed17a7"
+    },
+    {
+      "path": "ucrt64/bin/libbrotlidec.dll",
+      "size": 59682,
+      "sha256": "ae012261a83bb52fc12fc661ac40f5daf87929e28267fe906228ce8bec1b9174"
+    },
+    {
+      "path": "ucrt64/bin/libbrotlienc.dll",
+      "size": 785231,
+      "sha256": "254144311d3ce702d5341d9c21211fd9ed156fb39028be856e48ebbaeab015fc"
+    },
+    {
+      "path": "ucrt64/bin/libbz2-1.dll",
+      "size": 107741,
+      "sha256": "1790bf6473c9d48db14c1f0ee8124142327556d281299ea2a72ee361118ee01a"
+    },
+    {
+      "path": "ucrt64/bin/libc++.dll",
+      "size": 1732096,
+      "sha256": "15f2384e444dbee57ee519f27dc002279d6bd688fdbd5be43180d6073b52e1c4"
+    },
+    {
+      "path": "ucrt64/bin/libcaca++-0.dll",
+      "size": 57843,
+      "sha256": "2583eff73fa4e6d03e207d238a38134149fadc791b35a7e3d970de49edb5aa01"
+    },
+    {
+      "path": "ucrt64/bin/libcaca-0.dll",
+      "size": 859225,
+      "sha256": "4ab7b69e156b77a76776237ad37054dc9558f18dc2cd4a9c2a4287a8811002b2"
+    },
+    {
+      "path": "ucrt64/bin/libcacard-0.dll",
+      "size": 106902,
+      "sha256": "8242cd2f9956442ef67e07dc6f505ec4721cff8ecef25a1ae9568589ce4536f8"
+    },
+    {
+      "path": "ucrt64/bin/libcairo-2.dll",
+      "size": 1244446,
+      "sha256": "be391428fd305983f888becae10ebab9d8009637e7805383e822740043e95849"
+    },
+    {
+      "path": "ucrt64/bin/libcairo-gobject-2.dll",
+      "size": 31536,
+      "sha256": "060e586a23bc07d81cf9c9c2a3927dc2d61168fcc89b13601e98afdffffbfeb6"
+    },
+    {
+      "path": "ucrt64/bin/libcairo-script-interpreter-2.dll",
+      "size": 166669,
+      "sha256": "dc94c30079a000006c961125c37f4be85725b2636d52c96021ddcc7847b58291"
+    },
+    {
+      "path": "ucrt64/bin/libcapstone.dll",
+      "size": 7998949,
+      "sha256": "0d99d83bc8e163f3c3e523529c5fc8e7b557d1fe96ee31ae93061b94b8c7acaf"
+    },
+    {
+      "path": "ucrt64/bin/libcharset-1.dll",
+      "size": 41504,
+      "sha256": "cd078e8ff8690fcc89e7666111bf81afcbd1d065724f8197b56cf1b338683c63"
+    },
+    {
+      "path": "ucrt64/bin/libcrypto-4-x64.dll",
+      "size": 5676360,
+      "sha256": "650a87d86fd91240dcb6582837a7c3751ee1500fd101e38fa722547364071f6c"
+    },
+    {
+      "path": "ucrt64/bin/libcurl-4.dll",
+      "size": 1459545,
+      "sha256": "84d346645dbef6da46857bacbafe2ebe0bf1c45f1711cf0712e40593e3692280"
+    },
+    {
+      "path": "ucrt64/bin/libdatrie-1.dll",
+      "size": 35223,
+      "sha256": "40aee3ae9a62a77454dfe8419fe21b54c54d969e0471c9e817b65d4502a9949f"
+    },
+    {
+      "path": "ucrt64/bin/libdav1d-7.dll",
+      "size": 1924632,
+      "sha256": "8d368f1278c51a141866757213ddc1cde423cdaf85cc6104906a09bbc924a988"
+    },
+    {
+      "path": "ucrt64/bin/libdb-6.2.dll",
+      "size": 1534317,
+      "sha256": "1d718f2e454bf4b051bd4a3c378b13742f2b5a0e596b50d835ff13539e823c17"
+    },
+    {
+      "path": "ucrt64/bin/libdb_cxx-6.2.dll",
+      "size": 1666981,
+      "sha256": "288927a76a7193e9cdc431fbdf81666c76be066a5eb28623c717b75bbda50367"
+    },
+    {
+      "path": "ucrt64/bin/libdb_sql-6.2.dll",
+      "size": 2192746,
+      "sha256": "394c2c5b66dbfab1683e22f3547ebf7652d787ec422bd3ea2b1e472509145a37"
+    },
+    {
+      "path": "ucrt64/bin/libdb_stl-6.2.dll",
+      "size": 1730392,
+      "sha256": "885e1ae8c13e93fe9935577521f14ea9224177026b52dcab765c7df04e08f69d"
+    },
+    {
+      "path": "ucrt64/bin/libdeflate.dll",
+      "size": 107294,
+      "sha256": "b6b66b02993dcf887fdfaed71e04281247f6fea9664d7bbe646e79f3c784b1ac"
+    },
+    {
+      "path": "ucrt64/bin/libepoxy-0.dll",
+      "size": 1770497,
+      "sha256": "dc4055b53d0d6507740e9f3be18c9f2b1318faa531b9b2913eef3c5332fffedc"
+    },
+    {
+      "path": "ucrt64/bin/libexpat-1.dll",
+      "size": 246931,
+      "sha256": "97819cb50d47da017db6eae9b91587ad0a8faedb261d0aaa6863bf7dceee1db5"
+    },
+    {
+      "path": "ucrt64/bin/libfdt-1.dll",
+      "size": 212650,
+      "sha256": "eeba742c398648f4d4813126d0a1c46ec32c43e3872533671ea4eb9515aa6f1c"
+    },
+    {
+      "path": "ucrt64/bin/libfeature_support.dll",
+      "size": 318464,
+      "sha256": "ef03c72e1fb7e72ee3d2461e1605be8d668b2e0297457167d78cd193d5907e18"
+    },
+    {
+      "path": "ucrt64/bin/libffi-8.dll",
+      "size": 33622,
+      "sha256": "cc8050cde71033bfd04709ed58721da296dfbfd8986ae1f9a0d8af3aa315c661"
+    },
+    {
+      "path": "ucrt64/bin/libfontconfig-1.dll",
+      "size": 512729,
+      "sha256": "0a72bc51935c0f27ece4d6e5c364d1b0f1d352136fd9598d4ec2cbf8382925a4"
+    },
+    {
+      "path": "ucrt64/bin/libformw6.dll",
+      "size": 140516,
+      "sha256": "5e53eb27a0d662d6295a0e739ee160c90453099580d3fccdf414400cda54c14c"
+    },
+    {
+      "path": "ucrt64/bin/libfreetype-6.dll",
+      "size": 808305,
+      "sha256": "19604dde573cbb8a13053fc231eee99b91cd972e0e9a3e1465f44ad6985e83ee"
+    },
+    {
+      "path": "ucrt64/bin/libfribidi-0.dll",
+      "size": 153053,
+      "sha256": "4c775e98b38991c93affaf71f088306b37fd2c0d94ff8a90c4906db4669746c9"
+    },
+    {
+      "path": "ucrt64/bin/libgailutil-3-0.dll",
+      "size": 43022,
+      "sha256": "d3854d174b99919d6d8b01440d0eaae11d28c41fbe020fe96d20dd7ef013289a"
+    },
+    {
+      "path": "ucrt64/bin/libgcc_s_seh-1.dll",
+      "size": 142827,
+      "sha256": "8f02112916a37b44dd19d9d4be0dbc226525a2692b77910ea087bc2a4c300cbb"
+    },
+    {
+      "path": "ucrt64/bin/libgcrypt-20.dll",
+      "size": 1801465,
+      "sha256": "8e4cdc7b156e8d62a2d53d6b21bc23ceb006c43ebb87526c646a6ac555e314a0"
+    },
+    {
+      "path": "ucrt64/bin/libgdbm-6.dll",
+      "size": 64989,
+      "sha256": "681835e4529ef0cf8627bd2f4c4cece47273406d59255cb46920158de45da5f7"
+    },
+    {
+      "path": "ucrt64/bin/libgdbm_compat-4.dll",
+      "size": 18158,
+      "sha256": "cffab46a5de03e89f4d37ac220d9ca763395a57d1ded759ed177dfa1324dda49"
+    },
+    {
+      "path": "ucrt64/bin/libgdk-3-0.dll",
+      "size": 1382980,
+      "sha256": "867de3778673beed6aa5ecaed274c8dbb31eda2cc3f72c814d42e994ac655100"
+    },
+    {
+      "path": "ucrt64/bin/libgdk_pixbuf-2.0-0.dll",
+      "size": 353012,
+      "sha256": "f8238e5a0eb737df7f69bc62a5f83d8b52c55159ab734e89a573ab154a4f2d48"
+    },
+    {
+      "path": "ucrt64/bin/libgettextlib-1-0.dll",
+      "size": 2235654,
+      "sha256": "f7d7ea58c78b29455f1b1d163ea3afc7fe044b971c4db11dcaa6d5da204c5e45"
+    },
+    {
+      "path": "ucrt64/bin/libgettextpo-0.dll",
+      "size": 617289,
+      "sha256": "f2fc91acd873f0892732bf1fa6039195c99ba48025bb6b63e508bd5ce22b5490"
+    },
+    {
+      "path": "ucrt64/bin/libgettextsrc-1-0.dll",
+      "size": 424465,
+      "sha256": "5c044785167066daf3b119bab77fdfa7c12719ff61df2b49b69f44b1214d6a44"
+    },
+    {
+      "path": "ucrt64/bin/libgif-7.dll",
+      "size": 42163,
+      "sha256": "eb096285acdc63398c006340526ce76f5bab75b5358c46e3d1a84cddcf288255"
+    },
+    {
+      "path": "ucrt64/bin/libgio-2.0-0.dll",
+      "size": 1909324,
+      "sha256": "884d901944d8756d8dc16627329fe8de1baa0ed48eac6f480a7bb1267c9326d4"
+    },
+    {
+      "path": "ucrt64/bin/libgirepository-2.0-0.dll",
+      "size": 264893,
+      "sha256": "092d7d62b586e71b44e139c2db2127f3e7bed230cf6846e48ecb92ff18ed4354"
+    },
+    {
+      "path": "ucrt64/bin/libglib-2.0-0.dll",
+      "size": 1562972,
+      "sha256": "841a02e44d6ae50f052f1f5540a7180988affe0deae0be7f2cb496cbc51d830e"
+    },
+    {
+      "path": "ucrt64/bin/libgmodule-2.0-0.dll",
+      "size": 22386,
+      "sha256": "ccdfff304917e4d50c2bf98fca19604c05e5b62344c36d635d61a74d7c92c36e"
+    },
+    {
+      "path": "ucrt64/bin/libgmp-10.dll",
+      "size": 670620,
+      "sha256": "657e6dabb425b8a745a4b820c8408c7bc1ef0fc0251b3271d6927c9c36e27897"
+    },
+    {
+      "path": "ucrt64/bin/libgmpxx-4.dll",
+      "size": 28177,
+      "sha256": "cbd82935b021cd5a652133350dd662f48f48c131870e4757835a38664df62f46"
+    },
+    {
+      "path": "ucrt64/bin/libgnutls-30.dll",
+      "size": 2312195,
+      "sha256": "e607eb290812b30cbebdac05fdbbdf3ef01bf7a3393aaf082d9ede4e2266cd33"
+    },
+    {
+      "path": "ucrt64/bin/libgnutls-openssl-27.dll",
+      "size": 201581,
+      "sha256": "9401bb7f6296b110faea866ffdb913aee61d340ce8ab5029abd89caf4f442530"
+    },
+    {
+      "path": "ucrt64/bin/libgnutlsxx-30.dll",
+      "size": 50961,
+      "sha256": "89fb5a9a16809accc238bd72f1d57e13e17cd0fadab7e5bc8a090a7965df9bdc"
+    },
+    {
+      "path": "ucrt64/bin/libgobject-2.0-0.dll",
+      "size": 355069,
+      "sha256": "a21f9f2711ed71796c60065dedeb568d6f195b0d47c2746363608cce9ccc87fc"
+    },
+    {
+      "path": "ucrt64/bin/libgpg-error-0.dll",
+      "size": 238051,
+      "sha256": "b55d272c7ca8fb63b6084916c0a28db2ead08f6950805e9c0648b6f51c3d2cab"
+    },
+    {
+      "path": "ucrt64/bin/libgraphene-1.0-0.dll",
+      "size": 133760,
+      "sha256": "35992ba4e7335e4300e8421a5288c85bbcef7684116199b67c88726c3e4a8921"
+    },
+    {
+      "path": "ucrt64/bin/libgraphite2.dll",
+      "size": 167857,
+      "sha256": "93953e4744bcfce9a7bc439b956544bc213095cb1349c3602a58370f32b25c18"
+    },
+    {
+      "path": "ucrt64/bin/libgstallocators-1.0-0.dll",
+      "size": 22899,
+      "sha256": "de8bbf7f1afd48b5b11623127b1be12d3e7699e201f490e7bd699788106bd9e7"
+    },
+    {
+      "path": "ucrt64/bin/libgstapp-1.0-0.dll",
+      "size": 100421,
+      "sha256": "1eca5ebb6f9641c56f98d048897146748e62ac66a1c476076b34bd2e05a22289"
+    },
+    {
+      "path": "ucrt64/bin/libgstaudio-1.0-0.dll",
+      "size": 598426,
+      "sha256": "eca3a525da93ba273783b692815353c890fc64687f4722776fe5ea4c72ba5769"
+    },
+    {
+      "path": "ucrt64/bin/libgstbase-1.0-0.dll",
+      "size": 545208,
+      "sha256": "da2825dd2877c2b31867158590a7a4cac3a352be84778216d84f0aa46889d50f"
+    },
+    {
+      "path": "ucrt64/bin/libgstcheck-1.0-0.dll",
+      "size": 180908,
+      "sha256": "fa0385fe46a23875c453224cc6c9f61246430fc1628cda1117d5124893b2caa4"
+    },
+    {
+      "path": "ucrt64/bin/libgstcontroller-1.0-0.dll",
+      "size": 73745,
+      "sha256": "55744ab213e993dc509d2f94d6ddeaba20eb73e96b14c3d8d1f2b1cb4bd6db5f"
+    },
+    {
+      "path": "ucrt64/bin/libgstfft-1.0-0.dll",
+      "size": 49649,
+      "sha256": "e5eee8dcb17818dbc6ab400c960840933cbaa0df3dd55436426dc4f2b13e22c5"
+    },
+    {
+      "path": "ucrt64/bin/libgstgl-1.0-0.dll",
+      "size": 514146,
+      "sha256": "3b2c1d745cd0a303c6d2092ccdc1c1a7fc3bcbab9d758d4a2d735fb421ae9ee8"
+    },
+    {
+      "path": "ucrt64/bin/libgstnet-1.0-0.dll",
+      "size": 122117,
+      "sha256": "632dbd14226d3f4c6e5e43bfd58babc68297a2b5704db697e9265bfdd3a5f4c7"
+    },
+    {
+      "path": "ucrt64/bin/libgstpbutils-1.0-0.dll",
+      "size": 318041,
+      "sha256": "052800762e85b45114cf763f176952fe08b3fbfe86a152c18c26264fbe828c61"
+    },
+    {
+      "path": "ucrt64/bin/libgstreamer-1.0-0.dll",
+      "size": 1474545,
+      "sha256": "b1bb1330f754bbd59d071929bf004055e76d2d21f7636f9f1aed44157cca55b8"
+    },
+    {
+      "path": "ucrt64/bin/libgstriff-1.0-0.dll",
+      "size": 65943,
+      "sha256": "3b8a6af237ef6dbf8a5fb36e7e6367a0284000260cd1e962f35cb453aef8169e"
+    },
+    {
+      "path": "ucrt64/bin/libgstrtp-1.0-0.dll",
+      "size": 178673,
+      "sha256": "4dc2901eb28391189a9ec17789bbd32593f881e4a50bcf1f59ea54f974cd3cb6"
+    },
+    {
+      "path": "ucrt64/bin/libgstrtsp-1.0-0.dll",
+      "size": 190407,
+      "sha256": "6e97a012154fa0580764ffb51c6fdac7399f9d261079d0347450a201cea32692"
+    },
+    {
+      "path": "ucrt64/bin/libgstsdp-1.0-0.dll",
+      "size": 156370,
+      "sha256": "7c31da7b46ba8aa0e5fa9cc9db319b3912492bcaa08e76619456fabf8b502d98"
+    },
+    {
+      "path": "ucrt64/bin/libgsttag-1.0-0.dll",
+      "size": 310437,
+      "sha256": "6e9e445c50d010b6f55a34d2552770f1eea421544de84c0d8f4d1b6bce424310"
+    },
+    {
+      "path": "ucrt64/bin/libgstvideo-1.0-0.dll",
+      "size": 921352,
+      "sha256": "ffd6b1eeb6915c36f403dff5c3821c235f20d8d1b01701b99e07881f487a4326"
+    },
+    {
+      "path": "ucrt64/bin/libgthread-2.0-0.dll",
+      "size": 11428,
+      "sha256": "6bf3401b9254f790bc3af38b5d4f63903eb6d5c9a6013363143eefea5348b472"
+    },
+    {
+      "path": "ucrt64/bin/libgtk-3-0.dll",
+      "size": 7159259,
+      "sha256": "c5df1e6dcb722602938510a03a6a13af3be46c651ca4c52ff97c92c777593844"
+    },
+    {
+      "path": "ucrt64/bin/libgtk-vnc-2.0-0.dll",
+      "size": 222418,
+      "sha256": "f7027c16a188ebb9eb5727c2b69e4d4c4d27f25d9c1869d5e2f79b2f153116f0"
+    },
+    {
+      "path": "ucrt64/bin/libgvnc-1.0-0.dll",
+      "size": 245163,
+      "sha256": "ae9d70ffb38d90ab0ad0c9341e347b623f441436a6f5d930ac8783264f5a4c9f"
+    },
+    {
+      "path": "ucrt64/bin/libharfbuzz-0.dll",
+      "size": 1944185,
+      "sha256": "91af092b09293e869190f0caa35da51751a6a2e3d11d533801cae19ae6579f2b"
+    },
+    {
+      "path": "ucrt64/bin/libharfbuzz-gobject-0.dll",
+      "size": 92710,
+      "sha256": "8727e295f0dfc18734bb44ff09974b8e4f62a392498cbdea6865b9456e363b67"
+    },
+    {
+      "path": "ucrt64/bin/libharfbuzz-raster-0.dll",
+      "size": 132951,
+      "sha256": "702110d7d975c4b5c1842e9bbf05fec09a43304bfc00360e3e676f351ef2aba9"
+    },
+    {
+      "path": "ucrt64/bin/libharfbuzz-subset-0.dll",
+      "size": 2817238,
+      "sha256": "a40a7b36c0ea85f44e0a8426aa2341fed54044e5c525778458db9175b855e0d7"
+    },
+    {
+      "path": "ucrt64/bin/libharfbuzz-vector-0.dll",
+      "size": 237548,
+      "sha256": "8cae267b834127134025b528c639417dba9ade564694af5b26784cc0b8c33c65"
+    },
+    {
+      "path": "ucrt64/bin/libhistory8.dll",
+      "size": 67903,
+      "sha256": "af1e9eab0bb14eb44d64a13bd55e5eefdff320c4fcc27c2839c9707702f5fa91"
+    },
+    {
+      "path": "ucrt64/bin/libhogweed-7.dll",
+      "size": 276571,
+      "sha256": "b48e33181b78d715ba310581f4c72376c959854638bf635e1703e5fc1b783498"
+    },
+    {
+      "path": "ucrt64/bin/libhwy.dll",
+      "size": 87628,
+      "sha256": "9ba0ac7bad82c4c88e9bb8d6ca8c6a83877adc1f71cc48590c65b8d26108a41c"
+    },
+    {
+      "path": "ucrt64/bin/libhwy_contrib.dll",
+      "size": 6257398,
+      "sha256": "b332bef74b17d7e6aa5b955e6907d1909ff903e4d036a2eeae5de1057fb1fa4d"
+    },
+    {
+      "path": "ucrt64/bin/libhwy_test.dll",
+      "size": 45119,
+      "sha256": "1a3e4d6095fc667e1f653c9d373dead7e2baceaec37184914d66394c0dc2050d"
+    },
+    {
+      "path": "ucrt64/bin/libiconv-2.dll",
+      "size": 1139262,
+      "sha256": "9824e9f78e76ad513e5ba0d697c60de2fb24a21c20922bc2f918c86998a08cab"
+    },
+    {
+      "path": "ucrt64/bin/libidn2-0.dll",
+      "size": 244380,
+      "sha256": "1103631c9f063083407d05d6baeacd564c774f6803ba54421ee53dfb3e25c1b9"
+    },
+    {
+      "path": "ucrt64/bin/libintl-8.dll",
+      "size": 288275,
+      "sha256": "d5648b67e46a050e9b39ae647ebb7cf8da6804de316cd437a714c891dcecc4e5"
+    },
+    {
+      "path": "ucrt64/bin/libjack64.dll",
+      "size": 312580,
+      "sha256": "3dd3d4030cd1f7fb5fb075a4afe1a59db54eda1961bf5eefc5e08abbf99b73f0"
+    },
+    {
+      "path": "ucrt64/bin/libjacknet64.dll",
+      "size": 137818,
+      "sha256": "5bcb99f9a4062fdec34e11230e6fda2420d7468f198b798e1c807746b1b5fd6e"
+    },
+    {
+      "path": "ucrt64/bin/libjackserver64.dll",
+      "size": 598699,
+      "sha256": "c4773061d1d5409c6264f85420e187f4593276b65407733dd846dccc000159ac"
+    },
+    {
+      "path": "ucrt64/bin/libjbig-0.dll",
+      "size": 60704,
+      "sha256": "d0702c79ed9339846de2020e5923d761f37df91bdc6b927c33601463ab13f930"
+    },
+    {
+      "path": "ucrt64/bin/libjpeg-8.dll",
+      "size": 958351,
+      "sha256": "145477b54db87abb511ab0c6793c607c3e1671e012efd4f4257b8f451f7817cd"
+    },
+    {
+      "path": "ucrt64/bin/libjson-glib-1.0-0.dll",
+      "size": 165734,
+      "sha256": "ad4c8efdd3eb4198993770696645e14e0973ee69bfe13becb077b4fc060eb300"
+    },
+    {
+      "path": "ucrt64/bin/libjsoncpp-27.dll",
+      "size": 319394,
+      "sha256": "e7b567ef5047ba1a1772aae2786e72678a9358884898c4a28855075074577c10"
+    },
+    {
+      "path": "ucrt64/bin/libjxl.dll",
+      "size": 6307766,
+      "sha256": "660b185250366602e4fec1cdff06255f531024828ee9f803d54f5fac9398ff47"
+    },
+    {
+      "path": "ucrt64/bin/libjxl_cms.dll",
+      "size": 141365,
+      "sha256": "e9f89bef2a785ff168acb3ecc851fc177b08d8902a22bb5ce7eff293729e1e07"
+    },
+    {
+      "path": "ucrt64/bin/libjxl_threads.dll",
+      "size": 23033,
+      "sha256": "63f2629c23632e25c02fa1a6f9f8295dea8e5a564433ebe4724e4ec62cf398c2"
+    },
+    {
+      "path": "ucrt64/bin/liblcms2-2.dll",
+      "size": 451042,
+      "sha256": "54ce5a43219a39a52eafd10f40180f75b659dda59c40204795d9be13350055a2"
+    },
+    {
+      "path": "ucrt64/bin/liblcms2_fast_float-2.dll",
+      "size": 67838,
+      "sha256": "e55670648816a70432a436ff19bbcc660b791402d7f8fb841220b343f1117f15"
+    },
+    {
+      "path": "ucrt64/bin/libleancrypto-1.9.dll",
+      "size": 2963968,
+      "sha256": "f6e49c174662bad39a5197d09f70a9aa64915b61e4506dca75f2f118ab57198a"
+    },
+    {
+      "path": "ucrt64/bin/libleancrypto-fips-1.9.dll",
+      "size": 2963968,
+      "sha256": "b786957a7471898136fc156004b826dcaa874a1b15cc8bd59c414087785f1ba1"
+    },
+    {
+      "path": "ucrt64/bin/liblz4.dll",
+      "size": 310155,
+      "sha256": "d91841a821339b967571a08e706993fd9ae91a9cc112026748a8c0f54ff3f91e"
+    },
+    {
+      "path": "ucrt64/bin/liblzma-5.dll",
+      "size": 190842,
+      "sha256": "90c5bf14d5d4effd1539807758553e0cf6cb843ef496f067dba05a216fc9980d"
+    },
+    {
+      "path": "ucrt64/bin/liblzo2-2.dll",
+      "size": 156218,
+      "sha256": "9262476001bb015edb6eacaabfd84592ac5b1080a83acbb4c8e626445b37d136"
+    },
+    {
+      "path": "ucrt64/bin/libmenuw6.dll",
+      "size": 38420,
+      "sha256": "f49a32d4f105fd45a0f2c7d098ea374bce65c5b59ae8bd5e983d3528620b9d82"
+    },
+    {
+      "path": "ucrt64/bin/libmp3lame-0.dll",
+      "size": 284953,
+      "sha256": "5aa031caa26fbd87340bd0d60feb298680088a6ba10f617143ea7cf74a13ad0e"
+    },
+    {
+      "path": "ucrt64/bin/libmpg123-0.dll",
+      "size": 448659,
+      "sha256": "26e1e244aaf8b2b0bf0a4693c6ee59272330bd74d15310b364868ceb46f64a60"
+    },
+    {
+      "path": "ucrt64/bin/libncurses++w6.dll",
+      "size": 73148,
+      "sha256": "f836bf6ad755199ce92de0fdf3186dd8e4772954734258a07476d53302d749de"
+    },
+    {
+      "path": "ucrt64/bin/libncursesw6.dll",
+      "size": 542854,
+      "sha256": "e7d6942ebb3f2ca60050ee6bcaf361b2ef2516de308589ee2c49d81df9b83a47"
+    },
+    {
+      "path": "ucrt64/bin/libnettle-9.dll",
+      "size": 359138,
+      "sha256": "9b9f8bffca94d3cca7d1afb77d9deb0fa34427eaa05f1832037f46bc9e3dc134"
+    },
+    {
+      "path": "ucrt64/bin/libnfs-16.dll",
+      "size": 360964,
+      "sha256": "fbecc4edfe6ae9631022ddbd6794363c594f06e9774885111b9596f8de2b790a"
+    },
+    {
+      "path": "ucrt64/bin/libnghttp2-14.dll",
+      "size": 216306,
+      "sha256": "ec62b53a8b569ee3a336542cae763e2ef64a5f9c72352c311a33a7a8197fa352"
+    },
+    {
+      "path": "ucrt64/bin/libnghttp3-9.dll",
+      "size": 210947,
+      "sha256": "95e75e6bc9cc2711d9b603fd174eae5f17184bbd9b72413518bdd0a5db1546ff"
+    },
+    {
+      "path": "ucrt64/bin/libngtcp2-16.dll",
+      "size": 400150,
+      "sha256": "a2db8b2987c2a45f293ac83eb85249dd230005f53adabc4d5193d19974a8218e"
+    },
+    {
+      "path": "ucrt64/bin/libngtcp2_crypto_gnutls-8.dll",
+      "size": 43953,
+      "sha256": "20c4aa1c3987c55496126a5346bb05188dd9ec0ebaef42bc26108e4e4aae8fe3"
+    },
+    {
+      "path": "ucrt64/bin/libngtcp2_crypto_ossl-0.dll",
+      "size": 50571,
+      "sha256": "fdf1cd1b03342c32c66e619138b60feb42e8a52749198e631aba46fcc85802c4"
+    },
+    {
+      "path": "ucrt64/bin/libnspr4.dll",
+      "size": 333636,
+      "sha256": "6ed9004869b84ab0aa77fc59dba43dae9cde4ddcf343bec38e19f082e04d1ccb"
+    },
+    {
+      "path": "ucrt64/bin/libogg-0.dll",
+      "size": 41748,
+      "sha256": "2f102fba6f2a49516be85cb2643f6a9ba394dc5657aedb3ea235b6603c12d3d2"
+    },
+    {
+      "path": "ucrt64/bin/libopencore-amrnb-0.dll",
+      "size": 178308,
+      "sha256": "9d36d5661fd002f8889d90e0a53f2c5d693c641c075ef55c26ade85d958d1369"
+    },
+    {
+      "path": "ucrt64/bin/libopencore-amrwb-0.dll",
+      "size": 95876,
+      "sha256": "54341e49eab692d77e0ff8534a40a3cce6d0d58b9cd157ed69c817c4b852bbdb"
+    },
+    {
+      "path": "ucrt64/bin/libopenjph-0.33.dll",
+      "size": 663351,
+      "sha256": "9c4252062536979640a512b1109c419d14b466735a926cc77077f84bbc3dfd74"
+    },
+    {
+      "path": "ucrt64/bin/libopus-0.dll",
+      "size": 491630,
+      "sha256": "e747edad6bf02cf5cdcce417b95be3b7ba108f93df1b024778be5d73fa6dae39"
+    },
+    {
+      "path": "ucrt64/bin/liborc-0.4-0.dll",
+      "size": 590497,
+      "sha256": "c61ef2525f47cdddd0c4191cabe08287afaf3f32b1275587aed6c65783561a5d"
+    },
+    {
+      "path": "ucrt64/bin/liborc-test-0.4-0.dll",
+      "size": 68312,
+      "sha256": "ebe7112945ad5ac63fb916e732ca1eef645cec2147efb712acf02186a9126bf0"
+    },
+    {
+      "path": "ucrt64/bin/libout123-0.dll",
+      "size": 82654,
+      "sha256": "0897ad20f91599a1c3f1ba8a9e3219db2498a230524e61615cf902cc8a4f4787"
+    },
+    {
+      "path": "ucrt64/bin/libp11-kit-0.dll",
+      "size": 1627377,
+      "sha256": "fab60dbabf6aa277dd52ff4988855bb6af190300c4f0ae52c68b8c5c99836785"
+    },
+    {
+      "path": "ucrt64/bin/libpanelw6.dll",
+      "size": 19529,
+      "sha256": "689ac641c817d40ee15ca39bee1720f3bf87bb5a6c4dc3bfd1c65c55e068797d"
+    },
+    {
+      "path": "ucrt64/bin/libpango-1.0-0.dll",
+      "size": 450774,
+      "sha256": "4923540155c3dd85b32f8f635a2f30d02474e6f73ab6b761ae5ee5f8cc741ea5"
+    },
+    {
+      "path": "ucrt64/bin/libpangocairo-1.0-0.dll",
+      "size": 81250,
+      "sha256": "0742e894085c2a5861ce04ab21bd55d9ba5d52deab0a400400f243bfc2a7fb04"
+    },
+    {
+      "path": "ucrt64/bin/libpangoft2-1.0-0.dll",
+      "size": 110022,
+      "sha256": "6caf2551982be2899a1884529c1bc7215f1c6232096f282fe362fbb4c08e8266"
+    },
+    {
+      "path": "ucrt64/bin/libpangowin32-1.0-0.dll",
+      "size": 108778,
+      "sha256": "95d797946a33f847649499627d17a4fe728a1300b4ab8714571ed5be573500e5"
+    },
+    {
+      "path": "ucrt64/bin/libpcre2-16-0.dll",
+      "size": 652713,
+      "sha256": "d13a1c04c4273b1e6eba0c8b71e73577ddfea95ef1925b8c9ccc9270d6b0e09d"
+    },
+    {
+      "path": "ucrt64/bin/libpcre2-32-0.dll",
+      "size": 624041,
+      "sha256": "c9ba18c845ac78c4fcaa30b0c11075a7a00ec025437e17ff0edd6f695229f1a5"
+    },
+    {
+      "path": "ucrt64/bin/libpcre2-8-0.dll",
+      "size": 687048,
+      "sha256": "941418215175856c45d835207d5b87615a0b6ba1c356b521b4a25eb7b92c67a4"
+    },
+    {
+      "path": "ucrt64/bin/libpcre2-posix-3.dll",
+      "size": 42335,
+      "sha256": "25a3a963eab3e051a657f0429af2f12a634148cc32af22013a4dcf7e896a3c4d"
+    },
+    {
+      "path": "ucrt64/bin/libpixman-1-0.dll",
+      "size": 737775,
+      "sha256": "12e693d94829f013e0bd7c042b30998b20e91ece7b6f4d5f075ddbb58b373c92"
+    },
+    {
+      "path": "ucrt64/bin/libplc4.dll",
+      "size": 22565,
+      "sha256": "add28ee2a31d9496e1c675daf10215733e3328a199d53e11dce2ff34967001fe"
+    },
+    {
+      "path": "ucrt64/bin/libplds4.dll",
+      "size": 18167,
+      "sha256": "467ac5bca5ac5970b2fe647944dd94f5e7171bd888f1136d4f8811bc0046e895"
+    },
+    {
+      "path": "ucrt64/bin/libpng16-16.dll",
+      "size": 254777,
+      "sha256": "28db7a8c6fcc579ce621729d27f1952324cd3a2b4e24da121611bb586346e732"
+    },
+    {
+      "path": "ucrt64/bin/libportaudio.dll",
+      "size": 256607,
+      "sha256": "8ac2596a342422333781166fa7ee6cb79799cf682b76f2a6d6416468163045f0"
+    },
+    {
+      "path": "ucrt64/bin/libportaudiocpp.dll",
+      "size": 49366,
+      "sha256": "6a8425f6c83d919bc022e30be227c11112efe44bb3b2ba6737ab4cb3b9405ef8"
+    },
+    {
+      "path": "ucrt64/bin/libproxy-1.dll",
+      "size": 16275,
+      "sha256": "f69f8254df0a8c0bc75933bde3478bc7e02798d0947e1d1b78bdac472f2761e5"
+    },
+    {
+      "path": "ucrt64/bin/libpsl-5.dll",
+      "size": 107018,
+      "sha256": "a0297f1b40ea42cf3601e1132592f170ef55a4c810378b7289b9e51d22ce8de6"
+    },
+    {
+      "path": "ucrt64/bin/libpxbackend-1.0.dll",
+      "size": 519543,
+      "sha256": "52df6c68f9cf591b757f0d159d8cc58733e5239ee3bd8e3c3f9d1385afad73c8"
+    },
+    {
+      "path": "ucrt64/bin/librav1e.dll",
+      "size": 3522560,
+      "sha256": "bc549e2178589f371469d1bd23544859ff118e48218eae2bfca7126654988779"
+    },
+    {
+      "path": "ucrt64/bin/libreadline8.dll",
+      "size": 282972,
+      "sha256": "b9ca7fc85b0034bb6db03450a1de91d0fd568115af8b16e13ff6a8a2ee34806b"
+    },
+    {
+      "path": "ucrt64/bin/librsvg-2-2.dll",
+      "size": 10991198,
+      "sha256": "417787083873fb6ee8e1bee63b6bbbc240b47f8deae7346fdb8fe3a3ee387f81"
+    },
+    {
+      "path": "ucrt64/bin/libsamplerate-0.dll",
+      "size": 1505256,
+      "sha256": "4f7f9b2ecea84bb8f5b27c8f36e85e8a100663c745ac25e82a512f485b663ac7"
+    },
+    {
+      "path": "ucrt64/bin/libsasl2-3.dll",
+      "size": 163428,
+      "sha256": "5105faedb7826ecbfe61d0857d8626039dd7216723b2690bb2ae57f502b191ab"
+    },
+    {
+      "path": "ucrt64/bin/libsharpyuv-0.dll",
+      "size": 48938,
+      "sha256": "d29380c7056383f3e7a80bf9e150f0b8c425c1cf2568d1336e88979ddc2307af"
+    },
+    {
+      "path": "ucrt64/bin/libshout-3.dll",
+      "size": 168589,
+      "sha256": "23dec2b1122b95daf435f61d25173a1908ad65a34ef4b4ffb188c945aa33d465"
+    },
+    {
+      "path": "ucrt64/bin/libslirp-0.dll",
+      "size": 210972,
+      "sha256": "738ac75a1453443d4f4e004dce06a9e299f7a12677f2af50be4fb4dbc45cf7c3"
+    },
+    {
+      "path": "ucrt64/bin/libsnappy.dll",
+      "size": 62061,
+      "sha256": "9de2700ed48900c9f7a26fd35d5be6162aaea28d29391972dd1bcc0dc8e0512c"
+    },
+    {
+      "path": "ucrt64/bin/libsndfile-1.dll",
+      "size": 716729,
+      "sha256": "ed508fd72ba87bb6f294ced3dddc2178df58e364f693fcb128ac20c4bf875b50"
+    },
+    {
+      "path": "ucrt64/bin/libsoup-3.0-0.dll",
+      "size": 670247,
+      "sha256": "7e5a8bef0f6494c2fac0cb9e73a452ad9ceae50a54cb885c1b8623288098c693"
+    },
+    {
+      "path": "ucrt64/bin/libspeex-1.dll",
+      "size": 139325,
+      "sha256": "70517dd82e962c0956f0e8d3bb700cd7ecc62b8c08741b35d71f2e95d601621d"
+    },
+    {
+      "path": "ucrt64/bin/libspeexdsp-1.dll",
+      "size": 111817,
+      "sha256": "3a5104e7ac0ba3e0bc49fc42ffb2fe1316773cbc031a652fa4b7af130092718d"
+    },
+    {
+      "path": "ucrt64/bin/libspice-server-1.dll",
+      "size": 1206844,
+      "sha256": "c45e20a417b6387098e36d189071ee8bcbb04653f782f9f3a9debf63e854d222"
+    },
+    {
+      "path": "ucrt64/bin/libsqlite3-0.dll",
+      "size": 1637173,
+      "sha256": "8aaa162bf1d308558b92423a268fdd88b6abe3bd8d29ccee2fafcae56fb10087"
+    },
+    {
+      "path": "ucrt64/bin/libssh.dll",
+      "size": 620221,
+      "sha256": "d3c50d4779bdb4d9aafce8f72ee4d15797a9fcd43ab35523513ab87c2720966b"
+    },
+    {
+      "path": "ucrt64/bin/libssh2-1.dll",
+      "size": 336426,
+      "sha256": "682fd57a3d16f00f26025d01672d7ec3bfc4b1694c35e90b7b1ffc321c0fa5aa"
+    },
+    {
+      "path": "ucrt64/bin/libssl-4-x64.dll",
+      "size": 1149911,
+      "sha256": "1af1aa851e3cce8a2358b7aee5254992025deb76ae3f2f935241e3903878d65d"
+    },
+    {
+      "path": "ucrt64/bin/libstdc++-6.dll",
+      "size": 2659194,
+      "sha256": "e12f2abdad21cd8af39b2fd18c7b4a4965cb3359576761b4515a09456157971e"
+    },
+    {
+      "path": "ucrt64/bin/libsyn123-0.dll",
+      "size": 202470,
+      "sha256": "75970a1f9111d4f3ebbe6493e8e7219ac2a683b5c50da282e61088c5cf32c2ef"
+    },
+    {
+      "path": "ucrt64/bin/libsystre-0.dll",
+      "size": 11002,
+      "sha256": "f933efd15c898dd2040e21f15801e3c7dc186f5b2cee353c9747afc9e5b54000"
+    },
+    {
+      "path": "ucrt64/bin/libtag-2.dll",
+      "size": 1254052,
+      "sha256": "7f1d2a839ebd908e221d1bc5d140c0e3181e06d0832a89bec325003cbe8fb46b"
+    },
+    {
+      "path": "ucrt64/bin/libtag_c-2.dll",
+      "size": 60380,
+      "sha256": "193aca210f089f94387dc6033b27727596e7933e6fb3c0a2c65e903a85493b6c"
+    },
+    {
+      "path": "ucrt64/bin/libtasn1-6.dll",
+      "size": 109341,
+      "sha256": "a4f251fae33c7bb9d3ed0f0b7777e8c2b595b6f2be206e13f29665b0b5ac7b1d"
+    },
+    {
+      "path": "ucrt64/bin/libtermcap-0.dll",
+      "size": 17427,
+      "sha256": "333dc8b2bbe1ebe06192b2b326a1d9e7cb9370cfd0f37c6b1b76d52839ec62b3"
+    },
+    {
+      "path": "ucrt64/bin/libtextstyle-0.dll",
+      "size": 782942,
+      "sha256": "a5f4c7d1b283589573d80caebce1ef70b75238e495364839e24a3bd82cd79ff8"
+    },
+    {
+      "path": "ucrt64/bin/libthai-0.dll",
+      "size": 71780,
+      "sha256": "d8d8b87e9089a811e088f6a01da57c19ed54d2b6613bb85697f1958473f63666"
+    },
+    {
+      "path": "ucrt64/bin/libtheora-1.dll",
+      "size": 290606,
+      "sha256": "4e89205b06e9d3c3c035fe4d52bdf993d1030ceb61f981236f61c84d61ee9bed"
+    },
+    {
+      "path": "ucrt64/bin/libtheoradec-2.dll",
+      "size": 95581,
+      "sha256": "48340135fe8b243852277a89af5a8f06eccd729792e17197b9a59baeae68a148"
+    },
+    {
+      "path": "ucrt64/bin/libtheoraenc-2.dll",
+      "size": 245550,
+      "sha256": "7a5d446c27846462d5152238377a29654634def737434b2b4af8708f03d25098"
+    },
+    {
+      "path": "ucrt64/bin/libtiff-6.dll",
+      "size": 612825,
+      "sha256": "57cc179082cf7008e967ce2066e009d8572103e0b75a3c791ead4c2f57a1ab19"
+    },
+    {
+      "path": "ucrt64/bin/libtiffxx-6.dll",
+      "size": 15198,
+      "sha256": "9ee8a90ec900b7d2e6593022adb50c927c102d597d8020ea84f0a3b73ed91a24"
+    },
+    {
+      "path": "ucrt64/bin/libtre-5.dll",
+      "size": 99997,
+      "sha256": "1014afb8649e6eba839748cc0ad5dc542249df831ee483f7a93e465e223f7bae"
+    },
+    {
+      "path": "ucrt64/bin/libturbojpeg.dll",
+      "size": 1339714,
+      "sha256": "11679dfa60fac3aa4c8cb53a1af99f31a256a57f94411a3bac2631756bb8dea8"
+    },
+    {
+      "path": "ucrt64/bin/libtwolame-0.dll",
+      "size": 162368,
+      "sha256": "cdf1f7ab897135ffee0bae5e2e732e8540afcd343aeb91750450f55cc82afce4"
+    },
+    {
+      "path": "ucrt64/bin/libunistring-5.dll",
+      "size": 2291262,
+      "sha256": "dfa746de2174d9471be54dd64c8ac478f981abf434d3c95c0e6b500ef78e63e7"
+    },
+    {
+      "path": "ucrt64/bin/libunwind.dll",
+      "size": 76800,
+      "sha256": "588286a0ce2b82478b4e7c726f39ed1ee24d180a163b245e59e893c298866786"
+    },
+    {
+      "path": "ucrt64/bin/libusb-1.0.dll",
+      "size": 244884,
+      "sha256": "bc18f430b2639c2f63961a51724adb910ac8ed4a045ad2dcfd504e67ea52c460"
+    },
+    {
+      "path": "ucrt64/bin/libusbredirhost-1.dll",
+      "size": 75117,
+      "sha256": "41d933ea075baf0902316e77ae32c7be19a7f5d2516759c10d53bbfe1ac8d193"
+    },
+    {
+      "path": "ucrt64/bin/libusbredirparser-1.dll",
+      "size": 65550,
+      "sha256": "9f5239f5e32a735f1b3ba9cc3307cd827cb29534a27e8a54c6c3b958f6f7aca3"
+    },
+    {
+      "path": "ucrt64/bin/libvirglrenderer-1.dll",
+      "size": 877220,
+      "sha256": "92d4266b479b4eaf91b518d01533d49efe1bee8c00bc515d16b7e34e406c7322"
+    },
+    {
+      "path": "ucrt64/bin/libvk_swiftshader.dll",
+      "size": 8499712,
+      "sha256": "aaeb725dbb5aeeccc1a648e8155327702f0a279cbdb20cd845ee13835c737607"
+    },
+    {
+      "path": "ucrt64/bin/libvorbis-0.dll",
+      "size": 179630,
+      "sha256": "d1b40d7f33171ccb8cd2a238bea36c01176c54de5bf22afae332fb33f26a008f"
+    },
+    {
+      "path": "ucrt64/bin/libvorbisenc-2.dll",
+      "size": 577914,
+      "sha256": "971cfa7c8866653aae9760a317dc3838e821f3911d9c6a8a8ef90f4a13de798f"
+    },
+    {
+      "path": "ucrt64/bin/libvorbisfile-3.dll",
+      "size": 37954,
+      "sha256": "00691eca4ae9e6a4d56b05a043082df7934b710bc66f3d72c33170f783df503f"
+    },
+    {
+      "path": "ucrt64/bin/libvpx-1.dll",
+      "size": 4405542,
+      "sha256": "759bb95b0cd6c75bfce910f003b26a2d95ed3c94ef1a20dcfd4c89a0569f2016"
+    },
+    {
+      "path": "ucrt64/bin/libwavpack-1.dll",
+      "size": 220535,
+      "sha256": "9b1e46b76be619be46dc159ea40d33798831446762b2ce0666a93b11574726dc"
+    },
+    {
+      "path": "ucrt64/bin/libwebp-7.dll",
+      "size": 746378,
+      "sha256": "8dfe40c4e0abc90ddf18f080898987e01253d099b2b2d6daf7db521e55c00446"
+    },
+    {
+      "path": "ucrt64/bin/libwebpdecoder-3.dll",
+      "size": 445890,
+      "sha256": "aaa6b8262d282fd6f0631b83ce6b1a742ffc485246338dceb32c83817c1e40c0"
+    },
+    {
+      "path": "ucrt64/bin/libwebpdemux-2.dll",
+      "size": 26908,
+      "sha256": "d9ac8b88387cea7ac943c38c7610314d7a41e7d6d86a8a22582ff8b8a6b99c72"
+    },
+    {
+      "path": "ucrt64/bin/libwebpmux-3.dll",
+      "size": 78875,
+      "sha256": "9bd85116a22923d648d6b0ad09f21d08df7bd3d8860b24a5b4a6d4ac788b7340"
+    },
+    {
+      "path": "ucrt64/bin/libwinpthread-1.dll",
+      "size": 71774,
+      "sha256": "80e0c11fc1faad0f179a8aa42fc60a59f67334e132e52b20cdf9dc04f7345ce6"
+    },
+    {
+      "path": "ucrt64/bin/libxml2-16.dll",
+      "size": 1246528,
+      "sha256": "2c971559c9bedb5459b35043de25886c9b36fc07536b6d84dfb84d938c46d5a4"
+    },
+    {
+      "path": "ucrt64/bin/libyaml.dll",
+      "size": 155833,
+      "sha256": "c6181ad72560dd01a0bd5c1945f149df201b2d8ccb657bc0656bfe74c3b2e3f1"
+    },
+    {
+      "path": "ucrt64/bin/libyuv.dll",
+      "size": 1007634,
+      "sha256": "ecba917cb08e6208bb9c28156f0f5106d5cb2aa91801c5bd868c242c41625ebd"
+    },
+    {
+      "path": "ucrt64/bin/libz-1.dll",
+      "size": 145594,
+      "sha256": "24c0a71bfdeca142730368124eaf741faddb052630d691181d681182030b26d9"
+    },
+    {
+      "path": "ucrt64/bin/libzlibwapi.dll",
+      "size": 188275,
+      "sha256": "cd7bfb4cc108bf40273fc228cee966d6bf8c60a58fc4f12623123f12bd37540b"
+    },
+    {
+      "path": "ucrt64/bin/libzstd.dll",
+      "size": 914722,
+      "sha256": "c9385b280b42360556b7f343be97615f02ab247a13131fbc5010940da1ed5f42"
+    },
+    {
+      "path": "ucrt64/bin/nss3.dll",
+      "size": 1353535,
+      "sha256": "f6bb6b57b01c352769b9a5b7503f7f69d0c01f12851cd4671a5cbaea7facf6c4"
+    },
+    {
+      "path": "ucrt64/bin/nssckbi.dll",
+      "size": 463743,
+      "sha256": "11356389883c2b55e3b6d66a3285c4a4e02eba12e69af029bd9db5a46c7f5afd"
+    },
+    {
+      "path": "ucrt64/bin/nssutil3.dll",
+      "size": 170660,
+      "sha256": "d6edaded4339b07864d2fc663d0ff31d4fa9c4a2e7db9f1e5947d6b9fd5751e6"
+    },
+    {
+      "path": "ucrt64/bin/qemu-system-x86_64.exe",
+      "size": 25834971,
+      "sha256": "35b741d707d4b2ab7a1d8323491d2980fec3eef36addb693f7000f6edc50463c"
+    },
+    {
+      "path": "ucrt64/bin/qga-vss.dll",
+      "size": 104656,
+      "sha256": "a52db4a231ce8e4350d78b045a722b3346a6ef8016055ad98fd331106f336488"
+    },
+    {
+      "path": "ucrt64/bin/smime3.dll",
+      "size": 174360,
+      "sha256": "f829e3d8210fbf8572c854d02050c051c8dd95fbf84ef65efe62024f2040c3f6"
+    },
+    {
+      "path": "ucrt64/bin/softokn3.dll",
+      "size": 389171,
+      "sha256": "32c00f246d18145989384385d604462e1c6e3b2cad7f501414af7e14584706b7"
+    },
+    {
+      "path": "ucrt64/bin/ssl3.dll",
+      "size": 444269,
+      "sha256": "37ba5452fb8eeaa578859da95e371d475b6a9dd37c9cace89fade622ff8ff3d5"
+    },
+    {
+      "path": "ucrt64/bin/tcl86.dll",
+      "size": 1756974,
+      "sha256": "b338f73962cefc25bb05b9b92caaedcaabdad8068a74bf489a98627fbcdff914"
+    },
+    {
+      "path": "ucrt64/bin/vulkan-1.dll",
+      "size": 631694,
+      "sha256": "b475e2b0f4ab0e15b9c3098feb433da68b27f1d898e1b47e049611f9ddf19c9e"
+    },
+    {
+      "path": "ucrt64/bin/zlib1.dll",
+      "size": 188275,
+      "sha256": "bffe9b6173a214f76066bac6fdee801f45b72470aaa8f0f14e157f24da71f3ec"
+    },
+    {
+      "path": "ucrt64/share/qemu/QEMU,cgthree.bin",
+      "size": 850,
+      "sha256": "a99f3a06fdac5cf5d72bd0fd24647d897302c3ff8e918add65168185f8cbdf4d"
+    },
+    {
+      "path": "ucrt64/share/qemu/QEMU,tcx.bin",
+      "size": 1402,
+      "sha256": "92da99a770ab24f96c33c78382940cac8b25e88cb110634c1b32aa2d8cb852e7"
+    },
+    {
+      "path": "ucrt64/share/qemu/ast27x0_bootrom.bin",
+      "size": 28564,
+      "sha256": "f46fbeb7adbc300d65aef4862fc4566208aae9b34be3eceecb5aa5ae4ea3c535"
+    },
+    {
+      "path": "ucrt64/share/qemu/bios-256k.bin",
+      "size": 262144,
+      "sha256": "ae6f6aa973aaccc143f57aa960fb035fd9de4daee4ad0cd713322f8c259e7650"
+    },
+    {
+      "path": "ucrt64/share/qemu/bios-microvm.bin",
+      "size": 131072,
+      "sha256": "d226177d125aaf1b91e507738f4e9a0ade9474169b211751f78be08008cb394c"
+    },
+    {
+      "path": "ucrt64/share/qemu/bios.bin",
+      "size": 131072,
+      "sha256": "3dfd946d0c03ab0e022f84f10c3eb5f1dd507761f73e7d8067511ba35a10f776"
+    },
+    {
+      "path": "ucrt64/share/qemu/dtb/bamboo.dtb",
+      "size": 3173,
+      "sha256": "90f7b887ef793cdd5982de3300b8bda3175eb508ba2c010a7b5a6a21cb00c512"
+    },
+    {
+      "path": "ucrt64/share/qemu/dtb/canyonlands.dtb",
+      "size": 9779,
+      "sha256": "3e7ed2ed8637d8c8a1e619d8a280bc2da853e7a17eab689597c7b69770e503b0"
+    },
+    {
+      "path": "ucrt64/share/qemu/dtb/pegasos1.dtb",
+      "size": 1975,
+      "sha256": "a0ae81d61bef3c36bbb4cb123a9a706699994b8841a8c523dedbf424b0d87128"
+    },
+    {
+      "path": "ucrt64/share/qemu/dtb/pegasos2.dtb",
+      "size": 2963,
+      "sha256": "d363dbfc971b61b61958fde5114e847e06513913baee5c55bb80403fb3efb5e7"
+    },
+    {
+      "path": "ucrt64/share/qemu/dtb/petalogix-ml605.dtb",
+      "size": 9882,
+      "sha256": "37bda496b0b4216cce70626492b43d9aaf0d5fcdefcce45efa09d5c583770c69"
+    },
+    {
+      "path": "ucrt64/share/qemu/dtb/petalogix-s3adsp1800.dtb",
+      "size": 8161,
+      "sha256": "ef9f3112b7d9258cfad362dba8338ce9a8bdce59dec4d47c690b28fbefc841d7"
+    },
+    {
+      "path": "ucrt64/share/qemu/edk2-aarch64-code.fd",
+      "size": 67108864,
+      "sha256": "67b319d14dc0d20333950b22df5732c8f1a5d39de22208783341be2f9052d3c0"
+    },
+    {
+      "path": "ucrt64/share/qemu/edk2-aarch64-vars.fd",
+      "size": 67108864,
+      "sha256": "b3b855c5a80310168051164986855692d1bdb06e67619856177965cd87c6774f"
+    },
+    {
+      "path": "ucrt64/share/qemu/edk2-i386-vars.fd",
+      "size": 540672,
+      "sha256": "5d2ac383371b408398accee7ec27c8c09ea5b74a0de0ceea6513388b15be5d1e"
+    },
+    {
+      "path": "ucrt64/share/qemu/edk2-loongarch64-code.fd",
+      "size": 16777216,
+      "sha256": "1bf389e7fdb83c07eb38987579549165c1997536272189c822244cfdbbcb9670"
+    },
+    {
+      "path": "ucrt64/share/qemu/edk2-loongarch64-vars.fd",
+      "size": 16777216,
+      "sha256": "adbfcb31d6470ef090220baeb53559e26323b6cfb5e7614f879e89608a3ed748"
+    },
+    {
+      "path": "ucrt64/share/qemu/edk2-riscv64-code.fd",
+      "size": 33554432,
+      "sha256": "3b5077dbe2812ccbb828599a668f0c5ed46ceb171377d540eb85b5978ef4e62d"
+    },
+    {
+      "path": "ucrt64/share/qemu/edk2-riscv64-vars.fd",
+      "size": 33554432,
+      "sha256": "ea8094e953b1215444bd001ee1cf22818f1f7f8abcb158e62180cbaa6c1f70af"
+    },
+    {
+      "path": "ucrt64/share/qemu/edk2-x86_64-code.fd",
+      "size": 3653632,
+      "sha256": "3c50ff1f61152d1d859c091714b2eb491fcaba53aefdb6449714de12cc31dfae"
+    },
+    {
+      "path": "ucrt64/share/qemu/edk2-x86_64-secure-code.fd",
+      "size": 3653632,
+      "sha256": "1e2520561f1b75208f62241c2ba3f7fb79dde151d21e02bdcfec6c1ac66c845f"
+    },
+    {
+      "path": "ucrt64/share/qemu/efi-e1000.rom",
+      "size": 159232,
+      "sha256": "f37222fcdf0481bfbaf7a16d9aaf740aeb41d3d24c187801eb6e9a628cec0fc8"
+    },
+    {
+      "path": "ucrt64/share/qemu/efi-e1000e.rom",
+      "size": 159232,
+      "sha256": "102c20348be2d0ebe45a77b076b31848182c2f7b4364775b6bc2ece6e97b4024"
+    },
+    {
+      "path": "ucrt64/share/qemu/efi-eepro100.rom",
+      "size": 159232,
+      "sha256": "2b5b55ba8afae7b5ef7116606babf60e6ceaa531c345d54542857cc3fbe3912e"
+    },
+    {
+      "path": "ucrt64/share/qemu/efi-ne2k_pci.rom",
+      "size": 157696,
+      "sha256": "9925e0a34547118110479d8fc4e01092a0a73e0a236416e9ff862655b46751f7"
+    },
+    {
+      "path": "ucrt64/share/qemu/efi-pcnet.rom",
+      "size": 157696,
+      "sha256": "71c494fde94efa9871cf43868d7e3c8f4190e406d47a5102a2a21b36ded8a162"
+    },
+    {
+      "path": "ucrt64/share/qemu/efi-rtl8139.rom",
+      "size": 160768,
+      "sha256": "4cdd69a7f5c6ce7aec3a3f20a034dc80e1d22aa37a739c364378952d997a32c7"
+    },
+    {
+      "path": "ucrt64/share/qemu/efi-virtio.rom",
+      "size": 160768,
+      "sha256": "26be36901db7f8181c306cc62bd74891d8646528965a78e40cceadba5dd7c8e7"
+    },
+    {
+      "path": "ucrt64/share/qemu/efi-vmxnet3.rom",
+      "size": 156672,
+      "sha256": "33e833123ad9831df94b2d623a17f91e4c779e3cb799baa97058f5972676a32a"
+    },
+    {
+      "path": "ucrt64/share/qemu/firmware/50-edk2-x86_64-secure.json",
+      "size": 747,
+      "sha256": "a175137d62e1a882df44cb388e6b095259964c82e20e2640ccf6db6f6daabc11"
+    },
+    {
+      "path": "ucrt64/share/qemu/firmware/60-edk2-aarch64.json",
+      "size": 632,
+      "sha256": "2ce6f6fcc269068151f9ccf7d3fe029b9fc112758aa2da1c23c9e09ea4a046d6"
+    },
+    {
+      "path": "ucrt64/share/qemu/firmware/60-edk2-loongarch64.json",
+      "size": 623,
+      "sha256": "1ea1aae1befb2bc94eec5798a2bdea8f42636709796dfeb7ec6f855aca3c45a9"
+    },
+    {
+      "path": "ucrt64/share/qemu/firmware/60-edk2-riscv64.json",
+      "size": 607,
+      "sha256": "740fc686aefbf0a9ec97800835611d308a865a1d5433943ec111f7bea8963148"
+    },
+    {
+      "path": "ucrt64/share/qemu/firmware/60-edk2-x86_64.json",
+      "size": 720,
+      "sha256": "eb59f1bd5174056f7ed48f0fa73af42f3feb9307d809e5ac23b0283018bf7aca"
+    },
+    {
+      "path": "ucrt64/share/qemu/hexagon_booter_qcs6490_cdsp",
+      "size": 285292,
+      "sha256": "b1142add36b5a4756d6f6aa4ca5a46a690d056c435406ed6655c0339b2f7ec84"
+    },
+    {
+      "path": "ucrt64/share/qemu/hexagon_booter_sa8775p_cdsp",
+      "size": 281224,
+      "sha256": "ef07ff371d0a12263d34e4bcab5a70c96f302df1233299d3fd61f3258842bbc9"
+    },
+    {
+      "path": "ucrt64/share/qemu/hexagon_booter_sa8797p_nsp0",
+      "size": 288904,
+      "sha256": "8de829d832c7de31461bc7bd48a1b7e4f8e81f64ce8f4e97cf5b418c449a923c"
+    },
+    {
+      "path": "ucrt64/share/qemu/hexagon_booter_sc8480xp_nsp0",
+      "size": 288908,
+      "sha256": "7cf0d4e0cebdcbcb02017e37a84ad81cd9c2e0aeeb3b0b15dae8268896cdfc44"
+    },
+    {
+      "path": "ucrt64/share/qemu/hexagon_booter_sm8975_nsp",
+      "size": 288900,
+      "sha256": "48823f1eeb1c217ff5612f650fee27f5d1ceed963a906e2b92ed6b462d25b28c"
+    },
+    {
+      "path": "ucrt64/share/qemu/hexagon_loadlinux_qcs6490_cdsp",
+      "size": 200428,
+      "sha256": "04f6deae289a28853360dfcc13d933a050901c46d3995dcf5f9c1a48d858f58c"
+    },
+    {
+      "path": "ucrt64/share/qemu/hexagon_loadlinux_sa8775p_cdsp",
+      "size": 200456,
+      "sha256": "f0fd876e8eb7e6d9bd2380db9cbdc69020feca48afe3cb2dedc894390c5f0cca"
+    },
+    {
+      "path": "ucrt64/share/qemu/hexagon_loadlinux_sa8797p_nsp0",
+      "size": 208136,
+      "sha256": "72ed3ce5d28a839290b0077e97c14c785a238e371357515fac34cc140ff14815"
+    },
+    {
+      "path": "ucrt64/share/qemu/hexagon_loadlinux_sc8480xp_nsp0",
+      "size": 208140,
+      "sha256": "232006aed2b3e07d3ee0da2cc6dfda1f91a1fa1b9167c66ac4a7dd550b8339dc"
+    },
+    {
+      "path": "ucrt64/share/qemu/hexagon_loadlinux_sm8975_nsp",
+      "size": 208132,
+      "sha256": "75fc84614520c42f55a75ddd3052846c4f2281683614d6842478047a31abb0dd"
+    },
+    {
+      "path": "ucrt64/share/qemu/hppa-firmware.img",
+      "size": 634968,
+      "sha256": "6cfd9447b0a81a23f7492cccb193f1784f99225be2505e59b386c833218146d1"
+    },
+    {
+      "path": "ucrt64/share/qemu/hppa-firmware64.img",
+      "size": 682880,
+      "sha256": "0e025fbeae6f0b7481556cad010ea8f4a349f0848acc58b43c8f78f178dfd555"
+    },
+    {
+      "path": "ucrt64/share/qemu/keymaps/ar",
+      "size": 28605,
+      "sha256": "059ab719df4296edb800d399501e3823e1e6f470cc06a3a4564f4bb2dbd5c1fc"
+    },
+    {
+      "path": "ucrt64/share/qemu/keymaps/bepo",
+      "size": 27809,
+      "sha256": "01ccdb7e2d0b20f517e03d39cc70802ad83dfc1ed2e5d50ff9b4a4f77e37a9f8"
+    },
+    {
+      "path": "ucrt64/share/qemu/keymaps/cz",
+      "size": 29209,
+      "sha256": "3664b3f13e6cfff0e6d05f12000aa6610eff04f570707261ec35ca830ded6c36"
+    },
+    {
+      "path": "ucrt64/share/qemu/keymaps/da",
+      "size": 29230,
+      "sha256": "95ef0c168f0b25e936a7ff944da820a43af8028b515cc6709724f457e105c187"
+    },
+    {
+      "path": "ucrt64/share/qemu/keymaps/de",
+      "size": 29183,
+      "sha256": "cda7dc9656f007ca3e88e5bac50f20c7f61f934bcec2e87c6d61859e632ddb98"
+    },
+    {
+      "path": "ucrt64/share/qemu/keymaps/de-ch",
+      "size": 29214,
+      "sha256": "3260cb64fdcdf48e2b53c5d0573dc2a9410d7d3aae227ed42dda945f9ab74e06"
+    },
+    {
+      "path": "ucrt64/share/qemu/keymaps/en-gb",
+      "size": 29219,
+      "sha256": "e14229b7f9165bf226bf4de968fd5f6a504014a2179de08c2b2184cefe68174e"
+    },
+    {
+      "path": "ucrt64/share/qemu/keymaps/en-us",
+      "size": 27086,
+      "sha256": "52cf4c523e686078699ed58761c7e1443080305237a5f67a3716832570c5c8e5"
+    },
+    {
+      "path": "ucrt64/share/qemu/keymaps/es",
+      "size": 29203,
+      "sha256": "d9b1da8193232882705bd4a312c0923b6d91268f1e1a8eed2afbd7fc37681c06"
+    },
+    {
+      "path": "ucrt64/share/qemu/keymaps/et",
+      "size": 27291,
+      "sha256": "95af1e25132185e3cb271d491086ccf09cb667033afb718f1a11e974e80a838f"
+    },
+    {
+      "path": "ucrt64/share/qemu/keymaps/fi",
+      "size": 28604,
+      "sha256": "4c5cd5359c18635187d7af9570088a7bbd21f96d961aedbc4c9fb1e5df099281"
+    },
+    {
+      "path": "ucrt64/share/qemu/keymaps/fo",
+      "size": 29217,
+      "sha256": "3750b8090caea3cf6c827b97f5ecc2d1172c33d960141c50f96e61c53f682ccf"
+    },
+    {
+      "path": "ucrt64/share/qemu/keymaps/fr",
+      "size": 29204,
+      "sha256": "60d9baa3565b7727b4178704100bffb02cbd5b527a9dcc9f9ca76d76767b166e"
+    },
+    {
+      "path": "ucrt64/share/qemu/keymaps/fr-be",
+      "size": 29211,
+      "sha256": "522b5e758375e3d796fba096a46077766bd44548c8c61a4abe946e3116c1ad97"
+    },
+    {
+      "path": "ucrt64/share/qemu/keymaps/fr-ca",
+      "size": 27564,
+      "sha256": "9ee3fc13beec6e74f40fb6d150d7fe3b0afe4557fdf0769601e662a122a88cc0"
+    },
+    {
+      "path": "ucrt64/share/qemu/keymaps/fr-ch",
+      "size": 29215,
+      "sha256": "7b2ad2929f3b7b4f5d60176bd7e1852f91efbcfe2700e8df9bc9b891609a7170"
+    },
+    {
+      "path": "ucrt64/share/qemu/keymaps/hr",
+      "size": 29255,
+      "sha256": "e8391ed09015ce8459a98e3470daddd3a6d95c4c7e93b750098f5a321fd57482"
+    },
+    {
+      "path": "ucrt64/share/qemu/keymaps/hu",
+      "size": 29207,
+      "sha256": "763a938ed2fdd224b9cb8ad606d02aabc93a0e3fb7a5e5e9caafa0ec8c05d422"
+    },
+    {
+      "path": "ucrt64/share/qemu/keymaps/is",
+      "size": 29254,
+      "sha256": "6eb4e5bd93ca2f7a2059a31fd014444108eb684ecd97902da2492b0a0f6e3cdc"
+    },
+    {
+      "path": "ucrt64/share/qemu/keymaps/it",
+      "size": 29312,
+      "sha256": "12d090cdcb6af0e95a0c0330b8b7f0ac0446ab8cf7140b4f8c6c797c08e9c219"
+    },
+    {
+      "path": "ucrt64/share/qemu/keymaps/ja",
+      "size": 27163,
+      "sha256": "a4561aefcc2fd2f4ba01604001c9c0dc67469514ea0a665063b72e79d5d9c687"
+    },
+    {
+      "path": "ucrt64/share/qemu/keymaps/lt",
+      "size": 29166,
+      "sha256": "0bfc98e913451c0b9082d0317deffa03c6f0c53a1422cb4f4c1ef64dc3939d2f"
+    },
+    {
+      "path": "ucrt64/share/qemu/keymaps/lv",
+      "size": 28618,
+      "sha256": "be4f1e28325ae2ea927bd51e31863a327e64c0a938725fd02c2a7260660bdf77"
+    },
+    {
+      "path": "ucrt64/share/qemu/keymaps/mk",
+      "size": 27685,
+      "sha256": "71068ffe163ce6684b35f423e897e00c97debe0c3df555c43d26b46a79ca68e7"
+    },
+    {
+      "path": "ucrt64/share/qemu/keymaps/nl",
+      "size": 29268,
+      "sha256": "70cb1b41f184d61520867e639e6b69cddea4b0e2458c5502c7c40512301876c7"
+    },
+    {
+      "path": "ucrt64/share/qemu/keymaps/no",
+      "size": 29563,
+      "sha256": "95b3fe5258264b827ba01acc7a774bd9edbaec52c54e582a0737c33087a92514"
+    },
+    {
+      "path": "ucrt64/share/qemu/keymaps/pl",
+      "size": 29327,
+      "sha256": "5f3da802f81f385c58179272e48c4f8680dfdfe55383c504a6d84b3b7a8aadfb"
+    },
+    {
+      "path": "ucrt64/share/qemu/keymaps/pt",
+      "size": 29195,
+      "sha256": "29161e1b8b61b761c3f3bff237ca73ce4ee3316a99090890b32469824b5eed8a"
+    },
+    {
+      "path": "ucrt64/share/qemu/keymaps/pt-br",
+      "size": 29175,
+      "sha256": "fbb9491c0bfc4253cced9d8a20965aca98d0249c4626fe6e7d31358b24e34e8d"
+    },
+    {
+      "path": "ucrt64/share/qemu/keymaps/ru",
+      "size": 27704,
+      "sha256": "afa015a736cd935fc38a0df62fd6ab2f3c64b44c48b3e6d95969cbbfcdc43e91"
+    },
+    {
+      "path": "ucrt64/share/qemu/keymaps/sl",
+      "size": 4632,
+      "sha256": "bea8fe8ac0ca281038ac0e1788c39f090507ff0646bd4f57cc18f6873b030147"
+    },
+    {
+      "path": "ucrt64/share/qemu/keymaps/sv",
+      "size": 3346,
+      "sha256": "97731fbe91f254d81c005ffc232180a8dd7baeb6d699f0f0fc15e341672f96b3"
+    },
+    {
+      "path": "ucrt64/share/qemu/keymaps/th",
+      "size": 27829,
+      "sha256": "6dd9562a2b10c81f658ad96075fd87832777e87357620e89c7d070e4097fbbb9"
+    },
+    {
+      "path": "ucrt64/share/qemu/keymaps/tr",
+      "size": 29142,
+      "sha256": "f59f8cc154f0dc8b45166b524b9c1e649ba027e39381aac286663ad2227ddce8"
+    },
+    {
+      "path": "ucrt64/share/qemu/kvmvapic.bin",
+      "size": 9216,
+      "sha256": "cdf057a71b07e3b52b19cbe210bdefa59250d01a9810b960f7fe1f98eed95a27"
+    },
+    {
+      "path": "ucrt64/share/qemu/linuxboot_dma.bin",
+      "size": 1536,
+      "sha256": "9c49e255340c78fc12e54ed043462bca02fb7fca29b7cfab62ff88a5344b6950"
+    },
+    {
+      "path": "ucrt64/share/qemu/multiboot_dma.bin",
+      "size": 1024,
+      "sha256": "46def003b1c413cc4a5880d858ca54456ad6978d5fdb6e1b7d086b2905a66df0"
+    },
+    {
+      "path": "ucrt64/share/qemu/npcm7xx_bootrom.bin",
+      "size": 736,
+      "sha256": "2b17c3531daba9c133cbaa53595052e799505b2b4b3005ebc7b229f5c5e64322"
+    },
+    {
+      "path": "ucrt64/share/qemu/npcm8xx_bootrom.bin",
+      "size": 672,
+      "sha256": "30b1f5151076e789c33c886a3a87a909df89dd4226bdc4829ebbaf063152f9cd"
+    },
+    {
+      "path": "ucrt64/share/qemu/openbios-ppc",
+      "size": 673104,
+      "sha256": "032884eab588cd8d45903ed7be718f7a23fecaa4fc45c2dbf18c1220f13218ef"
+    },
+    {
+      "path": "ucrt64/share/qemu/openbios-sparc32",
+      "size": 382048,
+      "sha256": "bf6e231eeea72b17f97055a20de1195005cf79cbd6c118b7ca89287b4a77fd1f"
+    },
+    {
+      "path": "ucrt64/share/qemu/openbios-sparc64",
+      "size": 1593408,
+      "sha256": "0f9a2ef7db57d9c4ece8e94fdc1a35c7e127288034001f149192c4c9a0cef23f"
+    },
+    {
+      "path": "ucrt64/share/qemu/opensbi-riscv32-generic-fw_dynamic.bin",
+      "size": 270384,
+      "sha256": "ee4c0a2115960824e203c7f4ae8e55efb04dc6616727eb464a0954e6159c1ed7"
+    },
+    {
+      "path": "ucrt64/share/qemu/opensbi-riscv64-generic-fw_dynamic.bin",
+      "size": 275928,
+      "sha256": "894e2aef99590fc07ec6c60ab00282b8bc5d5d5bb2a1d0c6ada0c52df24274c0"
+    },
+    {
+      "path": "ucrt64/share/qemu/palcode-clipper",
+      "size": 153728,
+      "sha256": "9f8da7264c7438fe4a24a2215e81893586f5cfafcd6e5fd0059fccc31a4e8839"
+    },
+    {
+      "path": "ucrt64/share/qemu/pnv-pnor.bin",
+      "size": 139264,
+      "sha256": "241ac7576721f565abd8b492b8acda036c72d233e03d1f78bddbd7b1599d863f"
+    },
+    {
+      "path": "ucrt64/share/qemu/pvh.bin",
+      "size": 1536,
+      "sha256": "918ff03a118615c2f4611a5df2d9496aabe099b5cfaaf69e544ebf973305d59d"
+    },
+    {
+      "path": "ucrt64/share/qemu/pxe-e1000.rom",
+      "size": 67072,
+      "sha256": "981a728f95b7a01645645e9b753cfb764c9eb59266fa888ac58d7008fbb48c10"
+    },
+    {
+      "path": "ucrt64/share/qemu/pxe-eepro100.rom",
+      "size": 61440,
+      "sha256": "07b89a742e0f6d0e92dafe57b0f28c493436d0e1e07b7b77e728490c1f7b45dd"
+    },
+    {
+      "path": "ucrt64/share/qemu/pxe-ne2k_pci.rom",
+      "size": 61440,
+      "sha256": "bb9c0eaad36b9b4ce26c5f348bd05a832c8bf83ef38391db0ce9b51de8523ac7"
+    },
+    {
+      "path": "ucrt64/share/qemu/pxe-pcnet.rom",
+      "size": 61440,
+      "sha256": "92358396c05b3346c6bfd52bbf2a47978d0a8c6ddea932ee091a24faefbd489e"
+    },
+    {
+      "path": "ucrt64/share/qemu/pxe-rtl8139.rom",
+      "size": 61440,
+      "sha256": "d491351e37a50eb5a40e98a9f6b4d85010ee60fb9e64129d65ea10839287f138"
+    },
+    {
+      "path": "ucrt64/share/qemu/pxe-virtio.rom",
+      "size": 60416,
+      "sha256": "6994337fe07783a6233072e33771dc4f58260edc3269debe677a5227b264bfdc"
+    },
+    {
+      "path": "ucrt64/share/qemu/qboot.rom",
+      "size": 65536,
+      "sha256": "9b9dfc6c25740d6225625570d71cab6805cc9216e68c8932e343266daaeb8c4b"
+    },
+    {
+      "path": "ucrt64/share/qemu/qemu-nsis.bmp",
+      "size": 154542,
+      "sha256": "93f79a2b6e0f97bc7b7c75ded89a3c4c7657af37c087cf067470771e0affda9c"
+    },
+    {
+      "path": "ucrt64/share/qemu/qemu_vga.ndrv",
+      "size": 18752,
+      "sha256": "d8697354bde8a7ac9e6fe3a5fbca03698de623e95433a59c248e8e09b882c6b8"
+    },
+    {
+      "path": "ucrt64/share/qemu/s390-ccw.img",
+      "size": 112408,
+      "sha256": "501969ce16467ceb759577e3c92abea329723ef4a7a09682860188ba74863fe3"
+    },
+    {
+      "path": "ucrt64/share/qemu/skiboot.lid",
+      "size": 2592960,
+      "sha256": "bad55219becfc1198a3dfc0cb33aa9e27eb97c0f447f499031044f920d708a7e"
+    },
+    {
+      "path": "ucrt64/share/qemu/slof.bin",
+      "size": 997576,
+      "sha256": "c68816fe81f8eb1d7bc4413a8a15e09ecaaec7c0bea7cb084c9b8b1810abc501"
+    },
+    {
+      "path": "ucrt64/share/qemu/trace-events-all",
+      "size": 596035,
+      "sha256": "1f60804b476603a9e371957df535cae63ec6f1db8ab796892864abf676c85c17"
+    },
+    {
+      "path": "ucrt64/share/qemu/u-boot-sam460.bin",
+      "size": 524288,
+      "sha256": "2bc672480506885e658ccfb4486cb85214f331b4364c717ed7dff741d7d61623"
+    },
+    {
+      "path": "ucrt64/share/qemu/u-boot.e500",
+      "size": 421720,
+      "sha256": "f0250e391566bca7b5e643c43b761ab9629a0b82427792a772e80c8b97836425"
+    },
+    {
+      "path": "ucrt64/share/qemu/vgabios-ati.bin",
+      "size": 39424,
+      "sha256": "f033484968c31c066c0e9fbc77127e0d41211496c7559f57076c9344885665b0"
+    },
+    {
+      "path": "ucrt64/share/qemu/vgabios-bochs-display.bin",
+      "size": 28672,
+      "sha256": "da07e26661279edb7935284a99f8ddfa77dbf04ddb939e4a8c7bc7e36e40cdc7"
+    },
+    {
+      "path": "ucrt64/share/qemu/vgabios-cirrus.bin",
+      "size": 39424,
+      "sha256": "10ecbac600620eb589f0c6d98f3f32a073d745c8a7f390b1704155d46a6b59d7"
+    },
+    {
+      "path": "ucrt64/share/qemu/vgabios-qxl.bin",
+      "size": 39424,
+      "sha256": "33f6e0775ff725026e6f7eba21c8a0ad816ecfe238c4923fa26e8eeaa2aa0b04"
+    },
+    {
+      "path": "ucrt64/share/qemu/vgabios-ramfb.bin",
+      "size": 28672,
+      "sha256": "24f6b98b2c263f3f562b1180df23e949f7dd27f194fa26aeba27f36bbf6265c6"
+    },
+    {
+      "path": "ucrt64/share/qemu/vgabios-stdvga.bin",
+      "size": 39424,
+      "sha256": "e8fc9e55790dbe3cb31f019a3deb57206ba6c54f5e581adb2ab2677a9d391472"
+    },
+    {
+      "path": "ucrt64/share/qemu/vgabios-virtio.bin",
+      "size": 39424,
+      "sha256": "02853140c262001ecb7245b151ffe47a0f0c79767a6fb2a9eb60f5f1938c5cee"
+    },
+    {
+      "path": "ucrt64/share/qemu/vgabios-vmware.bin",
+      "size": 39424,
+      "sha256": "00bfccc4e09b832a98a727c0fa5bceaaad0556e38b7718f5a6579189abbe627b"
+    },
+    {
+      "path": "ucrt64/share/qemu/vgabios.bin",
+      "size": 38912,
+      "sha256": "a7ea86bb06a58ff969fd0942e73b8eae00cb58e4c90bccbd900f6a3a01f54fbb"
+    },
+    {
+      "path": "ucrt64/share/qemu/vof-nvram.bin",
+      "size": 16384,
+      "sha256": "cf97201f9403212ab75287bf209bfb7710cb5f253e8fe80723cf43760a9e8a12"
+    },
+    {
+      "path": "ucrt64/share/qemu/vof.bin",
+      "size": 3456,
+      "sha256": "8c88070f252075111468e7b2a8043209e7798c3fb136326227390ea50f168f13"
+    }
+  ]
+}

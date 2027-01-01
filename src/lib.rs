@@ -12,3 +12,5 @@ pub mod vt_api;
 
 pub mod signatures;
 pub mod updates;
+
+pub mod desktop;

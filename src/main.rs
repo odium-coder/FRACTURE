@@ -565,6 +565,15 @@ fn main() {
         std::process::exit(2);
     }
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    #[cfg(all(windows,feature="desktop-qa"))]
+    if args.len()==1 && args[0]=="--fixed-desktop-qa-selftest" {
+        if let Err(e)=win::run_fixed_desktop_selftest(){eprintln!("{e}");std::process::exit(1)} return;
+    }
+    #[cfg(all(windows,feature="desktop-qa"))]
+    if args.len()==1 && args[0]=="--fixed-desktop-qa" {
+        if let Err(e)=win::run_fixed_desktop_qa(){eprintln!("{e}");std::process::exit(1)}
+        return;
+    }
     if args.first().is_some_and(|arg| arg == "--inspect-many") {
         if args.len() < 4 || args.len() > 3 + MAX_BATCH {
             eprintln!("FRACTURE --inspect-many <new-output.txt> <en|ru> <file1> [file2 ... file8]");

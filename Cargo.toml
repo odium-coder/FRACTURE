@@ -1,11 +1,14 @@
 [package]
 name = "odium-fileguard"
-version = "0.6.3-ui.preview.3"
+version = "0.6.4-desktop.preview.1"
 edition = "2024"
 rust-version = "1.85"
 description = "Local Windows file triage and isolation readiness"
 license = "MIT"
 default-run = "odium-fileguard"
+
+[features]
+desktop-qa = [] # developer-only pinned BIOS smoke, not distributed
 
 [dependencies]
 fracture-fixed-guest-runtime = { path="guest_runtime" }
@@ -38,6 +41,9 @@ windows-sys = { version = "0.59", features = [
   "Win32_System_Registry",
   "Win32_System_SystemInformation",
   "Win32_System_Threading",
+  "Win32_System_Pipes",
+  "Win32_System_JobObjects",
+
   "Win32_UI_Controls_Dialogs",
   "Win32_UI_Controls",
   "Win32_UI_HiDpi",

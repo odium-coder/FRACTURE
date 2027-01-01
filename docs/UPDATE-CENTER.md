@@ -1,6 +1,6 @@
 # Update Center in UI Preview 3 (current)
 
-The current running build is 0.6.3-ui.preview.3 with numeric comparison version 0.6.3.3. Exact semantic tag aliases v0.6.3-update.preview.2 and v0.6.3-ui.preview.3 must be explicitly marked prerelease. They are advisory only, rejected if represented as stable, and cannot become deployment descriptors. Windows deployment is still disabled; signed stable MSIX packages and native transaction tests are prerequisites. This Setup is separate, local, manual and embeds the exact preview binary.
+The current running build is 0.6.4-desktop.preview.1 with numeric comparison version 0.6.4.1. Exact semantic tag aliases v0.6.3-update.preview.2, v0.6.3-ui.preview.3 and v0.6.4-desktop.preview.1 must be explicitly marked prerelease. They are advisory only, rejected if represented as stable, and cannot become deployment descriptors. Windows deployment is still disabled; signed stable MSIX packages and native transaction tests are prerequisites. This is a portable-only preview. Previous Setup instructions remain historical; no new Setup is supplied.
 
 The following notes describe the underlying previous Update Center preview and unchanged metadata-only boundary.
 

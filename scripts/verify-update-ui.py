@@ -16,7 +16,7 @@ fn main(){
  let mut n=0;for (w,h) in sizes{
  for (p,id,other) in [(Page::Settings,UPDATE_APP,UPDATE_DESKTOP),(Page::Behavior,UPDATE_DESKTOP,UPDATE_APP)]{
  let g=Layout::new(w,h,p); let r=g.control(id).unwrap();assert!(r.0>=g.left&&r.0+r.2<=g.right&&r.1>=g.body_top&&r.1+r.3<=g.report_top&&r.2>=40&&r.3>=28);
- assert!(g.control(other).is_none());for neighbour in 101..=121{if neighbour!=id {if let Some(a)=g.control(neighbour){assert!(!intersects(a,r),"collision {id}/{neighbour} at {w}x{h}")}}}n+=1;}
+ assert!(g.control(other).is_none());for neighbour in 101..=123{if neighbour!=id {if let Some(a)=g.control(neighbour){assert!(!intersects(a,r),"collision {id}/{neighbour} at {w}x{h}")}}}n+=1;}
  for p in [Page::Analysis,Page::Report]{let g=Layout::new(w,h,p);assert!(g.control(UPDATE_DESKTOP).is_none()&&g.control(UPDATE_APP).is_none());}
  }println!("PASS: {} layout/page checks at {} window sizes; both actual update controls in bounds and separate",n,sizes.len());
 }

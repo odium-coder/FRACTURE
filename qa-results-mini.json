@@ -1,8 +1,8 @@
 {
-  "app_unit_tests": 108,
+  "app_unit_tests": 120,
   "fixed_guest_tests": 9,
   "cli_cases_passed": 496,
-  "synthetic_32MiB_seconds": 0.198,
+  "synthetic_32MiB_seconds": 0.763,
   "sample_execution": false,
   "exact_256MiB_limit_verified": true,
   "note": "Native Linux CLI only; Windows verification separate.",
@@ -13,5 +13,5 @@
   "pe_x64_aslr_dep_asinvoker": true,
   "actual_windows_gui_verified": false,
   "external_guest_file_execution": false,
-  "app_sha256": "e601ef179bf633c90a0a8b4e3163e9fa2f36ddb084c608d98c963b7a7ab13afa"
+  "app_sha256": "f65f99792234adfa636dd82125c66e1e1195e286b6e8b3d99e1eb43d15106449"
 }

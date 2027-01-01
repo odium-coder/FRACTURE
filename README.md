@@ -1,3 +1,14 @@
+# FRACTURE 0.6.4-desktop.preview.1 · Windows x64 Desktop Preview
+
+**Unsigned, portable development preview.** This release is not a new Setup and is not a verified production sandbox. Earlier Setup and app instructions remain historical below. Do not install an older Setup expecting this build.
+
+- Распакуйте Portable в новую приватную локальную папку; FRACTURE.exe выполняет локальный статический анализ. Настройки этого приложения: `%LOCALAPPDATA%\OdiumFileGuard-desktop-preview-1`, отдельно от предыдущих выпусков.
+- Вкладка «Мини-система»: фиксированная Mini OS, отдельный просмотр подготовленного Linux Desktop, отдельно заблокированная Windows-лаборатория. Для Linux Desktop необходимы проверенные локальные компоненты и фактическая доступная память. Provisioning/runtime: [DESKTOP-PREVIEW.md](docs/DESKTOP-PREVIEW.md).
+- Каталог `%LOCALAPPDATA%\FRACTURE\Systems` не заменяется при обновлении приложения. Отдельные системные компоненты не скачиваются и не устанавливаются автоматически. Запуск произвольных файлов и образов отключён. Подписанного MSIX обновления нет.
+- Portable не содержит приватный `desktop-qa` бинарник, QEMU или Linux ISO. Приватный QA-режим является инструментом разработчика для известного фиксированного образа, не пользовательским режимом анализа. См. фактический отчёт QA.
+
+## Исторические инструкции 0.6.3 и ранее (не для установки этого Preview)
+
 # FRACTURE 0.6.3-ui.preview.3 · Native UI Preview
 
 **Отдельная тестовая сборка Windows x64.** Новый минималистичный чёрный интерфейс и собственный нативный установщик без нумерованной боковой шкалы. Внешние файлы не запускаются. FRACTURE не является полной системой защиты или гарантией безопасности.

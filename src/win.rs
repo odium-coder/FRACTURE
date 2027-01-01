@@ -1,6 +1,9 @@
 //! Native Win32 UI. Only the UI/OS integration modules use FFI.
 #[path = "win_guest_demo.rs"]
 mod guest_demo;
+// Separate controller for the pinned benign Linux Desktop, never arbitrary files.
+#[path = "win_desktop.rs"]
+mod desktop_win;
 #[allow(dead_code)]
 #[path = "../research/ingress_protocol_model.rs"]
 mod protocol_model;
@@ -11,6 +14,7 @@ use crate::{
 use odium_fileguard::{
     analysis::{self, Report},
     av::{self, AutoDecision, Progress},
+    desktop::{Readiness as DesktopReadiness, MIN_RAM, MAX_RAM, STEP},
     lab::{self, HostEvidence},
     locale::{self, Clam, Defender, DrWeb, Eset, EvidenceLevel, Lang},
     reputation::{self, Reputation},
@@ -76,6 +80,8 @@ const LAB_REPORT: usize = 118;
 const LAB_PROTOCOL_TEST: usize = 119;
 const UPDATE_APP: usize=120;
 const UPDATE_DESKTOP: usize=121;
+const DESKTOP_CHECK: usize = 122;
+const DESKTOP_OPEN: usize = 123;
 const ENGINE_NAMES: [&str; 4] = ["Microsoft Defender", "ClamAV", "ESET", "Dr.Web"];
 const N_ANALYSIS: usize = 201;
 const N_BEHAVIOR: usize = 202;
@@ -309,6 +315,7 @@ enum Work {
     BatchFinished(bool),
     Lab(HostEvidence),
     LabProtocol(protocol_model::Report),
+    DesktopReady(DesktopReadiness, Vec<u32>),
     Readiness([bool; 4]),
     AutoConsentChanged,
 }
@@ -704,8 +711,11 @@ enum LabNotice {
     TransferBlocked,
     GuestActionBlocked,
     UseStaticTabs,
+    DesktopOpened,
+    DesktopCheckRequired,
+    DesktopOpenFailed,
 }
-const LAB_CARD_COUNT: usize = 5;
+const LAB_CARD_COUNT: usize = 3;
 fn guest_control(id: usize) -> bool {
     matches!(id, LAB_TRANSFER | LAB_REPORT)
 }
@@ -722,6 +732,18 @@ fn lab_notice_text(l: Lang, notice: LabNotice) -> &'static str {
         LabNotice::UseStaticTabs => l.t(
             "Действие с обычным файлом доступно на «Главная» или «Отчёт», не в мини-системе.",
             "Ordinary file actions belong to Home or Report, not the Mini-system.",
+        ),
+        LabNotice::DesktopOpened => l.t(
+            "Открыт контроллер Desktop. Это ещё не подтверждение загрузки гостя.",
+            "Desktop controller opened. This does not establish a guest boot.",
+        ),
+        LabNotice::DesktopCheckRequired => l.t(
+            "Запуск Desktop требует успешной проверки локальной среды.",
+            "Desktop requires a successful check of the local environment.",
+        ),
+        LabNotice::DesktopOpenFailed => l.t(
+            "Контроллер Desktop не открыт. Проверьте среду заново.",
+            "Desktop controller not opened. Check the environment again.",
         ),
     }
 }
@@ -764,23 +786,83 @@ fn lab_block_reason(l: Lang, state: LabCheckState, evidence: Option<HostEvidence
         }
     }
 }
-fn lab_card_text(l: Lang, i: usize) -> (&'static str, &'static str) {
+// A successful cached validation merely enables the controller. Its open/launch
+// path must check the fixed local runtime and image again before execution.
+// No path from file selection, drag/drop, package metadata or analysis reaches it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+enum DesktopCheckState {
+    #[default]
+    Unchecked,
+    Checking,
+    Checked { readiness: DesktopReadiness, ram: Vec<u32> },
+    Interrupted,
+}
+impl DesktopCheckState {
+    fn checked(readiness: DesktopReadiness, mut ram: Vec<u32>) -> Self {
+        ram.sort_unstable();
+        ram.dedup();
+        // Match controller policy instead of inventing a second RAM range; the
+        // list is only informational, and the controller owns selection.
+        let readiness = if readiness == DesktopReadiness::Ready && !Self::valid_ram(&ram) {
+            DesktopReadiness::RamUnavailable
+        } else { readiness };
+        if readiness != DesktopReadiness::Ready { ram.clear(); }
+        Self::Checked { readiness, ram }
+    }
+    fn valid_ram(ram: &[u32]) -> bool {
+        !ram.is_empty() && ram.len() <= ((MAX_RAM-MIN_RAM)/STEP + 1) as usize
+            && ram.iter().all(|n| (MIN_RAM..=MAX_RAM).contains(n) && n % STEP == 0)
+    }
+    fn can_open(&self) -> bool {
+        matches!(self, Self::Checked { readiness: DesktopReadiness::Ready, ram } if Self::valid_ram(ram))
+    }
+    fn label(&self, l: Lang) -> &'static str {
+        match self {
+            Self::Unchecked => l.t("Не проверено", "Not checked"),
+            Self::Checking => l.t("Проверяется…", "Checking…"),
+            Self::Interrupted => l.t("Не завершено", "Incomplete"),
+            Self::Checked { readiness: DesktopReadiness::RuntimeUnavailable, .. } => l.t("Среда не подтверждена", "Runtime not verified"),
+            Self::Checked { readiness: DesktopReadiness::MediaUnavailable, .. } => l.t("Образ не подтверждён", "Image not verified"),
+            Self::Checked { readiness: DesktopReadiness::RamUnavailable, .. } => l.t("Недоступна память", "RAM unavailable"),
+            Self::Checked { readiness: DesktopReadiness::Ready, .. } if self.can_open() => l.t("Проверка пройдена", "Local check passed"),
+            Self::Checked { .. } => l.t("Запуск недоступен", "Launch blocked"),
+        }
+    }
+    fn description(&self, l: Lang) -> String {
+        let t = |ru, en| l.t(ru,en);
+        let mut out = match self {
+            Self::Unchecked => t("Локальные компоненты ещё не проверялись. Нажмите «Проверить среду».", "Local components have not been checked. Select Check environment."),
+            Self::Checking => t("Проверяются локальные компоненты. Ни гостевая система, ни установка не запущены.", "Checking local components. No guest or installation has been started."),
+            Self::Interrupted => t("Проверка не завершена; открытие контроллера заблокировано.", "Validation incomplete; opening the controller is blocked."),
+            Self::Checked { readiness: DesktopReadiness::RuntimeUnavailable, .. } => t("Доверенный локальный комплект среды выполнения не подтверждён (отсутствует или не удовлетворяет проверкам). Установка не запускалась.", "A trusted local runtime was not confirmed (missing or failed validation). No installer was started."),
+            Self::Checked { readiness: DesktopReadiness::MediaUnavailable, .. } => t("Требуемый официальный образ Linux или подготовленные компоненты Desktop не подтверждены. Произвольные образы и файлы не принимаются.", "The required official Linux image or prepared Desktop components were not confirmed. Arbitrary images and files are not accepted."),
+            Self::Checked { readiness: DesktopReadiness::RamUnavailable, .. } => t("Нет подтверждённого доступного варианта объёма RAM с резервом памяти хоста. Запуск заблокирован.", "No RAM option with the required host memory reserve was confirmed. Launch is blocked."),
+            Self::Checked { readiness: DesktopReadiness::Ready, .. } if self.can_open() => t("Локальные компоненты прошли проверку. Можно открыть отдельный контроллер, который повторно проверит среду и предложит объём RAM. Это не доказательство загрузки гостя или надёжности изоляции.", "Local components passed validation. Open the separate controller, which revalidates the environment and offers RAM choices. This is not proof of guest boot or isolation security."),
+            Self::Checked { .. } => t("Нет полного результата проверки; запуск заблокирован.", "No complete validation result; launch blocked."),
+        }.to_owned();
+        if self.can_open() {
+            if let Self::Checked { ram, .. } = self {
+                let sizes = if ram.len() > 6 && ram.windows(2).all(|w| w[1]-w[0] == STEP) {
+                    format!("{}–{} {} {} {}", ram[0], ram[ram.len()-1], t("МиБ", "MiB"), t("шаг", "step"), STEP)
+                } else {
+                    format!("{} {}", ram.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(", "), t("МиБ", "MiB"))
+                };
+                out.push_str(&format!("\n{}: {}.", t("Доступные при проверке варианты RAM", "RAM options at validation"), sizes));
+            }
+        }
+        out
+    }
+}
+fn lab_card_text(l: Lang, i: usize, desktop: &DesktopCheckState) -> (&'static str, &'static str, u32) {
     match i {
-        0 => (l.t("Windows", "Windows"), l.t("Недоступна", "Unavailable")),
-        1 => (l.t("Файл", "File"), l.t("Не передан", "Not transferred")),
-        2 => (l.t("Передача", "Ingress"), l.t("Закрыта", "Blocked")),
-        3 => (
-            l.t("Журнал Windows", "Windows log"),
-            l.t("Нет событий", "No events"),
-        ),
-        _ => (
-            l.t("Отчёт Windows", "Windows report"),
-            l.t("Недоступен", "Unavailable"),
-        ),
+        0 => ("Desktop · Linux", desktop.label(l), if desktop.can_open(){TEXT}else{DIM}),
+        1 => ("Mini OS", l.t("Встроенное демо", "Built-in demo"), TEXT),
+        _ => (l.t("Windows · лаборатория", "Windows · lab"), l.t("Недоступна", "Unavailable"), CAUTION),
     }
 }
 fn lab_workspace_contents(
     l: Lang,
+    desktop: &DesktopCheckState,
     state: LabCheckState,
     evidence: Option<HostEvidence>,
     protocol_state: LabCheckState,
@@ -788,18 +870,28 @@ fn lab_workspace_contents(
 ) -> String {
     let t = |ru, en| l.t(ru, en);
     let mut s = format!(
-        "{}\n{}\n",
-        t("МИНИ-СИСТЕМА · ВСТРОЕННОЕ ДЕМО", "MINI-SYSTEM · BUILT-IN DEMO"),
+        "{}\n{}\n{}\n{}\n\n{}\n{}\n",
+        "FRACTURE DESKTOP · LINUX PREVIEW",
+        if odium_fileguard::desktop::RUNTIME.is_none() {
+            t("В этой сборке пока не закреплён проверенный комплект QEMU для Windows. Запуск отключён; установка произвольного QEMU не разблокирует его.",
+              "This build does not yet pin an independently verified Windows QEMU package. Launch is blocked; installing arbitrary QEMU will not enable it.")
+        } else {
+            t("Проверяется только предусмотренный сборкой комплект, без запуска компонентов.", "Only the build-pinned package is checked, without starting components.")
+        },
+        desktop.description(l),
+        t("Только подготовленная доброкачественная среда Desktop. Выбор RAM и просмотр сеанса доступны в отдельном контроллере после проверки. Файлы пользователя не передаются, динамическое исследование неизвестных файлов не разрешено. Установка компонентов отдельная; проверка пакета ОС получает только метаданные, без загрузки и установки. Системная папка: %LOCALAPPDATA%\\FRACTURE\\Systems (отдельно от приложения). Проверка не удаляет её.",
+          "Prepared benign Desktop environment only. RAM selection and session display are in the separate controller after validation. User files are not transferred; dynamic analysis of unknown files is not allowed. Component provisioning is separate; OS package check reads metadata, without download or installation. System folder: %LOCALAPPDATA%\\FRACTURE\\Systems (separate from the app). Validation does not delete it."),
+        t("MINI OS · ВСТРОЕННОЕ ДЕМО", "MINI OS · BUILT-IN DEMO"),
         t("«Mini OS (демо)» запускает фиксированный x86-образ в программном интерпретаторе, с настоящим гостевым экраном и журналом собственных действий. Только встроенный инертный образец; это не Windows, не антивирус и не проверенная песочница.",
           "Mini OS (demo) runs a fixed x86 guest image in a software interpreter, with its actual display and journal of its own actions. Inert embedded fixture only; not Windows, antivirus or a verified sandbox.")
     );
     s.push_str("\n\n");
-    s.push_str(t("ИЗОЛИРОВАННАЯ WINDOWS (НЕДОСТУПНА)\n", "ISOLATED WINDOWS (UNAVAILABLE)\n"));
+    s.push_str(t("WINDOWS · ЛАБОРАТОРИЯ (НЕДОСТУПНА)\n", "WINDOWS · LAB (UNAVAILABLE)\n"));
     s.push_str(&lab_block_reason(l, state, evidence));
     s.push_str("\n");
     s.push_str(t(
-        "Отдельная загрузочная среда Windows, проверенная граница изоляции и контроль завершения сеанса отсутствуют. Запуск изолированной Windows и внешних файлов недоступен.\n\nФАЙЛ И ПЕРЕДАЧА\nФайл не передан. Канал приёма закрыт; файл, выбранный для статического анализа, не считается файлом гостя. Общие папки, буфер и сеть гостя не создавались.\n\nЖУРНАЛ ГОСТЯ\nСобытия изолированной Windows не получены: работающей гостевой системы и наблюдателя нет. Журнал встроенного демо отображается только в его отдельном окне.\n\nОТЧЁТ ГОСТЯ\nПоведенческих наблюдений нет. Обнаружение, отсутствие угроз или итог изоляции не установлены. Сохранение гостевого отчёта недоступно.\n\n",
-        "A separate bootable Windows environment, verified isolation boundary and session teardown control are missing. Isolated Windows and external file execution are unavailable.\n\nFILE AND INGRESS\nNo file has been transferred. Inbound transfer is closed; a file selected for static inspection is not a guest file. No guest shared folders, clipboard or network were created.\n\nGUEST LOG\nNo isolated Windows guest events have been received: no running Windows guest or observer exists. The built-in demo journal is displayed in its own window.\n\nGUEST REPORT\nNo behavioral observations exist. Detection, absence of threats and isolation outcome are unestablished. Guest report export is unavailable.\n\n"
+        "Для отдельного гостя нужна легальная Windows, подтверждённый загрузочный образ, проверенная граница изоляции и контроль завершения сеанса. Эти условия не подтверждены. Запуск изолированной Windows и внешних файлов недоступен.\n\nФАЙЛ И ПЕРЕДАЧА\nФайл не передан. Канал приёма закрыт; файл, выбранный для статического анализа, не считается файлом гостя. В лаборатории Windows общие папки, буфер и сеть гостя не создавались.\n\nЖУРНАЛ ГОСТЯ\nСобытия изолированной Windows не получены: работающей гостевой системы и наблюдателя нет. Журнал встроенного демо отображается только в его отдельном окне.\n\nОТЧЁТ ГОСТЯ\nПоведенческих наблюдений нет. Обнаружение, отсутствие угроз или итог изоляции не установлены. Сохранение гостевого отчёта недоступно.\n\n",
+        "A separate guest requires a licensed Windows environment, a verified boot image, verified isolation boundary and session teardown control. These prerequisites are not established. Isolated Windows and external file execution are unavailable.\n\nFILE AND INGRESS\nNo file has been transferred. Inbound transfer is closed; a file selected for static inspection is not a guest file. No Windows guest shared folders, clipboard or network were created.\n\nGUEST LOG\nNo isolated Windows guest events have been received: no running Windows guest or observer exists. The built-in demo journal is displayed in its own window.\n\nGUEST REPORT\nNo behavioral observations exist. Detection, absence of threats and isolation outcome are unestablished. Guest report export is unavailable.\n\n"
     ));
     s.push_str(t(
         "САМОТЕСТ ПРОТОКОЛА (НЕ VM)\n",
@@ -869,6 +961,7 @@ struct Host {
     av_origin: AvOrigin,
     av_live: Option<AvLive>,
     av_request: AvRequest,
+    desktop: DesktopCheckState,
     lab_evidence: Option<HostEvidence>,
     lab_check: LabCheckState,
     lab_notice: Option<LabNotice>,
@@ -897,6 +990,7 @@ impl Default for Host {
             av_origin: AvOrigin::None,
             av_live: None,
             av_request: AvRequest::NotRequested,
+            desktop: DesktopCheckState::Unchecked,
             lab_evidence: None,
             lab_check: LabCheckState::Unchecked,
             lab_notice: None,
@@ -1600,7 +1694,7 @@ fn draw_caption(hdc: HDC, f: HFONT, text: &str, rect: RECT, color: u32, left_ali
 fn create(l: Lang) {
     unsafe {
         let instance = GetModuleHandleW(null());
-        let class = wide("FractureUiPreview3");
+        let class = wide("FractureDesktopPreview1");
         let mut wc: WNDCLASSW = std::mem::zeroed();
         wc.hInstance = instance;
         wc.lpfnWndProc = Some(wnd);
@@ -1758,11 +1852,11 @@ fn create(l: Lang) {
             CLEAR_RECENT,
             AUTO_AV,
             ENGINE_CHECK,
-            LAB_CHECK,
-            LAB_START,
+            DESKTOP_CHECK,
+            DESKTOP_OPEN,
             UPDATE_DESKTOP,
-            LAB_TRANSFER,
-            LAB_REPORT,
+            LAB_START,
+            LAB_CHECK,
             LAB_PROTOCOL_TEST,
             UPDATE_APP,
         ];
@@ -1809,7 +1903,7 @@ fn create(l: Lang) {
         let mut m: MSG = std::mem::zeroed();
         while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
             // Tab/Shift+Tab work across native controls.
-            if guest_demo::dispatch(&m) {
+            if desktop_win::dispatch(&m) || guest_demo::dispatch(&m) {
                 continue;
             }
             if !shortcut(hwnd, &m) && IsDialogMessageW(hwnd, &m) == 0 {
@@ -2186,31 +2280,28 @@ impl App {
         let r = g.right;
         let y = g.body_top;
         self.panel(dc, l, y, r, g.report_top - 12, SURFACE);
-        let check = g.control(LAB_CHECK).unwrap_or((r - 120, y + 8, 108, 32));
+        let check = g.control(DESKTOP_CHECK).unwrap_or((r - 120, y + 8, 108, 32));
         let compact = r - l < 370;
-        shade(dc, self.r(l + 13, y + 15, l + 17, y + 29), CAUTION);
+        let desktop_color = if self.host.desktop.can_open() && odium_fileguard::desktop::RUNTIME.is_some() { TEXT } else { CAUTION };
+        shade(dc, self.r(l + 13, y + 15, l + 17, y + 29), desktop_color);
         draw(
             dc,
             self.ui.bold,
-            if compact {
-                self.t("Mini OS · демо", "Mini OS demo")
-            } else {
-                self.t("Mini OS · встроенное демо", "Mini OS · built-in demo")
-            },
+            if compact { "Desktop · Linux" } else { "FRACTURE Desktop · Linux Preview" },
             self.r(l + 23, y + 8, check.0 - 9, y + 32),
             TEXT,
             DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS,
         );
-        let reason = if self.host.work.is_some() && self.host.lab_check != LabCheckState::Checking {
+        let reason = if self.host.work.is_some() && self.host.desktop != DesktopCheckState::Checking {
             self.t(
                 "Обработка другой задачи; дождитесь завершения.",
                 "Another task is active; wait until it finishes.",
             )
             .to_owned()
-        } else if self.host.lab_check == LabCheckState::Checking {
-            lab_block_reason(self.l, self.host.lab_check, self.host.lab_evidence)
+        } else if self.host.desktop == DesktopCheckState::Unchecked && odium_fileguard::desktop::RUNTIME.is_none() {
+            self.t("Комплект среды не подтверждён", "Runtime package not verified").to_owned()
         } else {
-            self.t("Собственный гостевой экран; только встроенный образец.", "Actual guest display; embedded fixture only.").into()
+            self.host.desktop.label(self.l).to_owned()
         };
         draw(
             dc,
@@ -2220,7 +2311,7 @@ impl App {
             DIM,
             DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS,
         );
-        if let Some((_, row, _, _)) = g.control(LAB_START) {
+        if let Some((_, row, _, _)) = g.control(DESKTOP_OPEN) {
             shade(dc, self.r(l + 14, row - 5, r - 14, row - 4), BORDER);
         }
     }
@@ -2229,7 +2320,7 @@ impl App {
             let Some((x, y, w, h)) = g.lab_card(i) else {
                 return;
             };
-            let (title, status) = lab_card_text(self.l, i);
+            let (title, status, color) = lab_card_text(self.l, i, &self.host.desktop);
             self.panel(dc, x, y, x + w, y + h, INSET);
             draw(
                 dc,
@@ -2239,13 +2330,13 @@ impl App {
                 TEXT,
                 DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS,
             );
-            shade(dc, self.r(x + 9, y + 29, x + 13, y + 33), CAUTION);
+            shade(dc, self.r(x + 9, y + 29, x + 13, y + 33), color);
             draw(
                 dc,
                 self.ui.small,
                 status,
                 self.r(x + 19, y + 21, x + w - 8, y + h - 3),
-                DIM,
+                color,
                 DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS,
             );
         }
@@ -2293,10 +2384,14 @@ impl App {
         );
         if r - l >= 240 {
             let text = if self.page == Page::Behavior {
-                if guest_demo::is_open() {
-                    self.t("Демо открыто", "Demo open")
+                if host.work.is_some() {
+                    self.t("Проверяется…", "Checking…")
+                } else if desktop_win::is_open() {
+                    self.t("Контроллер открыт", "Controller open")
+                } else if guest_demo::is_open() {
+                    self.t("Mini OS открыта", "Mini OS open")
                 } else {
-                    self.t("Демо доступно", "Demo available")
+                    self.t("Гостевые среды", "Guest environments")
                 }
             } else if host.work.is_some() {
                 self.t("Выполняется", "Working")
@@ -2366,8 +2461,8 @@ impl App {
             Page::Behavior => (
                 self.t("Мини-система", "Mini-system"),
                 self.t(
-                    "Запустите встроенную Mini OS. Изолированная Windows и запуск внешних файлов недоступны.",
-                    "Launch the built-in Mini OS. Isolated Windows and external file execution are unavailable.",
+                    "Desktop (Linux), встроенная Mini OS и будущая лаборатория Windows — разные среды.",
+                    "Desktop (Linux), built-in Mini OS and the future Windows lab are distinct environments.",
                 ),
                 self.t("Состояние среды", "Environment status"),
             ),
@@ -2639,7 +2734,11 @@ impl App {
                             )
                             .into(),
                         LabCheckState::Unchecked => {
-                            lab_block_reason(self.l, host.lab_check, host.lab_evidence)
+                            if host.lab_check == LabCheckState::Checking {
+                                lab_block_reason(self.l, host.lab_check, host.lab_evidence)
+                            } else {
+                                host.desktop.label(self.l).to_owned()
+                            }
                         }
                     }
                 });
@@ -2870,8 +2969,9 @@ impl App {
         }
         let sections = [
             self.t("ЦЕНТР ОБНОВЛЕНИЙ · GITHUB", "UPDATE CENTER · GITHUB"),
-            self.t("МИНИ-СИСТЕМА · ВСТРОЕННОЕ ДЕМО", "MINI-SYSTEM · BUILT-IN DEMO"),
-            self.t("ИЗОЛИРОВАННАЯ WINDOWS (НЕДОСТУПНА)", "ISOLATED WINDOWS (UNAVAILABLE)"),
+            "FRACTURE DESKTOP · LINUX PREVIEW",
+            self.t("MINI OS · ВСТРОЕННОЕ ДЕМО", "MINI OS · BUILT-IN DEMO"),
+            self.t("WINDOWS · ЛАБОРАТОРИЯ (НЕДОСТУПНА)", "WINDOWS · LAB (UNAVAILABLE)"),
             self.t("ФАЙЛ И ПЕРЕДАЧА", "FILE AND INGRESS"),
             self.t("ЖУРНАЛ ГОСТЯ", "GUEST LOG"),
             self.t(
@@ -3061,13 +3161,14 @@ impl App {
         let g = &self.host;
         let text = match self.page {
             Page::Analysis | Page::Report => self.report_contents(g),
-            Page::Behavior => self.update_text(odium_fileguard::updates::Component::Desktop)+&lab_workspace_contents(
+            Page::Behavior => lab_workspace_contents(
                 self.l,
+                &g.desktop,
                 g.lab_check,
                 g.lab_evidence,
                 g.lab_protocol_state,
                 g.lab_protocol.as_ref(),
-            ),
+            ) + "\n\n" + &self.update_text(odium_fileguard::updates::Component::Desktop),
             Page::Settings => self.update_text(odium_fileguard::updates::Component::App)+&self.settings_contents(g),
         };
         if text == self.ui.report_text {
@@ -3129,7 +3230,8 @@ impl App {
             } else {
                 match *id {
                     PICK | BATCH_PICK | LANGUAGE | LAB_CHECK | LAB_START | LAB_PROTOCOL_TEST | UPDATE_APP | UPDATE_DESKTOP | AUTO_AV
-                    | ENGINE_CHECK => true,
+                    | ENGINE_CHECK | DESKTOP_CHECK => true,
+                    DESKTOP_OPEN => g.desktop.can_open() && odium_fileguard::desktop::RUNTIME.is_some() && !desktop_win::is_open(),
                     DETAILS => g.batch.is_none(),
                     SAVE => g.report.is_some() || g.batch.as_ref().is_some_and(|b| !b.running),
                     CLEAR_RECENT => !g.recent.entries.is_empty(),
@@ -3181,6 +3283,9 @@ impl App {
                 }
                 if h.lab_protocol_state == LabCheckState::Checking {
                     h.lab_protocol_state = LabCheckState::Interrupted;
+                }
+                if h.desktop == DesktopCheckState::Checking {
+                    h.desktop = DesktopCheckState::Interrupted;
                 }
                 self.status = self
                     .t("Не удалось начать проверку.", "Could not start the task.")
@@ -3618,6 +3723,36 @@ impl App {
                 self.status = t("Журнал сеанса очищен.", "Session list cleared.").into();
                 self.refresh();
             }
+            DESKTOP_CHECK => {
+                if self.page != Page::Behavior { return; }
+                h.desktop = DesktopCheckState::Checking;
+                h.lab_notice = None;
+                h.lab_protocol_latest = false;
+                self.run_work(t("Проверяется локальная среда Desktop…", "Checking local Desktop components…"), |_| {
+                    let readiness = desktop_win::readiness();
+                    let ram = if readiness == DesktopReadiness::Ready { desktop_win::ram_choices() } else { Vec::new() };
+                    Work::DesktopReady(readiness, ram)
+                });
+            }
+            DESKTOP_OPEN => {
+                if self.page != Page::Behavior { return; }
+                if desktop_win::is_open() || !h.desktop.can_open() || odium_fileguard::desktop::RUNTIME.is_none() {
+                    h.lab_notice = Some(if desktop_win::is_open() { LabNotice::DesktopOpened } else { LabNotice::DesktopCheckRequired });
+                    self.refresh();
+                    return;
+                }
+                // Cached readiness only gates this UI action. It never authorizes
+                // launch; the controller validates again and owns all RAM inputs.
+                h.desktop = DesktopCheckState::Unchecked;
+                match desktop_win::open(hw, l) {
+                    Ok(()) => { self.host.lab_notice = Some(LabNotice::DesktopOpened); }
+                    Err(error) => {
+                        self.host.lab_notice = Some(LabNotice::DesktopOpenFailed);
+                        msg(hw, "FRACTURE Desktop", &format!("{}\n\n{}", t("Контроллер Desktop не открыт.", "Desktop controller not opened."), analysis::sanitize_display(&error, 360)), MB_OK | MB_ICONWARNING);
+                    }
+                }
+                self.refresh();
+            }
             LAB_START => {
                 if self.page != Page::Behavior { return; }
                 match guest_demo::open(hw, l) {
@@ -3939,6 +4074,9 @@ impl App {
         {
             h.lab_protocol_state = LabCheckState::Interrupted;
         }
+        if h.desktop == DesktopCheckState::Checking && !matches!(&work, Some(Work::DesktopReady(..))) {
+            h.desktop = DesktopCheckState::Interrupted;
+        }
         let mut detail = None;
         let mut next_auto = None;
         let l = self.l;
@@ -4089,6 +4227,11 @@ impl App {
                 h.updates[usize::from(c == Component::Desktop)] = Some((local, result));
                 msg(self.ui.hwnd, title, &body, MB_OK | MB_ICONINFORMATION);
                 t("Проверка завершена. Установка не запускалась.", "Check finished. No installation was started.")
+            }
+            Some(Work::DesktopReady(readiness, ram)) => {
+                h.desktop = DesktopCheckState::checked(readiness, ram);
+                h.lab_notice = None;
+                h.desktop.label(l)
             }
             Some(Work::LabProtocol(proof)) => {
                 h.lab_protocol = Some(proof);
@@ -4278,6 +4421,14 @@ impl App {
                 Some(0)
             }
             WM_CLOSE => {
+                // A separate controller can own a live prepared guest. Never
+                // destroy the parent or quit its message loop while that window
+                // still owns teardown. Request its explicit close first; the
+                // user may close this main window afterward.
+                if desktop_win::is_open() {
+                    desktop_win::close();
+                    return Some(0);
+                }
                 if self.host.work.is_some() {
                     msg(
                         hwnd,
@@ -4405,7 +4556,7 @@ impl ButtonPaint {
         shade(p.hDC, r, backdrop);
         let primary = (id == PICK && !self.has_file)
             || (id == SCAN && self.has_file)
-            || matches!(id, LAB_START);
+            || matches!(id, DESKTOP_OPEN);
         // AV is always an optional secondary action. Export is in Settings.
         let edge = if focus {
             TEXT
@@ -4512,6 +4663,8 @@ impl ButtonPaint {
             self.lang.t("Мини-ОС", "Mini-system")
         } else if !nav && control_width < self.s(96) {
             match id {
+                DESKTOP_OPEN => self.lang.t("ОС…", "OS…"),
+                DESKTOP_CHECK => self.lang.t("Проверить", "Check"),
                 LAB_START => self.lang.t("Демо", "Demo"),
                 LAB_TRANSFER => self.lang.t("Файл", "File"),
                 LAB_REPORT => self.lang.t("Отчёт", "Report"),
@@ -4527,6 +4680,8 @@ impl ButtonPaint {
                     ENGINE_CHECK
                         | CLEAR_RECENT
                         | LAB_PROTOCOL_TEST
+                        | DESKTOP_CHECK
+                        | DESKTOP_OPEN
                         | LAB_START
                         | LAB_TRANSFER
                         | LAB_REPORT
@@ -4579,6 +4734,8 @@ fn caption_for(l: Lang, id: usize, details: bool) -> &'static str {
         N_REPORT => l.t("Отчёт", "Report"),
         N_SETTINGS => l.t("Настройки", "Settings"),
         AV => l.t("Антивирусы", "Antivirus"),
+        DESKTOP_CHECK => l.t("Проверить среду", "Check environment"),
+        DESKTOP_OPEN => l.t("Открыть Desktop…", "Open Desktop…"),
         LAB_CHECK => l.t("Диагностика хоста", "Check host"),
         UPDATE_APP => l.t("Проверить обновления", "Check updates"),
         UPDATE_DESKTOP => l.t("Проверить пакет ОС", "Check OS package"),
@@ -4615,7 +4772,9 @@ fn compact_caption_for(l: Lang, id: usize, details: bool) -> &'static str {
         SAVE => l.t("TXT…", "TXT…"),
         IMPORT => l.t("Импорт VT…", "VT import…"),
         VT_LOOKUP => l.t("Запрос VT…", "VT lookup…"),
-        LAB_CHECK => l.t("Диагностика", "Diagnostics"),
+        DESKTOP_CHECK => l.t("Проверить", "Check"),
+        DESKTOP_OPEN => l.t("Desktop…", "Desktop…"),
+        LAB_CHECK => l.t("Хост", "Host"),
         UPDATE_APP => l.t("Обновления", "Updates"),
         UPDATE_DESKTOP => l.t("Пакет ОС", "OS pack"),
         LAB_PROTOCOL_TEST => l.t("Тест (не VM)", "Test (not VM)"),
@@ -4863,22 +5022,10 @@ impl Layout {
     fn lab_columns(&self) -> i32 {
         let content = self.right - self.left;
         let remaining = self.bottom - self.report_top;
-        if self.page != Page::Behavior || remaining < 195 || content < 510 {
-            0
-        } else if content >= 820 {
-            5
-        } else if remaining >= 270 {
-            3
-        } else {
-            0
-        }
+        if self.page == Page::Behavior && remaining >= 195 && content >= 510 { 3 } else { 0 }
     }
     fn lab_header_height(&self) -> i32 {
-        match self.lab_columns() {
-            5 => 94,
-            3 => 142,
-            _ => 42,
-        }
+        if self.lab_columns() == 3 { 94 } else { 42 }
     }
     fn lab_card(&self, i: usize) -> Option<(i32, i32, i32, i32)> {
         let columns = self.lab_columns();
@@ -4988,7 +5135,7 @@ impl Layout {
                 let width = (content * 2 / 5).clamp(108, 198);
                 (r - 13 - width, self.report_top + 5, width, 33)
             }
-            LAB_CHECK if self.page == Page::Behavior => {
+            DESKTOP_CHECK if self.page == Page::Behavior => {
                 let width = (content / 3).clamp(98, 188);
                 (
                     r - 14 - width,
@@ -4997,14 +5144,14 @@ impl Layout {
                     if self.tiny { 32 } else { 36 },
                 )
             }
-            LAB_START | LAB_TRANSFER | LAB_REPORT | UPDATE_DESKTOP if self.page == Page::Behavior => {
+            DESKTOP_OPEN | LAB_START | LAB_CHECK | UPDATE_DESKTOP if self.page == Page::Behavior => {
                 let split=Self::split_lab(content,self.h);
                 let columns=if split{2}else{4};
                 let width=((content-28-(columns-1)*8)/columns).clamp(1,270);
                 let slot=match id {
-                    LAB_START=>0,
+                    DESKTOP_OPEN=>0,
                     UPDATE_DESKTOP=>1,
-                    LAB_TRANSFER=>2,
+                    LAB_START=>2,
                     _=>3,
                 };
                 let hh=if self.tiny{30}else{36};
@@ -5236,10 +5383,10 @@ mod live_progress_tests {
         };
         let nav_ids = [N_ANALYSIS, N_REPORT, N_BEHAVIOR, N_SETTINGS];
         let lab_ids = [
+            DESKTOP_CHECK,
+            DESKTOP_OPEN,
             LAB_CHECK,
             LAB_START,
-            LAB_TRANSFER,
-            LAB_REPORT,
             LAB_PROTOCOL_TEST,
             UPDATE_DESKTOP,
         ];
@@ -5269,6 +5416,7 @@ mod live_progress_tests {
                     assert!(lab_ids.iter().all(|id| g.control(*id).is_none()));
                     continue;
                 }
+                assert!(g.control(LAB_TRANSFER).is_none() && g.control(LAB_REPORT).is_none());
                 for (i, id) in lab_ids.iter().enumerate() {
                     let r = g.control(*id).unwrap();
                     assert!(r.0 >= g.left && r.0 + r.2 <= g.right && r.2 > 0);
@@ -5304,6 +5452,33 @@ mod live_progress_tests {
         assert!(!guest_control(LAB_START) && !guest_control(LAB_CHECK) && !guest_control(LAB_PROTOCOL_TEST));
     }
     #[test]
+    fn desktop_validation_is_independent_and_fail_closed() {
+        assert!(!DesktopCheckState::Unchecked.can_open());
+        assert!(!DesktopCheckState::Checking.can_open());
+        assert!(!DesktopCheckState::Interrupted.can_open());
+        for state in [DesktopReadiness::RuntimeUnavailable, DesktopReadiness::MediaUnavailable, DesktopReadiness::RamUnavailable] {
+            let status = DesktopCheckState::checked(state, vec![2304]);
+            assert!(!status.can_open());
+        }
+        assert!(!DesktopCheckState::checked(DesktopReadiness::Ready, vec![]).can_open());
+        assert!(!DesktopCheckState::checked(DesktopReadiness::Ready, vec![0]).can_open());
+        assert!(!DesktopCheckState::checked(DesktopReadiness::Ready, vec![2304, 0]).can_open());
+        assert!(!DesktopCheckState::checked(DesktopReadiness::Ready, vec![8193]).can_open());
+        assert!(!DesktopCheckState::checked(DesktopReadiness::Ready, vec![2305]).can_open());
+        let all = DesktopCheckState::checked(DesktopReadiness::Ready, (MIN_RAM..=MAX_RAM).step_by(STEP as usize).collect());
+        assert!(all.can_open());
+        assert!(all.description(Lang::En).contains("2048–8192 MiB step 256"));
+        let ready = DesktopCheckState::checked(DesktopReadiness::Ready, vec![4096, 2304, 2304]);
+        assert!(ready.can_open());
+        assert!(ready.description(Lang::En).contains("2304, 4096 MiB"));
+        assert!(ready.description(Lang::En).contains("not proof of guest boot or isolation security"));
+        assert!(guest_control(LAB_TRANSFER) && guest_control(LAB_REPORT));
+        let report = lab_workspace_contents(Lang::En, &ready, LabCheckState::Unchecked, None, LabCheckState::Unchecked, None);
+        assert!(report.contains("No behavioral observations exist"));
+        assert!(report.contains("No file has been transferred"));
+        assert!(report.contains("WINDOWS · LAB (UNAVAILABLE)"));
+    }
+    #[test]
     fn every_host_evidence_state_stays_fail_closed() {
         let mut evidence = HostEvidence {
             slat_reported: true,
@@ -5330,6 +5505,7 @@ mod live_progress_tests {
         ] {
             let report = lab_workspace_contents(
                 Lang::En,
+                &DesktopCheckState::Unchecked,
                 state,
                 Some(evidence),
                 LabCheckState::Unchecked,
@@ -5353,6 +5529,7 @@ mod live_progress_tests {
         assert!(!model.logs().is_empty());
         let report = lab_workspace_contents(
             Lang::En,
+            &DesktopCheckState::Unchecked,
             LabCheckState::Unchecked,
             None,
             LabCheckState::Completed,
@@ -5472,8 +5649,9 @@ mod live_progress_tests {
                 assert!(settings.control(VT_LOOKUP).unwrap().1>settings.control(SAVE).unwrap().1);
             }
             if Layout::split_lab(mini.right-mini.left,h) {
-                assert_eq!(mini.control(LAB_START).unwrap().1,mini.control(UPDATE_DESKTOP).unwrap().1);
-                assert!(mini.control(LAB_TRANSFER).unwrap().1>mini.control(LAB_START).unwrap().1);
+                assert_eq!(mini.control(DESKTOP_OPEN).unwrap().1,mini.control(UPDATE_DESKTOP).unwrap().1);
+                assert!(mini.control(LAB_START).unwrap().1>mini.control(DESKTOP_OPEN).unwrap().1);
+                assert!(mini.control(LAB_CHECK).unwrap().1>mini.control(DESKTOP_OPEN).unwrap().1);
             }
         }
     }
@@ -5735,3 +5913,9 @@ mod live_progress_tests {
         );
     }
 }
+
+#[cfg(feature="desktop-qa")]
+pub fn run_fixed_desktop_qa()->Result<(),String>{desktop_win::qa_run()}
+
+#[cfg(feature="desktop-qa")]
+pub fn run_fixed_desktop_selftest()->Result<(),String>{desktop_win::qa_selftest()}
