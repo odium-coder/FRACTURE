@@ -13,10 +13,10 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "Odium"
             VALUE "FileDescription", "FRACTURE Offline File Analysis"
-            VALUE "FileVersion", "0.6.3 Mini OS Preview"
+            VALUE "FileVersion", "0.6.3 Update Center Preview 2"
             VALUE "InternalName", "FRACTURE"
             VALUE "ProductName", "FRACTURE"
-            VALUE "ProductVersion", "0.6.3 Mini OS Preview"
+            VALUE "ProductVersion", "0.6.3 Update Center Preview 2"
         END
     END
     BLOCK "VarFileInfo"

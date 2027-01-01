@@ -12,6 +12,8 @@ mod lab_win;
 mod platform;
 #[cfg(windows)]
 mod win;
+#[cfg(windows)]
+mod update_win;
 
 /// All CLI entry points use a new report file and never overwrite it.
 fn validate_output_name(out: &Path) -> io::Result<()> {
@@ -72,7 +74,7 @@ fn static_json(path: &Path, out: &Path) -> io::Result<()> {
     let doc = serde_json::json!({
         "schema_version": 1,
         "application": "FRACTURE",
-        "application_version": "0.6.3 Mini OS Preview",
+        "application_version": "0.6.3 Update Center Preview 2",
         "analysis_mode": "static_only",
         "execution": "not_performed",
         "external_scanners": "not_requested",
@@ -143,7 +145,7 @@ fn verify_hash(path: &Path, expected: &str, out: &Path, l: Lang) -> io::Result<b
         analysis::sanitize_display(&path.file_name().unwrap_or_default().to_string_lossy(), 160);
     let report=format!("{} · FRACTURE {}\n{}: {}\n{}: {}\n{}: {}\n{}: {}\n\n{}\n{}",
         l.t("ПРОВЕРКА ЦЕЛОСТНОСТИ SHA-256", "SHA-256 INTEGRITY CHECK"),
-        "0.6.3 Mini OS Preview",l.t("Файл","File"),filename,
+        "0.6.3 Update Center Preview 2",l.t("Файл","File"),filename,
         l.t("Байт","Bytes"), total,l.t("Ожидаемый SHA-256","Expected SHA-256"),expected,
         l.t("Фактический SHA-256","Actual SHA-256"),actual,
         if matched {l.t("Хеши совпали.","Hashes match.")} else {l.t("Хеши НЕ совпали. Не запускайте этот файл.","Hashes DO NOT match. Do not run this file.")},
@@ -308,7 +310,7 @@ fn multiple_report(paths: &[std::ffi::OsString], out: &Path, l: Lang) -> io::Res
     let report = format!(
         "{} · FRACTURE {}\n{}: {} / {}\n{}: {}\n{}: {}\n\n{}\n{}",
         l.t("ПАКЕТНЫЙ СТАТИЧЕСКИЙ АНАЛИЗ", "BATCH STATIC ANALYSIS"),
-        "0.6.3 Mini OS Preview",
+        "0.6.3 Update Center Preview 2",
         l.t("Файлов проверено", "Files inspected"), completed, paths.len(),
         l.t("Не проверено", "Not inspected"), paths.len()-completed,
         l.t("Точных совпадений SHA-256", "Exact SHA-256 matches"), exact,
@@ -343,7 +345,7 @@ fn self_check(out: &Path, l: Lang) -> io::Result<()> {
     }
     let report = format!(
         "{} · FRACTURE {}\n\n{}\n{}\n{}\n\n{}",
-        l.t("САМОПРОВЕРКА", "SELF-CHECK"), "0.6.3 Mini OS Preview",
+        l.t("САМОПРОВЕРКА", "SELF-CHECK"), "0.6.3 Update Center Preview 2",
         l.t("Контрольный вектор SHA-256: совпал", "SHA-256 test vector: passed"),
         l.t("Проверка четырёх исторических записей и отсутствия совпадения с безвредным вектором: пройдена",
             "Lookup of four historical record identities and absence of a benign vector match: passed"),
@@ -367,7 +369,7 @@ fn engine_report_text(l: Lang, evidence: Option<[bool; 4]>) -> String {
             "ДИАГНОСТИКА АНТИВИРУСНЫХ ДВИЖКОВ",
             "ANTIVIRUS ENGINE DISCOVERY"
         ),
-        "0.6.3 Mini OS Preview"
+        "0.6.3 Update Center Preview 2"
     );
     let _ = writeln!(s, "{}", l.t(
         "Объём: поиск возможных CLI в фиксированных каталогах Windows и проверка PE-заголовка; сканирование не выполнялось.",
@@ -435,7 +437,7 @@ fn engine_trust_report(out: &Path, l: Lang) -> io::Result<()> {
             "ПОДЛИННОСТЬ УСТАНОВЛЕННЫХ CLI",
             "INSTALLED CLI PUBLISHER TRUST"
         ),
-        "0.6.3 Mini OS Preview"
+        "0.6.3 Update Center Preview 2"
     );
     if states.is_none() {
         text.push_str(l.t(
@@ -482,7 +484,7 @@ fn lab_report(out: &Path, l: Lang) -> io::Result<()> {
     let mut text = format!(
         "{} · FRACTURE {}\n\n",
         l.t("ДИАГНОСТИКА ЛАБОРАТОРИИ", "LAB READINESS DIAGNOSTICS"),
-        "0.6.3 Mini OS Preview"
+        "0.6.3 Update Center Preview 2"
     );
     #[cfg(not(windows))]
     text.push_str(l.t(
@@ -507,7 +509,7 @@ fn catalog_search(query: &str, out: &Path, l: Lang) -> io::Result<()> {
         )
     })?;
     let mut s=format!("{} · FRACTURE {}\n{}: {}\n{}: {}\n{}: {} / {}\n\n{}\n",
-        l.t("СПРАВОЧНИК ИЗВЕСТНЫХ УГРОЗ","LOCAL THREAT CATALOG"),"0.6.3 Mini OS Preview",
+        l.t("СПРАВОЧНИК ИЗВЕСТНЫХ УГРОЗ","LOCAL THREAT CATALOG"),"0.6.3 Update Center Preview 2",
         l.t("Версия базы","Catalog version"),db.version(),l.t("Запрос","Query"),query,
         l.t("Показано публичных записей","Public records displayed"),rows.len(),count,
         l.t("Поиск по локальному каталогу. Файл не анализировался. Наименование семейства и совпадение по строке не являются детектом.",
@@ -581,6 +583,21 @@ fn main() {
                 std::process::exit(2);
             }
         }
+    }
+    if args.first().is_some_and(|a|a=="--check-updates") {
+        let result=(||->io::Result<()>{
+            if args.len()!=4{return Err(io::Error::other("Expected: --check-updates app|desktop new-report.txt en|ru"))}
+            use odium_fileguard::updates::Component;
+            let component=match args[1].to_str(){Some("app")=>Component::App,Some("desktop")=>Component::Desktop,_=>return Err(io::Error::other("Invalid component"))};
+            let l=args[3].to_str().and_then(Lang::parse).ok_or_else(||io::Error::other("Use en or ru"))?;
+            let path=Path::new(&args[2]);validate_output_name(path)?;
+            #[cfg(windows)] {
+                let found=update_win::fetch(component).map_err(|e|io::Error::other(e.describe(l)))?;
+                write_report(path,&found.describe(component,update_win::installed(component),l))
+            }
+            #[cfg(not(windows))] { let _=(component,l);Err(io::Error::other("Live update metadata is queried by the native Windows client only")) }
+        })();
+        if let Err(e)=result{eprintln!("{e}");std::process::exit(2)}return;
     }
     if args.len() == 3 && args[0] == "--mini-demo-self-test" {
         let result=args[2].to_str().and_then(Lang::parse)

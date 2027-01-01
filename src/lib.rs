@@ -11,3 +11,4 @@ pub mod reputation;
 pub mod vt_api;
 
 pub mod signatures;
+pub mod updates;

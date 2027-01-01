@@ -74,6 +74,8 @@ const LAB_START: usize = 116;
 const LAB_TRANSFER: usize = 117;
 const LAB_REPORT: usize = 118;
 const LAB_PROTOCOL_TEST: usize = 119;
+const UPDATE_APP: usize=120;
+const UPDATE_DESKTOP: usize=121;
 const ENGINE_NAMES: [&str; 4] = ["Microsoft Defender", "ClamAV", "ESET", "Dr.Web"];
 const N_ANALYSIS: usize = 201;
 const N_BEHAVIOR: usize = 202;
@@ -297,6 +299,7 @@ struct Ui {
     dpi: u32,
 }
 enum Work {
+    Updates(odium_fileguard::updates::Component,odium_fileguard::updates::Installed,Result<odium_fileguard::updates::Catalog,odium_fileguard::updates::Error>),
     Inspect(PathBuf, Result<Report, String>, bool),
     Av(Defender, Clam, Eset, DrWeb, [Option<i32>; 4]),
     AvProgress(Progress),
@@ -852,6 +855,7 @@ fn lab_workspace_contents(
     s
 }
 struct Host {
+    updates: [Option<(odium_fileguard::updates::Installed,Result<odium_fileguard::updates::Catalog,odium_fileguard::updates::Error>)>;2],
     path: Option<PathBuf>,
     selection_size: Option<u64>,
     report: Option<Report>,
@@ -879,6 +883,7 @@ struct Host {
 impl Default for Host {
     fn default() -> Self {
         Self {
+            updates: [None,None],
             path: None,
             selection_size: None,
             report: None,
@@ -1607,7 +1612,7 @@ fn create(l: Lang) {
         if RegisterClassW(&wc) == 0 {
             return;
         }
-        let title = wide("FRACTURE — Mini OS Preview");
+        let title = wide("FRACTURE — Update Center Preview");
         let hwnd = CreateWindowExW(
             0,
             class.as_ptr(),
@@ -1759,6 +1764,7 @@ fn create(l: Lang) {
             LAB_TRANSFER,
             LAB_REPORT,
             LAB_PROTOCOL_TEST,
+            UPDATE_APP, UPDATE_DESKTOP,
         ];
         for &id in ids {
             let caption = wide(app.caption(id));
@@ -2479,8 +2485,8 @@ impl App {
                         self.t("Импорт, экспорт, журнал", "Import, export, recent checks"),
                     ),
                     (
-                        self.t("Антивирусы", "Antivirus"),
-                        self.t("Согласие на автопроверку", "Automatic scan consent"),
+                        self.t("Защита и обновления", "Protection & updates"),
+                        self.t("Проверка только по запросу", "Checks on request only"),
                     ),
                 ];
                 for (i, (label, detail)) in groups.into_iter().enumerate() {
@@ -3053,18 +3059,29 @@ impl App {
         ));
         text
     }
+    fn update_text(&self, component:odium_fileguard::updates::Component)->String{
+        use odium_fileguard::updates::Component;
+        let i=usize::from(component==Component::Desktop);
+        let head=self.t("ЦЕНТР ОБНОВЛЕНИЙ · GITHUB","UPDATE CENTER · GITHUB");
+        let body=match &self.host.updates[i]{
+           Some((ins,Ok(cat)))=>cat.describe(component,*ins,self.l),
+           Some((_,Err(e)))=>e.describe(self.l),
+           None if i==0=>self.t("Нажмите «Обновления», чтобы проверить выпуски FRACTURE. Обновление программы отдельно от Desktop; проверка не запускается в фоне.","Select Updates to check FRACTURE releases. App and Desktop update independently; there is no background check.").into(),
+           None=>self.t("FRACTURE Desktop — отдельный необязательный пакет. Нажмите «Пакет ОС», чтобы проверить доступность в GitHub. Встроенная Mini OS остаётся демо.","FRACTURE Desktop is an optional separate package. Select OS package to check GitHub availability. Built-in Mini OS remains a demo.").into()
+        }; format!("{head}\n{body}\n\n")
+    }
     fn refresh_report(&mut self, preserve_scroll: bool) {
         let g = &self.host;
         let text = match self.page {
             Page::Analysis | Page::Report => self.report_contents(g),
-            Page::Behavior => lab_workspace_contents(
+            Page::Behavior => self.update_text(odium_fileguard::updates::Component::Desktop)+&lab_workspace_contents(
                 self.l,
                 g.lab_check,
                 g.lab_evidence,
                 g.lab_protocol_state,
                 g.lab_protocol.as_ref(),
             ),
-            Page::Settings => self.settings_contents(g),
+            Page::Settings => self.update_text(odium_fileguard::updates::Component::App)+&self.settings_contents(g),
         };
         if text == self.ui.report_text {
             return;
@@ -3124,7 +3141,7 @@ impl App {
                         .is_some_and(|b| b.running && !b.stop_requested)
             } else {
                 match *id {
-                    PICK | BATCH_PICK | LANGUAGE | LAB_CHECK | LAB_START | LAB_PROTOCOL_TEST | AUTO_AV
+                    PICK | BATCH_PICK | LANGUAGE | LAB_CHECK | LAB_START | LAB_PROTOCOL_TEST | UPDATE_APP | UPDATE_DESKTOP | AUTO_AV
                     | ENGINE_CHECK => true,
                     DETAILS => g.batch.is_none(),
                     SAVE => g.report.is_some() || g.batch.as_ref().is_some_and(|b| !b.running),
@@ -3435,6 +3452,14 @@ impl App {
         }
         let h = &mut self.host;
         match id {
+            UPDATE_APP | UPDATE_DESKTOP => {
+                use odium_fileguard::updates::Component;
+                let c=if id==UPDATE_APP&&self.page==Page::Settings {Component::App}
+                      else if id==UPDATE_DESKTOP&&self.page==Page::Behavior {Component::Desktop}
+                      else{return};
+                h.updates[usize::from(c==Component::Desktop)]=None;
+                self.run_work(t("Проверяю выпуски GitHub…","Checking GitHub releases…"),move |_| Work::Updates(c,crate::update_win::installed(c),crate::update_win::fetch(c)));
+            }
             PICK => {
                 if let Some(p) = platform::choose_file(hw, false, false, l) {
                     self.select_path(p);
@@ -4063,6 +4088,21 @@ impl App {
                     "CLI discovery finished. This is not a file scan or protection check.",
                 )
             }
+            Some(Work::Updates(c, local, result)) => {
+                use odium_fileguard::updates::Component;
+                let title = if c == Component::App {
+                    t("Обновления FRACTURE", "FRACTURE updates")
+                } else {
+                    t("Пакет FRACTURE Desktop", "FRACTURE Desktop package")
+                };
+                let body = match &result {
+                    Ok(catalog) => catalog.describe(c, local, l),
+                    Err(error) => error.describe(l),
+                };
+                h.updates[usize::from(c == Component::Desktop)] = Some((local, result));
+                msg(self.ui.hwnd, title, &body, MB_OK | MB_ICONINFORMATION);
+                t("Проверка завершена. Установка не запускалась.", "Check finished. No installation was started.")
+            }
             Some(Work::LabProtocol(proof)) => {
                 h.lab_protocol = Some(proof);
                 h.lab_protocol_state = LabCheckState::Completed;
@@ -4538,6 +4578,8 @@ fn caption_for(l: Lang, id: usize, details: bool) -> &'static str {
         N_SETTINGS => l.t("Настройки", "Settings"),
         AV => l.t("Антивирусы", "Antivirus"),
         LAB_CHECK => l.t("Диагностика хоста", "Check host"),
+        UPDATE_APP => l.t("Обновления", "Updates"),
+        UPDATE_DESKTOP => l.t("Пакет ОС", "OS package"),
         LAB_PROTOCOL_TEST => l.t("Тест протокола (не VM)", "Protocol test (not VM)"),
         LAB_START => l.t("Запустить Mini OS (демо)", "Start Mini OS demo"),
         LAB_TRANSFER => l.t("Передать файл", "Transfer file"),
@@ -4570,6 +4612,8 @@ fn compact_caption_for(l: Lang, id: usize, details: bool) -> &'static str {
         IMPORT => l.t("Импорт VT…", "VT import…"),
         VT_LOOKUP => l.t("Запрос VT…", "VT lookup…"),
         LAB_CHECK => l.t("Диагностика", "Diagnostics"),
+        UPDATE_APP => l.t("Обновления", "Updates"),
+        UPDATE_DESKTOP => l.t("Пакет ОС", "OS pack"),
         LAB_PROTOCOL_TEST => l.t("Тест (не VM)", "Test (not VM)"),
         LAB_START => l.t("Mini OS (демо)", "Mini OS demo"),
         LAB_TRANSFER => l.t("Передача", "Transfer"),
@@ -4897,7 +4941,7 @@ impl Layout {
                 let width = (content * 2 / 5).clamp(92, 174);
                 (r - 13 - width, self.report_top + 5, width, 33)
             }
-            LANGUAGE | DETAILS | SAVE | IMPORT | VT_LOOKUP | CLEAR_RECENT | AUTO_AV
+            LANGUAGE | DETAILS | SAVE | IMPORT | VT_LOOKUP | CLEAR_RECENT | AUTO_AV | UPDATE_APP
                 if self.page == Page::Settings =>
             {
                 let (row, slot, columns) = match id {
@@ -4939,12 +4983,13 @@ impl Layout {
                     if self.tiny { 32 } else { 36 },
                 )
             }
-            LAB_START | LAB_TRANSFER | LAB_REPORT if self.page == Page::Behavior => {
-                let width = ((content - 28 - 16) / 3).clamp(1, 240);
+            LAB_START | LAB_TRANSFER | LAB_REPORT | UPDATE_DESKTOP if self.page == Page::Behavior => {
+                let width = ((content - 28 - 24) / 4).clamp(1, 240);
                 let slot = match id {
                     LAB_START => 0,
                     LAB_TRANSFER => 1,
-                    _ => 2,
+                    LAB_REPORT => 2,
+                    _ => 3,
                 };
                 let row = if self.tiny { y + 53 } else { y + 59 };
                 (
@@ -5184,6 +5229,7 @@ mod live_progress_tests {
             LAB_TRANSFER,
             LAB_REPORT,
             LAB_PROTOCOL_TEST,
+            UPDATE_DESKTOP,
         ];
         for (w, h) in [
             (420, 320),
@@ -5347,6 +5393,7 @@ mod live_progress_tests {
             CLEAR_RECENT,
             AUTO_AV,
             ENGINE_CHECK,
+            UPDATE_APP,
         ];
         for (w, h) in [
             (480, 340),
