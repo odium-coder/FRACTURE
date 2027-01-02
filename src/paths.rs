@@ -4,8 +4,23 @@
 mod windows;
 #[cfg(windows)]
 pub use windows::{
-    DebianStage, UpdateStage, open_managed_lock, delete_verified_local, create_verified_local, UpdateFilePin, replace_verified_update, move_verified_update, guard_managed_update_directory, DirectoryGuard, open_update_consent_file, create_local_file, guard_directory, open_auto_consent_file, open_local_file,
+    DebianStage, WindowsIsoStage, UpdateStage, open_managed_lock, delete_verified_local, create_verified_local, UpdateFilePin, replace_verified_update, move_verified_update, guard_managed_update_directory, DirectoryGuard, open_update_consent_file, create_local_file, guard_directory, open_auto_consent_file, open_guest_resources_file, open_local_file,
 };
+
+#[cfg(windows)]
+pub use windows::{guard_desktop_session_namespace,verify_owned_desktop_media_pin,delete_owned_desktop_media_exact};
+
+#[cfg(all(windows,feature="qemu-windows-clean-dev"))]
+pub use windows::{guard_qemu_guest_namespace,guard_qemu_component_namespace,open_qemu_guest_lock,QemuImageGuard};
+
+#[cfg(all(windows,feature="qemu-windows-clean-qa"))]
+pub use windows::{guard_optical_qa_namespace,OpticalQaVars};
+
+#[cfg(all(windows,feature="debian-whpx-ingress-qa"))]
+pub use windows::{guard_debian_ingress_qa_namespace,verify_debian_ingress_qa_pin,delete_debian_ingress_qa_exact};
+
+#[cfg(all(windows,feature="windows-guest-admin"))]
+pub use windows::open_guest_guard_lease;
 
 fn is_drive_path(s: &str) -> bool {
     let b = s.as_bytes();
@@ -204,3 +219,9 @@ mod tests {
         }
     }
 }
+
+#[cfg(all(windows,feature="windows-uefi-clean-prototype"))]
+pub use windows::{UefiLease,UefiObject,PinnedUefiBase,UefiSession,UefiCleanup,PinnedUefiRuntime,PinnedUefiIso,UefiPreflight,OperationConsent,SealConsent,PreparedBaseImage,PreparedChildImage,PreparedSetup,PreparedDisposable,BaseImageExit,ChildImageExit,SetupExit,DisposableExit};
+
+#[cfg(all(windows,feature="windows-uefi-manager-prototype"))]
+pub use windows::uefi_manager;

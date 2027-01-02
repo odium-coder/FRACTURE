@@ -6,7 +6,9 @@ use serde::Deserialize;
 use std::{cmp::Ordering,fmt};
 pub const API_PATH:&str="/repos/odium-coder/FRACTURE/releases?per_page=50";
 pub const MAX_BODY:usize=1024*1024;
-pub const APP_VERSION:Version=Version([0,6,5,2]);
+pub const APP_VERSION:Version=Version([0,6,6,0]);
+// User-facing preview identity; numeric release comparison and Cargo SemVer stay unchanged.
+pub const APP_DISPLAY:&str="v0.6.6 Preview";
 pub const REPO:&str="https://github.com/odium-coder/FRACTURE";
 // Exact semantic preview aliases, never stable candidates.
 fn semantic_preview_version(tag:&str)->Option<Version>{match tag{
@@ -17,6 +19,7 @@ fn semantic_preview_version(tag:&str)->Option<Version>{match tag{
  "v0.6.4-desktop.preview.3"=>Some(Version([0,6,4,3])),
  "v0.6.5-preview.1"=>Some(Version([0,6,5,1])),
  "v0.6.5-preview.2"=>Some(Version([0,6,5,2])),
+ "v0.6.5-preview.3"=>Some(Version([0,6,5,3])),
  _=>None,
 }}
 #[derive(Clone,Copy,Debug,Eq,PartialEq)]
@@ -260,9 +263,12 @@ pub fn descriptor(c:Component,found:&Found,issuer:&str,self_uri:&str)->Result<St
  assert_eq!(a.version("v0.6.4-desktop.preview.3"),Some(Version([0,6,4,3])));
  assert_eq!(a.version("v0.6.4.3"),Some(Version([0,6,4,3])));
  assert_eq!(a.version("v0.6.5-preview.1"),Some(Version([0,6,5,1])));
- assert_eq!(a.version("v0.6.5-preview.2"),Some(APP_VERSION));
+ assert_eq!(a.version("v0.6.5-preview.2"),Some(Version([0,6,5,2])));
+ assert_eq!(a.version("v0.6.5-preview.3"),Some(Version([0,6,5,3])));
  assert_eq!(a.version("v0.6.5.1"),Some(Version([0,6,5,1])));
- assert_eq!(a.version("v0.6.5.2"),Some(APP_VERSION));
+ assert_eq!(a.version("v0.6.5.2"),Some(Version([0,6,5,2])));
+ assert_eq!(a.version("v0.6.5.3"),Some(Version([0,6,5,3])));
+ assert_eq!(a.version("v0.6.6.0"),Some(APP_VERSION));
  assert_eq!(d.version("desktop-v0.6.3-ui.preview.3"),None);
  assert!(a.version("v0.6.3-ui.preview.4").is_none());
  let cat=p(vec![release(a,"v0.6.3-update.preview.2",true,false),release(a,"v0.6.3.3",true,false),release(a,"v0.6.4.1",true,false),release(a,"v0.6.4.2",true,false),release(a,"v0.6.4.3",true,false),release(a,"v0.6.5.1",true,false)],a).unwrap();
@@ -333,18 +339,42 @@ mod portable_tests{
 #[cfg(test)]
 mod signed_asset_tests {
  use super::*;use serde_json::json;
+ fn p_older_signed()->Catalog{
+  let tag="v0.6.5.2";
+  let mk=|suffix:&str,size:u64|{let name=format!("FRACTURE-{tag}-{suffix}");json!({"name":name,"size":size,"state":"uploaded","browser_download_url":format!("{REPO}/releases/download/{tag}/{name}")})};
+  parse(&serde_json::to_vec(&[json!({"tag_name":tag,"html_url":format!("{REPO}/releases/tag/{tag}"),"draft":false,"prerelease":true,"assets":[mk("Update.manifest",150),mk("Update.sig",64),mk("App-x64.exe",1024)]})]).unwrap(),Component::App).unwrap()
+ }
  #[test]fn canonical_complete_set_only_advertises_candidate(){
-  let v="0.6.5.3";let tag=format!("v{v}");let mk=|suffix:&str,size:u64|{let name=format!("FRACTURE-{tag}-{suffix}");json!({"name":name,"size":size,"state":"uploaded","browser_download_url":format!("{REPO}/releases/download/{tag}/{name}")})};
+  let v="0.6.6.1";let tag=format!("v{v}");let mk=|suffix:&str,size:u64|{let name=format!("FRACTURE-{tag}-{suffix}");json!({"name":name,"size":size,"state":"uploaded","browser_download_url":format!("{REPO}/releases/download/{tag}/{name}")})};
   let mut r=json!({"tag_name":tag,"html_url":format!("{REPO}/releases/tag/{tag}"),"draft":false,"prerelease":true,"assets":[mk("Update.manifest",150),mk("Update.sig",64),mk("App-x64.exe",1024)]});
   let check=|r:&serde_json::Value|parse(&serde_json::to_vec(&[r]).unwrap(),Component::App);
   let current=Installed::Version(APP_VERSION);
-  let c=check(&r).unwrap();let a=c.available_signed(current).unwrap();assert_eq!(a.version(),Version([0,6,5,3]));
-  assert!(c.available_signed(Installed::Version(Version([0,6,5,3]))).is_none());
+  let older=p_older_signed();
+  assert!(older.available_signed(current).is_none(),"signed older package cannot downgrade .6.6 Preview");
+  let c=check(&r).unwrap();let a=c.available_signed(current).unwrap();assert_eq!(a.version(),Version([0,6,6,1]));
+  assert!(c.available_signed(Installed::Version(Version([0,6,6,1]))).is_none());
   assert!(c.action(current,Component::App,None).is_none(),"metadata cannot deploy");
   r["assets"][1]["size"]=json!(63);assert!(check(&r).is_err());r["assets"][1]["size"]=json!(64);
   r["assets"][0]["browser_download_url"]=json!("https://evil.invalid/update.manifest");assert!(check(&r).is_err());
   r["assets"].as_array_mut().unwrap().clear();assert!(check(&r).unwrap().available_signed(current).is_none());
  }
+ #[test]fn canonical_0660_transaction_catalog_for_existing_older_client(){
+  let canonical="v0.6.6.0";let make=|tag:&str|{
+   let asset=|suffix:&str,size:u64|{let name=format!("FRACTURE-{tag}-{suffix}");json!({"name":name,"size":size,"state":"uploaded","browser_download_url":format!("{REPO}/releases/download/{tag}/{name}")})};
+   json!({"tag_name":tag,"html_url":format!("{REPO}/releases/tag/{tag}"),"draft":false,"prerelease":true,"assets":[asset("Update.manifest",150),asset("Update.sig",64),asset("App-x64.exe",1024)]})
+  };
+  let parse_items=|items:&[serde_json::Value]|parse(&serde_json::to_vec(items).unwrap(),Component::App);
+  let r=make(canonical);let c=parse_items(&[r.clone()]).unwrap();
+  for old in [Version([0,6,5,2]),Version([0,6,5,3])]{let a=c.available_signed(Installed::Version(old)).unwrap();assert_eq!(a.version(),APP_VERSION);
+   assert_eq!(a.app_path(),"/odium-coder/FRACTURE/releases/download/v0.6.6.0/FRACTURE-v0.6.6.0-App-x64.exe");
+   assert_eq!(a.manifest_path(),"/odium-coder/FRACTURE/releases/download/v0.6.6.0/FRACTURE-v0.6.6.0-Update.manifest");
+   assert_eq!(a.signature_path(),"/odium-coder/FRACTURE/releases/download/v0.6.6.0/FRACTURE-v0.6.6.0-Update.sig");}
+  assert!(c.available_signed(Installed::Version(APP_VERSION)).is_none());
+  let alias=make("v0.6.6");
+  assert!(parse_items(&[alias.clone()]).unwrap().available_signed(Installed::Version(Version([0,6,5,2]))).is_none());
+  assert_eq!(parse_items(&[r,alias]),Err(Error::Ambiguous));
+ }
+
 }
 
 pub const HOURLY_CHECK_SECS:u64=3600;

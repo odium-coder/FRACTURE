@@ -4,13 +4,15 @@
 //! This module is neither a VM controller nor a security attestation.
 
 pub const MS_ISO_LANDING: &str = "https://www.microsoft.com/en-us/software-download/windows11";
+pub const MS_WIN10_ISO_LANDING: &str = "https://www.microsoft.com/en-us/software-download/windows10ISO";
+pub const MS_WIN10_LIFECYCLE: &str = "https://learn.microsoft.com/en-us/lifecycle/products/windows-10-home-and-pro";
+pub const MS_WIN10_ESU: &str = "https://www.microsoft.com/en-us/windows/extended-security-updates";
 pub const MS_EVAL_LANDING: &str = "https://www.microsoft.com/en-us/evalcenter/evaluate-windows-11-enterprise";
 pub const MS_HYPERV_GUIDE: &str = "https://learn.microsoft.com/en-us/windows-server/virtualization/hyper-v/get-started/Install-Hyper-V";
 pub const MS_GUEST_REQUIREMENTS: &str = "https://learn.microsoft.com/en-us/windows/whats-new/windows-11-requirements";
 pub const CATALOG_REVIEWED_ON: &str = "2027-01-01";
 pub const GIB: u64 = 1024*1024*1024;
-const MIN_DISK: u64 = 64*GIB;
-const HOST_DISK_RESERVE: u64 = 8*GIB;
+use crate::windows_guest_resources::Resources;
 const DOWNLOAD_RESERVE: u64 = 2*GIB;
 const HOST_RAM_RESERVE: u64 = 2048;
 const MAX_APPROVAL_SECONDS: u64 = 86_400;
@@ -44,22 +46,37 @@ pub struct HostEvidence {
 }
 
 #[derive(Clone,Copy,Debug,Default,Eq,PartialEq)]
-pub enum MediaKey { #[default] NotChosen, Retail26H2RuX64, Retail26H2EnUsX64, Retail26H2EnInternationalX64, EnterpriseEvaluationNeedsReview, OtherOfficialMediaNeedsReview }
+pub enum MediaKey { #[default] NotChosen, RetailWin10RuX64, RetailWin10EnUsX64, RetailWin10EnInternationalX64, Retail26H2RuX64, Retail26H2EnUsX64, Retail26H2EnInternationalX64, EnterpriseEvaluationNeedsReview, OtherOfficialMediaNeedsReview }
 #[derive(Clone,Copy,Debug,Eq,PartialEq)]
 pub struct MediaReference {
  pub key: MediaKey, pub sku: &'static str, pub release: &'static str, pub language: &'static str,
  pub architecture: &'static str, pub sha256: &'static str, pub landing_page: &'static str, pub reviewed_on: &'static str,
 }
-/// Exact public Microsoft ISO SHA table observed 2027-01-01; no transient link,
-/// guessed size, product key, or unreviewed Evaluation pin.
+impl MediaKey {
+ pub const fn is_win10(self)->bool{matches!(self,Self::RetailWin10RuX64|Self::RetailWin10EnUsX64|Self::RetailWin10EnInternationalX64)}
+ /// Stable private backend keys; preserve the prior Win11 language-only CLI contract.
+ pub const fn backend_token(self)->Option<&'static str>{match self{
+  Self::RetailWin10RuX64=>Some("win10-ru-RU"),Self::RetailWin10EnUsX64=>Some("win10-en-US"),Self::RetailWin10EnInternationalX64=>Some("win10-en-International"),
+  Self::Retail26H2RuX64=>Some("ru-RU"),Self::Retail26H2EnUsX64=>Some("en-US"),Self::Retail26H2EnInternationalX64=>Some("en-International"),_=>None}}
+ pub fn from_backend_token(token:&str)->Option<Self>{match token{
+  "win10-ru-RU"=>Some(Self::RetailWin10RuX64),"win10-en-US"=>Some(Self::RetailWin10EnUsX64),"win10-en-International"=>Some(Self::RetailWin10EnInternationalX64),
+  "ru-RU"=>Some(Self::Retail26H2RuX64),"en-US"=>Some(Self::Retail26H2EnUsX64),"en-International"=>Some(Self::Retail26H2EnInternationalX64),_=>None}}
+}
+/// Microsoft's public SHA tables reviewed 2027-01-01. No transient link,
+/// guessed size, product key, or unreviewed Evaluation pin. 22H2 and 26H2
+/// are separate reviewed media identities and consent scopes.
 pub const fn reviewed_reference(key:MediaKey)->Option<MediaReference> {
  let (language,sha256)=match key {
+  MediaKey::RetailWin10RuX64=>("ru-RU","2a7c440c984eb018f513901e8ed96405213d237938c410c5089c0fac7ba01898"),
+  MediaKey::RetailWin10EnUsX64=>("en-US","a6f470ca6d331eb353b815c043e327a347f594f37ff525f17764738fe812852e"),
+  MediaKey::RetailWin10EnInternationalX64=>("en-International","edc53c5c5fe6926dea23fc3e884fbcf78cc2b9e76364be968f806fc6d42b59d2"),
   MediaKey::Retail26H2RuX64=>("ru-RU","3dd71e8f84bfdc0054e1c4383db2eac921d21952ac03b2231cb6e9610a2f7423"),
   MediaKey::Retail26H2EnUsX64=>("en-US","bd4307df32bc8af33b39ccecb1174aeb345386630f89a2b86c7a4e36b55ea650"),
   MediaKey::Retail26H2EnInternationalX64=>("en-International","7e3f373bd3c2321b5d5125dfcf718dfbf1a0abc50a267118669951890df98a5d"),
   _=>return None,
  };
- Some(MediaReference{key,sku:"Windows 11 multi-edition x64 (separate Pro guest entitlement)",release:"26H2",language,architecture:"x64",sha256,landing_page:MS_ISO_LANDING,reviewed_on:CATALOG_REVIEWED_ON})
+ let (sku,release,landing_page)=if key.is_win10(){("Windows 10 multi-edition x64 (separate Windows 10 Pro guest entitlement)","22H2",MS_WIN10_ISO_LANDING)}else{("Windows 11 multi-edition x64 (separate Pro guest entitlement)","26H2",MS_ISO_LANDING)};
+ Some(MediaReference{key,sku,release,language,architecture:"x64",sha256,landing_page,reviewed_on:CATALOG_REVIEWED_ON})
 }
 
 #[derive(Clone,Debug,Default,Eq,PartialEq)]
@@ -87,6 +104,8 @@ pub enum LicenseEvidence {
  HostOemOrHostOnly,
  /// Separate permitted Pro guest use, reviewed; no product key/account details.
  SeparateProGuestEntitlement { reviewed: Evidence, user_confirmed: Evidence, valid_until_unix: Option<u64> },
+ /// Separate Windows 10 Pro guest entitlement, not inferred from a Windows 11 entitlement.
+ SeparateWin10ProGuestEntitlement { reviewed: Evidence, user_confirmed: Evidence, valid_until_unix: Option<u64> },
  /// Not universally free. Exact Evaluation SKU/hash not reviewed in this catalog.
  EnterpriseEvaluation { eligibility_reviewed: Evidence, terms_accepted: Evidence, evaluation_purpose: Evidence, valid_until_unix:u64 },
 }
@@ -155,8 +174,13 @@ fn time_valid(issued:u64,until:u64,now:u64)->bool{
  issued!=0&&issued<=now&&now<until&&matches!(until.checked_sub(issued),Some(x) if x<=MAX_APPROVAL_SECONDS)
 }
 fn enough_storage(free:Option<u64>,req:Option<u64>)->bool{matches!((free,req),(Some(f),Some(r)) if f>=r)}
-fn valid_pro_license(license:&LicenseEvidence,now:u64)->bool{
- match license {LicenseEvidence::SeparateProGuestEntitlement{reviewed,user_confirmed,valid_until_unix}=>reviewed.yes()&&user_confirmed.yes()&&now!=0&&valid_until_unix.map_or(true,|t|now<t),_=>false}
+fn valid_pro_license(license:&LicenseEvidence,key:MediaKey,now:u64)->bool{
+ let (reviewed,user_confirmed,until)=match license {
+  LicenseEvidence::SeparateProGuestEntitlement{reviewed,user_confirmed,valid_until_unix} if !key.is_win10()=>(*reviewed,*user_confirmed,*valid_until_unix),
+  LicenseEvidence::SeparateWin10ProGuestEntitlement{reviewed,user_confirmed,valid_until_unix} if key.is_win10()=>(*reviewed,*user_confirmed,*valid_until_unix),
+  _=>return false
+ };
+ reviewed.yes()&&user_confirmed.yes()&&now!=0&&until.map_or(true,|t|now<t)
 }
 fn local_blockers(media:&MediaEvidence,reference:Option<MediaReference>)->Vec<Blocker>{
  use Blocker::*;
@@ -180,8 +204,8 @@ pub fn assess_guest(host:&HostEvidence,media:&MediaEvidence,license:&LicenseEvid
  plan:&GuestPlan,consent:&Consent,isolation:&IsolationEvidence,now_unix:u64)->GuestAssessment{
  use Blocker::*;
  let reference=reviewed_reference(media.key);
- let landing=if media.key==MediaKey::EnterpriseEvaluationNeedsReview{MS_EVAL_LANDING}else{MS_ISO_LANDING};
- let licensed=valid_pro_license(license,now_unix);
+ let landing=if media.key==MediaKey::EnterpriseEvaluationNeedsReview{MS_EVAL_LANDING}else{reference.map(|r|r.landing_page).unwrap_or(MS_WIN10_ISO_LANDING)};
+ let licensed=valid_pro_license(license,media.key,now_unix);
  let mut m=Vec::new();
  if media.key==MediaKey::NotChosen{m.push(OfficialSkuNotSelected);}else if reference.is_none(){m.push(ExactMediaNotReviewed);}
  if !licensed{m.push(LicenseUnavailable);}
@@ -210,13 +234,17 @@ pub fn assess_guest(host:&HostEvidence,media:&MediaEvidence,license:&LicenseEvid
  if !host.independent_data_root.yes(){h.push(IndependentDataRootUnverified);}
  if !matches!((host.available_ram_mib,plan.ram_mib.checked_add(HOST_RAM_RESERVE)),(Some(f),Some(r)) if f>=r){h.push(InsufficientHostRam);}
  if !matches!(host.logical_processor_count,Some(n) if plan.vcpus<=n){h.push(InsufficientHostCpu);}
- if !enough_storage(host.available_system_data_bytes,plan.disk_bytes.checked_add(HOST_DISK_RESERVE)){h.push(InsufficientStorage);}
+ let profile=if plan.disk_bytes%GIB==0 {u32::try_from(plan.disk_bytes/GIB).ok().zip(u32::try_from(plan.ram_mib).ok()).and_then(|(disk_gib,ram_mib)|Resources{disk_gib,ram_mib}.checked())}else{None};
+ let exact_iso=media.local_iso.as_ref().map(|l|l.byte_count).or(media.selection.exact_bytes).unwrap_or(GIB);
+ // Virtual cap is not physical allocation. This is only a conservative
+ // preparation budget; no statement that a clean installation fits.
+ if !enough_storage(host.available_system_data_bytes,profile.and_then(|p|p.create_minimum(exact_iso))){h.push(InsufficientStorage);}
  let admin=!host.hyper_v_feature.yes()||!host.hypervisor_running.yes()||!host.vmms_running.yes()||!host.native_management_access.yes()||host.backend!=BackendObservation::HyperVGeneration2Verified;
  let mut c=m.clone();c.extend(local.iter().copied());c.extend(h.iter().copied());
  if plan.generation!=2{c.push(GuestGenerationInvalid);}
  if !plan.secure_boot.yes(){c.push(SecureBootUnverified);}
  if !plan.virtual_tpm_2.yes(){c.push(VirtualTpmUnverified);}
- if !(2..=32).contains(&plan.vcpus)||!(4096..=65536).contains(&plan.ram_mib)||!(MIN_DISK..=512*GIB).contains(&plan.disk_bytes){c.push(GuestCpuRamDiskInvalid);}
+ if !(2..=32).contains(&plan.vcpus)||profile.is_none(){c.push(GuestCpuRamDiskInvalid);}
  if !valid_slot(&plan.data_slot){c.push(DataSlotInvalid);}
  if !plan.no_shared_host_folders.yes()||!plan.no_host_drives_or_devices.yes()||!plan.no_host_clipboard.yes()||!plan.no_unknown_samples.yes(){c.push(SharingOrUnknownSamplesUnverified);}
  match plan.network{

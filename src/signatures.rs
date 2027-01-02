@@ -351,7 +351,7 @@ mod tests {
     #[test]
     fn embedded_database_real_sources_and_exact_keys() {
         let db = catalog().unwrap();
-        assert_eq!(db.version(), "2027.01.01.1");
+        assert_eq!(db.version(), "2027.01.02.1");
         assert!(db.count() > 100);
         assert!(db.behavior_count() > 0 && db.behavior_count() <= db.count());
         assert!(db.family_label_count() > 0);
@@ -396,6 +396,38 @@ mod tests {
         }
         for digest in LEGACY_HASHES {
             assert!(lookup(digest).unwrap().is_none());
+        }
+    }
+    #[test]
+    fn january_2_verified_advisory_additions_distinguish_known_and_unproven_effects() {
+        let db = catalog().unwrap();
+        assert_eq!(db.count(), 277);
+        assert_eq!(db.behavior_count(), 180);
+        let exfil = lookup("2dc70a12d158d437e45a55b1d52f3d61c6082a1e1667573302ba3b62813e2751")
+            .unwrap().unwrap();
+        assert_eq!(exfil.source_id, "AA26-222A");
+        assert_eq!(exfil.family, None);
+        assert_eq!(exfil.behavior.as_ref().unwrap().effects, [Effect::DataTheft]);
+        let generic = lookup("91f8fc7a3290611e28a35a403fd815554d9d856006cc2ee91ccdb64057ae53b0")
+            .unwrap().unwrap();
+        assert_eq!(generic.classification, Classification::IncidentMalware);
+        assert!(generic.behavior.is_none());
+        let systembc = lookup("75404543de25513b376f097ceb383e8efb9c9b95da8945fd4aa37c7b2f226212")
+            .unwrap().unwrap();
+        assert_eq!(systembc.family.as_deref(), Some("SystemBC"));
+        assert_eq!(systembc.behavior.as_ref().unwrap().effects, [Effect::RemoteAccess]);
+        let megazord = lookup("0c0e0f9b09b80d87ebc88e2870907b6cacb4cd7703584baf8f2be1fd9438696d")
+            .unwrap().unwrap();
+        assert_eq!(megazord.classification, Classification::Ransomware);
+        assert_eq!(megazord.behavior.as_ref().unwrap().effects, [Effect::FileEncryption]);
+        // Public keys, ambiguous or legitimate tooling are not malware signatures.
+        for excluded in [
+            "967daff362e63ff45526f585b7944488ace1bb5bb5b30fa40d56557f1c538d09",
+            "859165041d75fba3759c5533e324225f355c8a07b4645b984192ad6bef06db1a",
+            "bbdd3620a67aedec4b9a68b2c9cc880b6631215e129816aea19902a6f4bc6f41",
+            "a0dc80a37eb7e2716c02a94adc8df9baedec192a77bde31669faed228d9ff526",
+        ] {
+            assert!(lookup(excluded).unwrap().is_none());
         }
     }
     fn fixture() -> serde_json::Value {

@@ -1,3 +1,5 @@
+> Historical **fixed VHDX** preview. For this separate dynamic branch read [WINDOWS-DYNAMIC-GUEST-RESOURCES-RU.md](WINDOWS-DYNAMIC-GUEST-RESOURCES-RU.md) instead.
+
 # FRACTURE — чистая Windows VM: экспериментальный контроллер Hyper-V
 
 ## Что реально добавлено

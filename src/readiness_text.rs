@@ -44,7 +44,7 @@ pub fn blocker_label(blocker:Blocker,russian:bool)->&'static str {
  GuestGenerationInvalid=>("Требуется ВМ поколения 2","Generation 2 VM required"),
  SecureBootUnverified=>("Secure Boot в плане гостя не подтверждён","Guest plan Secure Boot unverified"),
  VirtualTpmUnverified=>("Виртуальный TPM 2.0 не подтверждён","Virtual TPM 2.0 unverified"),
- GuestCpuRamDiskInvalid=>("Требуется не менее 2 vCPU, 4 GiB RAM и 64 GiB диска","At least 2 vCPU, 4 GiB RAM, 64 GiB disk required"),
+ GuestCpuRamDiskInvalid=>("Требуется ≥2 vCPU, RAM 4–16 GiB, виртуальный диск 64–256 GiB","At least 2 vCPU, 4–16 GiB RAM, 64–256 GiB virtual disk required"),
  DataSlotInvalid=>("Неподтверждённая отдельная область данных","Invalid independent data slot"),
  SharingOrUnknownSamplesUnverified=>("Запрет общих папок, устройств, буфера или неизвестных файлов не подтверждён","Host shares/devices/clipboard/sample restrictions unverified"),
  NetworkModeUnverified=>("Нужен отключённый или отдельно разрешённый режим сети чистой установки","Offline or separately approved clean-setup network required"),

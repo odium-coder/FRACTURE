@@ -149,7 +149,7 @@ checksum = "28dea519a9695b9977216879a3ebfddf92f1c08c05d984f8996aecd6ecdc811d"
 
 [[package]]
 name = "fracture-setup"
-version = "0.6.5-preview.2"
+version = "0.6.6-preview"
 dependencies = [
  "ed25519-dalek",
  "serde",

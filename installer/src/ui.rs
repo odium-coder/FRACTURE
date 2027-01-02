@@ -2,7 +2,7 @@
 use crate::{
     core::{
         INSTALL_FOLDER, Lang, MIN_READABLE_DPI, PREVIOUS_KEYS, PRIOR_PAGE_SIZE, UI_HEIGHT, UI_WIDTH, VERSION,
-        completed_steps, fit_layout_dpi, prior_card_geometry, prior_page_count,
+        completed_steps, destination_field_geometry, fit_layout_dpi, prior_card_geometry, prior_page_count,
         prior_version_label, prior_view_index, scale_ui,
     },
     native::{self, InstallOptions, Old, Outcome, wide},
@@ -20,12 +20,12 @@ use windows_sys::Win32::{
     Graphics::{Dwm::DwmSetWindowAttribute, Gdi::*},
     System::LibraryLoader::GetModuleHandleW,
     UI::{
-        Controls::{DRAWITEMSTRUCT, ODS_DISABLED, ODS_FOCUS, ODS_SELECTED},
+        Controls::{DRAWITEMSTRUCT, EM_LIMITTEXT, EM_SETMARGINS, ODS_DISABLED, ODS_FOCUS, ODS_SELECTED},
         HiDpi::{
             AdjustWindowRectExForDpi, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow,
             SetProcessDpiAwarenessContext,
         },
-        Input::KeyboardAndMouse::EnableWindow,
+        Input::KeyboardAndMouse::{EnableWindow,GetFocus,SetFocus},
         WindowsAndMessaging::*,
     },
 };
@@ -53,6 +53,7 @@ const OLD4: usize = 22;
 const CLAMAV_HELP: usize = 28;
 const OLD_PREV: usize = 32;
 const OLD_NEXT: usize = 33;
+const DESTINATION_FIELD: usize = 34;
 fn old_slot(id: usize) -> Option<usize> {
     match id {
         OLD1 => Some(0),
@@ -92,6 +93,7 @@ struct Ui {
     hwnd: HWND,
     icon: HICON,
     buttons: Vec<(usize, HWND)>,
+    path_edit: HWND,
     title: HFONT,
     large: HFONT,
     body: HFONT,
@@ -104,6 +106,7 @@ struct Wizard {
     l: Lang,
     page: Page,
     target: PathBuf,
+    shown_path: Option<PathBuf>,
     old: Vec<Old>,
     old_rx: Option<mpsc::Receiver<Vec<Old>>>,
     remove: [bool; PREVIOUS_KEYS.len()],
@@ -519,6 +522,7 @@ fn create(l: Lang) {
                 0,
             ) as HICON,
             buttons: vec![],
+            path_edit: null_mut(),
             title: font(dpi, 31, 680),
             large: font(dpi, 22, 650),
             body: font(dpi, 16, 450),
@@ -543,6 +547,7 @@ fn create(l: Lang) {
             l,
             page: Page::Welcome,
             target: initial,
+            shown_path: None,
             old: Vec::new(),
             old_rx,
             remove: [false; PREVIOUS_KEYS.len()],
@@ -562,6 +567,16 @@ fn create(l: Lang) {
             outcome: None,
             error: String::new(),
         };
+        // A standard read-only edit exposes the actual path through keyboard,
+        // scrolling, native selection/copy and accessibility APIs. The wizard
+        // never reads user text back from this view or lets it change target.
+        a.ui.path_edit=CreateWindowExW(0,wide("EDIT").as_ptr(),wide("").as_ptr(),
+            WS_CHILD|WS_TABSTOP|WS_BORDER|WS_VSCROLL|(ES_MULTILINE|ES_AUTOVSCROLL|ES_READONLY) as u32,
+            0,0,0,0,hwnd,DESTINATION_FIELD as HMENU,module,null());
+        if !a.ui.path_edit.is_null(){
+            SendMessageW(a.ui.path_edit,WM_SETFONT,a.ui.body as usize,0);
+            SendMessageW(a.ui.path_edit,EM_LIMITTEXT,32767,0);
+        }
         for id in [
             RU,
             EN,
@@ -677,6 +692,7 @@ impl Wizard {
                 for (_, button) in &self.ui.buttons {
                     SendMessageW(*button, WM_SETFONT, self.ui.bold as usize, 1);
                 }
+                if !self.ui.path_edit.is_null(){SendMessageW(self.ui.path_edit,WM_SETFONT,self.ui.body as usize,1);}
                 for h in old {
                     if !h.is_null() {
                         DeleteObject(h);
@@ -860,8 +876,42 @@ impl Wizard {
                 }
             }
         }
+        self.layout_destination_field();
         unsafe {
             InvalidateRect(self.ui.hwnd, null(), 0);
+        }
+    }
+    fn destination_field_visible(&self)->bool{
+        !self.ui.path_edit.is_null() && self.shown_path.as_ref()==Some(&self.target) && matches!(self.page,Page::Location|Page::Review)
+    }
+    fn layout_destination_field(&mut self){
+        let edit=self.ui.path_edit;if edit.is_null(){return}
+        unsafe{
+            if matches!(self.page,Page::Location|Page::Review){
+                if !self.target.to_str().is_some_and(crate::core::valid_install_destination){
+                    // Invalid/unrepresentable default path stays sanitized in
+                    // the painter; it is not presented as a copyable valid
+                    // destination and the existing Next checks still apply.
+                    self.shown_path=None;ShowWindow(edit,SW_HIDE);EnableWindow(edit,0);return
+                }
+                // Preserve an active selection during asynchronous previous-
+                // release discovery or DPI changes unless the path changed.
+                if self.shown_path.as_ref()!=Some(&self.target){
+                    if SetWindowTextW(edit,wide(&self.target).as_ptr())==0{self.shown_path=None;ShowWindow(edit,SW_HIDE);EnableWindow(edit,0);return}
+                    self.shown_path=Some(self.target.clone());
+                }
+                let (x,y,w,h)=destination_field_geometry(self.page==Page::Review);
+                let margin=self.s(6).clamp(1,32767) as usize;
+                SendMessageW(edit,EM_SETMARGINS,(EC_LEFTMARGIN|EC_RIGHTMARGIN) as usize,(margin|(margin<<16)) as isize);
+                if MoveWindow(edit,self.s(x),self.s(y),self.s(w),self.s(h),1)==0{
+                    self.shown_path=None;ShowWindow(edit,SW_HIDE);EnableWindow(edit,0);return
+                }
+                EnableWindow(edit,1);ShowWindow(edit,SW_SHOW);
+            }else{
+                let focused=GetFocus()==edit;
+                ShowWindow(edit,SW_HIDE);EnableWindow(edit,0);
+                if focused{if let Some((_,next))=self.ui.buttons.iter().find(|(id,_)|*id==NEXT){SetFocus(*next);}}
+            }
         }
     }
     fn checked(&self, id: usize) -> bool {
@@ -1120,17 +1170,13 @@ impl Wizard {
                     WHITE,
                     DT_SINGLELINE,
                 );
-                self.label(
-                    dc,
-                    self.ui.body,
-                    &sanitized(&self.target.to_string_lossy()),
-                    262,
-                    239,
-                    733,
-                    300,
-                    WHITE,
-                    DT_WORDBREAK | DT_END_ELLIPSIS,
-                );
+                if !self.destination_field_visible(){self.label(
+                    dc,self.ui.body,&sanitized(&self.target.to_string_lossy()),
+                    262,239,733,300,WHITE,DT_WORDBREAK|DT_END_ELLIPSIS,
+                );}else{
+                    self.label(dc,self.ui.small,self.t("Путь можно выделить и скопировать (Ctrl+C).","Select the path to copy it (Ctrl+C)."),
+                        248,326,862,347,DIM,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);
+                }
                 self.label(dc,self.ui.small,&format!("{} {INSTALL_FOLDER}. {}",self.t("Выберите приватную папку через «Обзор». Будет создан каталог","Browse to a private folder. Setup creates directory"),self.t("Старая установка сохраняется. Обновления с подписью используют этот каталог.","Older installations are preserved. Signed updates use this folder.")),248,348,863,416,DIM,DT_WORDBREAK);
                 self.label(
                     dc,
@@ -1279,17 +1325,10 @@ impl Wizard {
                     DIM,
                     DT_SINGLELINE,
                 );
-                self.label(
-                    dc,
-                    self.ui.bold,
-                    &sanitized(&self.target.to_string_lossy()),
-                    265,
-                    230,
-                    850,
-                    281,
-                    WHITE,
-                    DT_WORDBREAK | DT_END_ELLIPSIS,
-                );
+                if !self.destination_field_visible(){self.label(
+                    dc,self.ui.bold,&sanitized(&self.target.to_string_lossy()),
+                    265,230,850,281,WHITE,DT_WORDBREAK|DT_END_ELLIPSIS,
+                );}
                 let y = if self.desktop {
                     self.t("Да", "Yes")
                 } else {
@@ -1815,6 +1854,9 @@ impl Wizard {
     }
     fn handle(&mut self, m: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
         match m {
+            WM_CTLCOLORSTATIC|WM_CTLCOLOREDIT if !self.ui.path_edit.is_null()&&l as HWND==self.ui.path_edit=>unsafe{
+                let dc=w as HDC;SetTextColor(dc,WHITE);SetBkColor(dc,BLACK);Some(GetStockObject(BLACK_BRUSH) as LRESULT)
+            },
             WM_ERASEBKGND => Some(1),
             WM_PAINT => {
                 unsafe {

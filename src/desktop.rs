@@ -19,6 +19,7 @@ pub const COMPANIONS: &[(&str,u64,&str)] = &[
  ("fracture-desktop-kit-0.2.iso",1_191_936,"453641e6c913f69e21d07a5f570d8eea7368449b0cbcfa4730e1c840bc0c43ff")];
 pub const MIN_RAM: u32=2048;
 pub const DEFAULT_RAM:u32=2304;
+pub const HOST_RAM_RESERVE_MIB:u64=2048+768;
 pub const MAX_RAM:u32=8192;
 pub const STEP:u32=256;
 pub const MAX_MSG: usize=256*1024;
@@ -31,7 +32,7 @@ pub enum Readiness { RuntimeUnavailable, MediaUnavailable, RamUnavailable, Ready
 pub struct Memory { pub total_mib:u64,pub available_mib:u64 }
 impl Memory {
  pub fn cap(self)->u32 { if self.total_mib==0 || self.available_mib>self.total_mib {return 0}
- let m=self.total_mib.min(self.available_mib).saturating_sub(2048+768).min(MAX_RAM as u64);
+ let m=self.total_mib.min(self.available_mib).saturating_sub(HOST_RAM_RESERVE_MIB).min(MAX_RAM as u64);
  (m as u32/STEP)*STEP }
  pub fn choices(self)->Vec<u32> { let c=self.cap();(MIN_RAM..=c).step_by(STEP as usize).collect() }
  pub fn permits(self,ram:u32)->bool { ram>=MIN_RAM&&ram<=self.cap()&&ram%STEP==0 }
@@ -77,7 +78,7 @@ impl RuntimeManifest {
 #[derive(Clone,Copy,Debug,Eq,PartialEq)]
 pub enum MouseButton{Left,Right,Middle}
 #[derive(Clone,Debug,PartialEq)]
-pub enum Command { Capabilities, Status, Memory, Frame, Key{code:&'static str,down:bool},Pointer{x:u16,y:u16},Button{button:MouseButton,down:bool},Wheel{up:bool},Power,Quit }
+pub enum Command { Capabilities, Status, Memory, Frame, Key{code:&'static str,down:bool},Pointer{x:u16,y:u16},Button{button:MouseButton,down:bool},PointerButton{x:u16,y:u16,button:MouseButton,down:bool},Wheel{up:bool},Power,Quit }
 const KEYS:&[&str]=&["a","b","c","d","e","f","g","h","i","j","k","l","m","n","o","p","q","r","s","t","u","v","w","x","y","z","0","1","2","3","4","5","6","7","8","9","ret","esc","spc","tab","backspace","delete","home","end","pgup","pgdn","left","right","up","down","shift","ctrl","alt","meta_l","minus","equal","bracket_left","bracket_right","semicolon","apostrophe","grave","backslash","comma","dot","slash","caps_lock","insert","f1","f2","f3","f4","f5","f6","f7","f8","f9","f10"];
 impl Command {
  pub fn value(&self,id:u64,frame:&Path)->io::Result<Value> {
@@ -93,7 +94,8 @@ impl Command {
     Self::Key{..}=>return Err(bad("unsupported guest key")),
     Self::Pointer{x,y}=>input(json!([{"type":"abs","data":{"axis":"x","value":(*x).min(32767)}},{"type":"abs","data":{"axis":"y","value":(*y).min(32767)}}])),
     Self::Wheel{up}=>{let name=if *up{"wheel-up"}else{"wheel-down"};input(json!([{"type":"btn","data":{"button":name,"down":true}},{"type":"btn","data":{"button":name,"down":false}}]))},
-    Self::Button{button,down}=>input(json!([{"type":"btn","data":{"button":match button {MouseButton::Left=>"left",MouseButton::Right=>"right",MouseButton::Middle=>"middle"},"down":down}}]))
+    Self::Button{button,down}=>input(json!([{"type":"btn","data":{"button":match button {MouseButton::Left=>"left",MouseButton::Right=>"right",MouseButton::Middle=>"middle"},"down":down}}])),
+    Self::PointerButton{x,y,button,down}=>input(json!([{"type":"abs","data":{"axis":"x","value":(*x).min(32767)}},{"type":"abs","data":{"axis":"y","value":(*y).min(32767)}},{"type":"btn","data":{"button":match button {MouseButton::Left=>"left",MouseButton::Right=>"right",MouseButton::Middle=>"middle"},"down":down}}]))
   })
  }
 }
@@ -102,7 +104,11 @@ pub fn line(r:&mut impl BufRead)->io::Result<Value> {let mut b=Vec::with_capacit
 pub enum Event { Power, Stopped, Resumed, ShuttingDown, GuestShutdown, HostStop, Reset }
 pub fn event(v:&Value)->Option<Event> {Some(match v.get("event")?.as_str()? {
  "POWERDOWN"=>Event::Power,"STOP"=>Event::Stopped,"RESUME"=>Event::Resumed,"RESET"=>Event::Reset,
- "SHUTDOWN"=>match v.get("data").and_then(|v|v.get("reason")).and_then(Value::as_str){Some("guest-shutdown")=>Event::GuestShutdown,Some("host-qmp-quit")=>Event::HostStop,_=>Event::ShuttingDown},
+  "SHUTDOWN"=>match v.get("data").map(|d|(d.get("reason").and_then(Value::as_str),d.get("guest").and_then(Value::as_bool))){
+  Some((Some("guest-shutdown"),Some(true)))=>Event::GuestShutdown,
+  Some((Some("host-qmp-quit"),g)) if g!=Some(true)=>Event::HostStop,
+  _=>Event::ShuttingDown
+ },
  _=>return None})}
 #[derive(Clone,Debug)]
 pub struct Frame {pub width:u32,pub height:u32,pub rgb:Vec<u8>}
@@ -154,7 +160,43 @@ pub fn desktop_args(runtime:&Path,media:&Path,companion:&Path,ram:u32)->io::Resu
  if !(MIN_RAM..=MAX_RAM).contains(&ram)||ram%STEP!=0{return Err(bad("RAM profile"))}
  if media.file_name().and_then(|s|s.to_str())!=Some(ISO)||!COMPANIONS.iter().any(|(name,_,_)|companion.file_name().and_then(|s|s.to_str())==Some(*name)){return Err(bad("fixed image names"))}
  let mut args=fixed_common(runtime,ram)?;
- args.extend(["-drive".into(),drive(media,2)?,"-drive".into(),drive(companion,3)?,"-boot".into(),"d".into(),"-no-reboot".into()]);Ok(args)
+ args.extend(["-drive".into(),drive(media,2)?,"-drive".into(),drive(companion,3)?,"-boot".into(),"d".into(),"-no-reboot".into()]);args.extend(crate::guest_ingress::drive_args());Ok(args)
+}
+/// Ordinary Desktop TCG now also starts paused, before any guest code,
+/// for the same exact actual closed-graph/RAM/no-NIC verification used by
+/// the WHPX path. The historical fixed BIOS QA builder remains separate.
+pub fn tcg_desktop_paused_args(runtime:&Path,media:&Path,companion:&Path,ram:u32)->io::Result<Vec<String>>{
+ let mut a=desktop_args(runtime,media,companion,ram)?;
+ if a.iter().any(|v|v=="-S"){return Err(bad("Unexpected baseline paused flag"))}
+ a.push("-S".into());Ok(a)
+}
+/// Explicit WHPX selection. Existing desktop_args remains the baseline
+/// TCG argument recipe; the native Desktop chooses one paused plan.
+#[derive(Clone,Copy,Debug,Eq,PartialEq)]
+pub enum DesktopAccel{Tcg,WhpxCandidate}
+impl DesktopAccel{pub fn label(self)->&'static str{match self{Self::Tcg=>"TCG",Self::WhpxCandidate=>"WHPX"}}}
+#[cfg(feature="debian-whpx-qa")]
+pub fn whpx_desktop_candidate_args(runtime:&Path,media:&Path,companion:&Path,ram:u32)->io::Result<Vec<String>>{
+ let mut a=desktop_args(runtime,media,companion,ram)?;
+ let accel=a.iter().position(|v|v=="-accel").ok_or_else(||bad("Missing baseline accelerator"))?+1;
+ let cpu=a.iter().position(|v|v=="-cpu").ok_or_else(||bad("Missing baseline CPU"))?+1;
+ if a.get(accel).map(String::as_str)!=Some("tcg,thread=multi")||a.get(cpu).map(String::as_str)!=Some("max")||a.iter().filter(|v|v.as_str()=="-accel").count()!=1{return Err(bad("Unexpected baseline desktop arguments"))}
+ a[accel]="whpx".into();a[cpu]="host".into();a.push("-S".into());Ok(a)
+}
+/// Observe only the exact closed desktop media roles. Linux real paused
+/// optical-QMP fixture independently confirmed these shapes. Strict mismatch
+/// fails closed on Windows; this is not a claim WHPX/Linux is verified.
+pub fn readonly_desktop_optical_roles(blocks:&Value,nodes:&Value,media:(&str,u64),companion:(&str,u64))->bool{
+ crate::desktop_optical_gate::closed_graph(blocks,nodes,crate::desktop_optical_gate::Graph{media,companion,inbound:None})
+}
+pub fn whpx_accelerator_active(v:&Value)->bool{
+ crate::desktop_optical_gate::accelerator_active(v,DesktopAccel::WhpxCandidate)
+}
+pub fn whpx_paused_desktop_gate(accels:&Value,status:&Value,memory:&Value,network:&Value,blocks:&Value,nodes:&Value,ram:u32,media:(&str,u64),companion:(&str,u64))->bool{
+ (MIN_RAM..=MAX_RAM).contains(&ram)&&ram%STEP==0&&whpx_accelerator_active(accels)&&
+ status.get("running").and_then(Value::as_bool)==Some(false)&&matches!(status.get("status").and_then(Value::as_str),Some("prelaunch"|"paused"))&&
+ memory.get("base-memory").and_then(Value::as_u64)==Some(u64::from(ram)*1048576)&&memory.get("plugged-memory").and_then(Value::as_u64)==Some(0)&&
+ network.as_array().is_some_and(|a|a.is_empty())&&readonly_desktop_optical_roles(blocks,nodes,media,companion)
 }
 fn fixed_common(runtime:&Path,ram:u32)->io::Result<Vec<String>> {
  fn text(p:PathBuf)->io::Result<String>{p.into_os_string().into_string().map_err(|_|bad("local path Unicode"))}
@@ -176,6 +218,7 @@ mod tests {
  #[test]fn ram_bounds(){assert_eq!(Memory{total_mib:16384,available_mib:12000}.cap(),8192);let m=Memory{total_mib:8192,available_mib:6000};assert_eq!(m.choices(),[2048,2304,2560,2816,3072]);assert!(!m.permits(4096));assert!(!m.permits(2049));assert_eq!(m.default(8192),Some(3072));assert_eq!(Memory{total_mib:4096,available_mib:4096}.default(2304),None);}
  #[test]fn settings(){for bad in [r#"{"schema":2,"ram_mib":2304}"#,r#"{"schema":1,"ram_mib":2148}"#,r#"{"schema":1,"ram_mib":8193}"#,r#"{"schema":1,"ram_mib":2304,"extra":true}"#]{assert!(RamPreference::parse(bad.as_bytes()).is_none())}assert_eq!(RamPreference::parse(br#"{"schema":1,"ram_mib":3072}"#).unwrap().ram_mib,3072)}
  #[test]fn paths(){for p in ["ucrt64/../qemu.exe","ucrt64/","usr/bin/qemu","ucrt64/bin/CON.txt","ucrt64/bin/a:b","ucrt64/bin/a..","ucrt64/bin/a b","ucrt64/bin/..","ucrt64\\bin\\x"]{assert!(!safe_relative(p),"{p}")}assert!(safe_relative(RUNTIME_EXE))}
+ #[test]fn pointer_button_contains_position_and_one_edge(){let val=Command::PointerButton{x:12000,y:23000,button:MouseButton::Left,down:true}.value(8,Path::new("frame")).unwrap();let e=val["arguments"]["events"].as_array().unwrap();assert_eq!(e.len(),3);assert_eq!(e[0]["data"]["value"],12000);assert_eq!(e[1]["data"]["value"],23000);assert_eq!(e[2]["data"]["button"],"left");assert_eq!(e[2]["data"]["down"],true);assert_eq!(val["execute"],"input-send-event");}
  #[test]fn commands(){assert!(Command::Key{code:"loadvm",down:true}.value(1,Path::new("a")).is_err());assert_eq!(Command::Status.value(9,Path::new("a")).unwrap()["execute"],"query-status");assert_eq!(Command::Memory.value(1,Path::new("a")).unwrap()["execute"],"query-memory-size-summary");assert_eq!(Command::Pointer{x:65535,y:0}.value(1,Path::new("a")).unwrap()["arguments"]["events"][0]["data"]["value"],32767);assert_eq!(Command::Power.value(7,Path::new("a")).unwrap()["execute"],"system_powerdown")}
  #[test]fn lines(){assert_eq!(line(&mut Cursor::new(b"{\"id\":1,\"return\":{}}\n")).unwrap()["id"],1);assert!(line(&mut Cursor::new(vec![b'a';MAX_MSG+4])).is_err());assert!(line(&mut Cursor::new(b"{}")).is_err())}
  #[test]fn frame_bounds(){assert_eq!(ppm(Cursor::new(b"P6\n1 1\n255\nabc")).unwrap().rgb,b"abc");for input in [b"P6\n9000 2\n255\nabc".as_slice(),b"P5\n1 1\n255\nabc",b"P6\n1 1\n255\nabcd",b"P6\n1 1\n255\nab",b"P6\n0 1\n255\n"]{assert!(ppm(Cursor::new(input)).is_err())}}
@@ -186,6 +229,12 @@ mod tests {
   assert!(RuntimeManifest::parse(&build(base.clone())).is_ok());
   for bad in [vec![RUNTIME_EXE,BIOS,VIDEO_BIOS],vec![RUNTIME_EXE,BIOS,"ucrt64/bin/lib.dll"],vec![RUNTIME_EXE,BIOS,VIDEO_BIOS,"ucrt64/bin/lib.dll","ucrt64/bin/LIB.dll"],vec![RUNTIME_EXE,BIOS,VIDEO_BIOS,"ucrt64/bin/../bad.dll"]] {assert!(RuntimeManifest::parse(&build(bad)).is_err());}
   if let Some(p)=RUNTIME{assert_eq!(format!("{:x}",Sha256::digest(p.as_bytes())),"c216e03f2bd20edd51afc631101f09e7f053a3dba855d69f9a7e692ac474e170");let m=RuntimeManifest::parse(p).unwrap();assert_eq!(m.files.len(),361);assert_eq!(m.files.iter().map(|f|f.size).sum::<u64>(),540450871);}
+ }
+ #[test]fn guest_shutdown_requires_actual_literal_guest_witness(){
+  use serde_json::json;
+  assert_eq!(event(&json!({"event":"SHUTDOWN","data":{"reason":"guest-shutdown","guest":true}})),Some(Event::GuestShutdown));
+  for data in [json!({"reason":"guest-shutdown"}),json!({"reason":"guest-shutdown","guest":false}),json!({"reason":"guest-shutdown","guest":"true"}),json!({"reason":"host-qmp-quit","guest":true}),json!({"guest":true})]{assert_eq!(event(&json!({"event":"SHUTDOWN","data":data})),Some(Event::ShuttingDown))}
+  assert_eq!(event(&json!({"event":"SHUTDOWN","data":{"reason":"host-qmp-quit","guest":false}})),Some(Event::HostStop));
  }
  #[test]fn events_do_not_expose_guest_payloads(){assert_eq!(event(&json!({"event":"SHUTDOWN","data":{"reason":"host-qmp-quit","unknown":"anything"}})),Some(Event::HostStop));assert_eq!(event(&json!({"event":"UNKNOWN","data":{"reason":"guest-shutdown"}})),None);let v=Command::Wheel{up:true}.value(3,Path::new("x")).unwrap();assert_eq!(v["arguments"]["events"][0]["data"]["button"],"wheel-up");assert_eq!(v["arguments"]["events"][1]["data"]["down"],false)}
  #[test]fn memory_changed(){let a=Memory{total_mib:10000,available_mib:8000};let b=Memory{total_mib:10000,available_mib:6000};assert!(a.permits(4096));assert!(!b.permits(4096));}
@@ -199,6 +248,58 @@ mod tests {
  assert!(desktop_args(root,Path::new("other.iso"),companion,2304).is_err());
  assert!(desktop_args(root,media,Path::new("arbitrary.iso"),2304).is_err());
  assert!(desktop_args(root,media,companion,2000).is_err());
+ }
+ #[test]fn ordinary_tcg_desktop_starts_paused_without_other_changes(){
+  let root=Path::new("trusted");let media=Path::new(ISO);let kit=Path::new(COMPANIONS[0].0);
+  let base=desktop_args(root,media,kit,2304).unwrap();
+  let paused=tcg_desktop_paused_args(root,media,kit,2304).unwrap();
+  assert_eq!(&paused[..base.len()],&base);
+  assert_eq!(paused.iter().filter(|v|v.as_str()=="-S").count(),1);
+  assert_eq!(paused.last().unwrap(),"-S");
+ }
+ #[test]fn whpx_candidate_changes_only_accelerator_cpu_and_paused_start(){
+  // Structural design proof only; Debian WHPX has not booted on Windows.
+  let baseline=desktop_args(Path::new("trusted"),Path::new(ISO),Path::new(COMPANIONS[0].0),2304).unwrap();
+  let mut proposed=baseline.clone();
+  let accel=proposed.iter().position(|v|v=="-accel").unwrap()+1;let cpu=proposed.iter().position(|v|v=="-cpu").unwrap()+1;
+  assert_eq!(baseline[accel],"tcg,thread=multi");assert_eq!(baseline[cpu],"max");
+  proposed[accel]="whpx".into();proposed[cpu]="host".into();proposed.push("-S".into());
+  assert_eq!(proposed.iter().filter(|a|a.as_str()=="-accel").count(),1);
+  assert!(proposed.windows(2).any(|v|v==["-nic","none"]));assert!(!proposed.iter().any(|v|v.contains("hostfwd")||v.contains("guestfwd")||v=="-virtfs"||v=="-netdev"));
+  // Every media, device, runtime path and other flag is strictly identical.
+  for (n,v) in baseline.iter().enumerate(){if n!=accel&&n!=cpu{assert_eq!(v,&proposed[n])}}
+  assert_eq!(proposed.last().unwrap(),"-S");
+ }
+ // Private native-evidence fixture is not distributed in the public preview.
+ #[cfg(any())]
+ #[test]fn actual_paused_linux_shape_accepts_only_expected_readonly_roles(){
+  let shape:Value=serde_json::from_str(include_str!("../whpx-qa/debian-whpx-paused-linux-optical-shape.json")).unwrap();
+  let blocks=&shape["query_block"];let nodes=&shape["named_nodes"];let b=blocks.as_array().unwrap();
+  let a=(b[0]["inserted"]["file"].as_str().unwrap(),65536);let c=(b[1]["inserted"]["file"].as_str().unwrap(),32768);
+  assert!(readonly_desktop_optical_roles(blocks,nodes,a,c));
+  // Only the optical observations were real under paused Linux TCG;
+  // this synthetic WHPX accelerator and RAM fixture checks the policy.
+  let accel=json!({"enabled":"whpx","present":["whpx","tcg"]});let status=json!({"running":false,"status":"prelaunch"});let ram=json!({"base-memory":2304u64*1048576,"plugged-memory":0});let no_nic=json!([]);
+  let gate=|acc:&Value,st:&Value,m:&Value,nic:&Value,bl:&Value,no:&Value|whpx_paused_desktop_gate(acc,st,m,nic,bl,no,2304,a,c);
+  assert!(gate(&accel,&status,&ram,&no_nic,blocks,nodes));
+  assert!(!gate(&json!({"enabled":"tcg","present":["whpx","tcg"]}),&status,&ram,&no_nic,blocks,nodes));
+  assert!(!gate(&json!({"enabled":"whpx","present":["tcg"]}),&status,&ram,&no_nic,blocks,nodes));
+  assert!(!gate(&accel,&json!({"running":true,"status":"running"}),&ram,&no_nic,blocks,nodes));
+  assert!(!gate(&accel,&status,&json!({"base-memory":2304u64*1048576,"plugged-memory":1}),&no_nic,blocks,nodes));
+  assert!(!gate(&accel,&status,&ram,&json!([{"name":"nic"}]),blocks,nodes));
+  let mut bl=blocks.clone();bl[0]["inserted"]["ro"]=false.into();assert!(!gate(&accel,&status,&ram,&no_nic,&bl,nodes));
+  let mut bl=blocks.clone();bl[2]["inserted"]=json!({});assert!(!gate(&accel,&status,&ram,&no_nic,&bl,nodes));
+  let mut no=nodes.clone();no[0]["file"]="different.iso".into();assert!(!gate(&accel,&status,&ram,&no_nic,blocks,&no));
+  let mut no=nodes.clone();let extra=no[0].clone();no.as_array_mut().unwrap().push(extra);assert!(!gate(&accel,&status,&ram,&no_nic,blocks,&no));
+ }
+ #[cfg(feature="debian-whpx-qa")]
+ #[test]fn actual_candidate_builder_preserves_all_roles(){
+  let baseline=desktop_args(Path::new("trusted"),Path::new(ISO),Path::new(COMPANIONS[0].0),2304).unwrap();
+  let args=whpx_desktop_candidate_args(Path::new("trusted"),Path::new(ISO),Path::new(COMPANIONS[0].0),2304).unwrap();
+  let accel=baseline.iter().position(|v|v=="-accel").unwrap()+1;let cpu=baseline.iter().position(|v|v=="-cpu").unwrap()+1;
+  assert_eq!(args[accel],"whpx");assert_eq!(args[cpu],"host");assert_eq!(args.last().unwrap(),"-S");
+  for (i,arg) in baseline.iter().enumerate(){if i!=accel&&i!=cpu{assert_eq!(&args[i],arg)}}
+  assert_eq!(args.len(),baseline.len()+1);
  }
  #[cfg(feature="desktop-qa")]
  #[test]fn only_fixed_qa_name(){let a=fixed_qa_args(Path::new("trusted"),Path::new(QA_IMAGE),2304).unwrap();assert!(a.iter().any(|v|v.contains("if=floppy,index=0,format=raw,readonly=on")));assert!(fixed_qa_args(Path::new("trusted"),Path::new("other.img"),2304).is_err());}

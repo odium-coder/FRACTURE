@@ -729,13 +729,28 @@ pub fn scan_av(
 /// Native Explorer multi-selection. The entire selection is rejected if
 /// malformed or over the eight-file cap; never silently truncate.
 pub fn choose_files(owner: HWND, l: Lang) -> io::Result<Option<Vec<PathBuf>>> {
+    choose_multiple(owner,l,MultiPick::Static)
+}
+pub fn choose_ingress_text_files(owner:HWND,l:Lang)->io::Result<Option<Vec<PathBuf>>>{
+    choose_multiple(owner,l,MultiPick::Text)
+}
+pub fn choose_ingress_data_files(owner:HWND,l:Lang)->io::Result<Option<Vec<PathBuf>>>{
+    choose_multiple(owner,l,MultiPick::Data)
+}
+enum MultiPick{Static,Text,Data}
+fn choose_multiple(owner:HWND,l:Lang,mode:MultiPick)->io::Result<Option<Vec<PathBuf>>>{
     use windows_sys::Win32::UI::Controls::Dialogs::*;
     let mut buffer = vec![0u16; paths::PICKER_BUFFER_UNITS];
-    let filter = wide("All files\0*.*\0\0");
-    let title = wide(l.t(
-        "Выбрать от 1 до 8 файлов для статической проверки",
-        "Select 1–8 files for static inspection",
-    ));
+    let filter=wide(match mode{
+      MultiPick::Text=>"UTF-8 text files (*.txt)\0*.txt\0\0",
+      MultiPick::Data=>"Known benign data (*.txt;*.dat;*.bin;*.png;*.jpg;*.jpeg;*.pdf;*.csv;*.wav;*.mp3;*.mp4;*.zip)\0*.txt;*.dat;*.bin;*.png;*.jpg;*.jpeg;*.pdf;*.csv;*.wav;*.mp3;*.mp4;*.zip\0\0",
+      MultiPick::Static=>"All files\0*.*\0\0"
+    });
+    let title=wide(match mode{
+      MultiPick::Text=>l.t("Выбрать 1–8 заведомо безопасных UTF-8 .txt","Select 1–8 known-benign UTF-8 .txt"),
+      MultiPick::Data=>l.t("Выбрать 1–8 безопасных файлов данных · всего до 1 GiB","Select 1–8 known-benign data files · up to 1 GiB total"),
+      MultiPick::Static=>l.t("Выбрать от 1 до 8 файлов для статической проверки","Select 1–8 files for static inspection")
+    });
     let mut spec: OPENFILENAMEW = unsafe { std::mem::zeroed() };
     spec.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
     spec.hwndOwner = owner;
@@ -825,4 +840,52 @@ pub fn create_report(path: &Path) -> io::Result<fs::File> {
         return Err(io::Error::other("Report must be a regular .txt file"));
     }
     paths::create_local_file(path)
+}
+
+
+// Persistent defaults live separately from the installed executable and from
+// the Hyper-V protected guest volumes. Only this exact small file is changed.
+fn guest_defaults_root(create:bool)->io::Result<PathBuf>{
+    let base=known(&FOLDERID_LocalAppData)?;
+    let _base=paths::guard_directory(&base)?;
+    let mut root=base.clone();
+    let mut guards=Vec::new();
+    for name in ["FRACTURE","Systems"]{
+        root.push(name);
+        if create{match fs::create_dir(&root){Ok(())=>(),Err(e) if e.kind()==io::ErrorKind::AlreadyExists=>(),Err(e)=>return Err(e)}}
+        guards.push(paths::guard_directory(&root)?);
+    }
+    Ok(root)
+}
+pub(crate) fn read_guest_resources()->io::Result<odium_fileguard::windows_guest_resources::Resources>{
+ use odium_fileguard::windows_guest_resources as r;
+ let root=match guest_defaults_root(false){Ok(x)=>x,Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(r::Resources::default()),Err(e)=>return Err(e)};
+ let file=match paths::open_guest_resources_file(&root.join(r::SETTINGS_FILENAME),false){Ok(x)=>x,Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(r::Resources::default()),Err(e)=>return Err(e)};
+ let mut buf=Vec::new();file.take(128).read_to_end(&mut buf)?;
+ r::decode(&buf).ok_or_else(||io::Error::other("Unrecognized saved guest resource settings"))
+}
+/// Read-only presentation during another workspace job. Unlike the full
+/// resource settings path, no write-capable handle is requested and no folder
+/// is created. This snapshot never authorizes a VM or saved profile mutation.
+pub(crate) fn preview_guest_resources()->io::Result<odium_fileguard::windows_guest_resources::Resources>{
+ use odium_fileguard::windows_guest_resources as r;
+ let root=match guest_defaults_root(false){Ok(x)=>x,Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(r::Resources::default()),Err(e)=>return Err(e)};
+ let file=match paths::open_local_file(&root.join(r::SETTINGS_FILENAME)){Ok(x)=>x,Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(r::Resources::default()),Err(e)=>return Err(e)};
+ let mut buf=Vec::new();file.take(128).read_to_end(&mut buf)?;
+ r::decode(&buf).ok_or_else(||io::Error::other("Unrecognized preview resource settings"))
+}
+pub(crate) fn save_guest_resources(p:odium_fileguard::windows_guest_resources::Resources)->io::Result<()>{
+ use odium_fileguard::windows_guest_resources as r;
+ let text=r::encode(p).ok_or_else(||io::Error::other("Invalid guest resource settings"))?;
+ let root=guest_defaults_root(true)?;let _guard=paths::guard_directory(&root)?;
+ let path=root.join(r::SETTINGS_FILENAME);
+ let mut file=match paths::open_guest_resources_file(&path,false){
+  Ok(mut f)=>{let mut old=Vec::new();(&mut f).take(128).read_to_end(&mut old)?;
+   if r::decode(&old).is_none(){return Err(io::Error::other("Unrecognized existing guest resource settings"))}
+   f.seek(SeekFrom::Start(0))?;f
+  },
+  Err(e) if e.kind()==io::ErrorKind::NotFound=>paths::open_guest_resources_file(&path,true)?,
+  Err(e)=>return Err(e)
+ };
+ file.write_all(&text)?;file.set_len(text.len() as u64)?;file.sync_all()
 }

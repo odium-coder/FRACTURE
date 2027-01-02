@@ -1,0 +1,51 @@
+{
+  "verified": true,
+  "scope": "previously fetched official public data cryptographically verified; no .deb install/execution, no guest network",
+  "official_host": "deb.debian.org",
+  "archive_primary_fingerprint": "04B54C3CDCA79751B16BC6B5225629DF75B188BD",
+  "stable_primary_fingerprint": "41587F7DB8C774BCCF131416762F67A0B2C39DE4",
+  "sqv_two_signatures_verified": true,
+  "signed_release": {
+    "bytes": 140420,
+    "sha256": "bfacad4ca61899ce20d4a0d439f29339f66541561b67506364efb88e27dee870",
+    "authenticated_release_sha256": "85db0e6a65df5e63f8fc362ea469eac0f123df5b639a7eefdd08435cac082e83"
+  },
+  "release_metadata": {
+    "origin": "Debian",
+    "suite": "stable",
+    "codename": "trixie",
+    "release_date": "2026-11-21T09:15:44+00:00",
+    "valid_until": "not declared; verified date window plus exact immutable package pin"
+  },
+  "signed_index": {
+    "bytes": 9679304,
+    "sha256": "be3d7d96a040eda0505c1808cccc67f183bbc05dff0842c50f88e6c396557412",
+    "signed_uncompressed_bytes": 56634892,
+    "signed_uncompressed_sha256": "2efd6103f013081f8118f4c9f228739bc97bff2e4e1de496f80458c7e72a24ac"
+  },
+  "streaming_uncompressed_verification": {
+    "uncompressed_bytes": 56634892,
+    "uncompressed_sha256": "2efd6103f013081f8118f4c9f228739bc97bff2e4e1de496f80458c7e72a24ac",
+    "paragraphs": 68829,
+    "max_physical_line_bytes": 75649,
+    "physical_lines_over_64KiB": 1,
+    "max_retained_line_prefix_bytes": 4096,
+    "physical_line_limit": 4194304,
+    "xz_memory_limit": 134217728
+  },
+  "package_record": {
+    "Package": "hello",
+    "Version": "2.10-5",
+    "Architecture": "amd64",
+    "Depends": "libc6 (>= 2.38)",
+    "Filename": "pool/main/h/hello/hello_2.10-5_amd64.deb",
+    "Size": "53228",
+    "SHA256": "4536aabbb75ec21ffe161099ee4b97274945770bdb0682e25ec322421211ca5e"
+  },
+  "exact_package": {
+    "bytes": 53228,
+    "sha256": "4536aabbb75ec21ffe161099ee4b97274945770bdb0682e25ec322421211ca5e"
+  },
+  "static_control_metadata_verified": true,
+  "host_tls_transport_observation": "separately supplied by parent; this verifier has no networking"
+}

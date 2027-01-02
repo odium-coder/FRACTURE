@@ -30,7 +30,7 @@ fn never_actions(a:&GuestAssessment){assert!(!a.may_enable_host_features&&!a.may
 #[test]fn every_host_probe_unconfirmed_closes(){for e in [Unknown,Refuted,AccessDenied]{for index in 0..9{let mut f=Fixture::new(true);match index{0=>f.h.os_x64=e,1=>f.h.supported_cpu=e,2=>f.h.slat=e,3=>f.h.hardware_virtualization=e,4=>f.h.hyper_v_feature=e,5=>f.h.hypervisor_running=e,6=>f.h.vmms_running=e,7=>f.h.native_management_access=e,8=>f.h.independent_data_root=e,_=>unreachable!()};let a=f.check();assert!(!a.may_request_clean_install,"probe {index} {e:?}");never_actions(&a);}}}
 #[test]fn unsupported_edition_blocks(){for e in [HostEdition::Unknown,HostEdition::Other]{let mut f=Fixture::new(true);f.h.edition=e;assert!(f.check().host_blockers.contains(&UnsupportedOrUnknownHost));}}
 #[test]fn reserve_ram_boundaries(){let mut f=Fixture::new(true);f.h.available_ram_mib=Some(6144);assert!(f.check().may_request_clean_install);f.h.available_ram_mib=Some(6143);assert!(f.check().host_blockers.contains(&InsufficientHostRam));f.h.available_ram_mib=None;assert!(!f.check().may_request_clean_install);}
-#[test]fn reserve_disk_boundaries(){let mut f=Fixture::new(true);f.h.available_system_data_bytes=Some(72*GIB);assert!(f.check().may_request_clean_install);f.h.available_system_data_bytes=Some(72*GIB-1);assert!(f.check().host_blockers.contains(&InsufficientStorage));f.h.available_system_data_bytes=None;assert!(!f.check().may_request_clean_install);}
+#[test]fn reserve_disk_boundaries(){let mut f=Fixture::new(true);f.h.available_system_data_bytes=Some(50*GIB);assert!(f.check().may_request_clean_install);f.h.available_system_data_bytes=Some(50*GIB-1);assert!(f.check().host_blockers.contains(&InsufficientStorage));f.h.available_system_data_bytes=None;assert!(!f.check().may_request_clean_install);}
 #[test]fn download_disk_not_guest_allocation(){let mut f=Fixture::new(false);f.h.available_system_data_bytes=Some(8*GIB);assert!(f.check().may_stage_official_media);f.h.available_system_data_bytes=Some(8*GIB-1);assert!(!f.check().may_stage_official_media);}
 #[test]fn guest_resource_and_overflow_guards(){for (v,r,d) in [(1,4096,64*GIB),(2,4095,64*GIB),(2,4096,64*GIB-1),(33,4096,64*GIB),(2,u64::MAX,64*GIB),(2,4096,u64::MAX)]{let mut f=Fixture::new(true);f.p.vcpus=v;f.p.ram_mib=r;f.p.disk_bytes=d;f.bind_plan();assert!(f.check().clean_install_blockers.contains(&GuestCpuRamDiskInvalid));assert!(!f.check().may_request_clean_install);}}
 #[test]fn host_cpu_boundaries(){let mut f=Fixture::new(true);f.h.logical_processor_count=Some(2);assert!(f.check().may_request_clean_install);f.h.logical_processor_count=Some(1);assert!(f.check().host_blockers.contains(&InsufficientHostCpu));f.h.logical_processor_count=None;assert!(!f.check().may_request_clean_install);}
@@ -64,3 +64,24 @@ fn intent(f:&Fixture)->Option<download_intent::DataOnlyDownloadIntent>{download_
 #[test]fn typed_download_handoff_bound_to_expiring_selection(){let mut f=Fixture::new(false);f.m.selection.expires_unix=Some(NOW+500);let i=intent(&f).unwrap();assert_eq!(i.reference.key,MediaKey::Retail26H2RuX64);assert_eq!(i.exact_bytes,6*GIB);assert_eq!(i.data_slot,f.p.data_slot);assert_eq!(i.expires_unix,NOW+500);assert_eq!(i.reference.landing_page,MS_ISO_LANDING);}
 #[test]fn no_handoff_after_consent_scope_change_or_cancel(){let mut f=Fixture::new(false);f.c.acquire.as_mut().unwrap().data_slot="other".into();assert!(intent(&f).is_none());f=Fixture::new(false);f.c.acquire=None;assert!(intent(&f).is_none());}
 #[test]fn no_handoff_when_local_media_exists_or_license_missing(){let f=Fixture::new(true);assert!(intent(&f).is_none());let mut f=Fixture::new(false);f.l=LicenseEvidence::Unknown;assert!(intent(&f).is_none());}
+#[test]fn windows10_catalog_defaults_and_exact_keys(){
+ let expected=[(MediaKey::RetailWin10RuX64,"ru-RU","2a7c440c984eb018f513901e8ed96405213d237938c410c5089c0fac7ba01898"),(MediaKey::RetailWin10EnUsX64,"en-US","a6f470ca6d331eb353b815c043e327a347f594f37ff525f17764738fe812852e"),(MediaKey::RetailWin10EnInternationalX64,"en-International","edc53c5c5fe6926dea23fc3e884fbcf78cc2b9e76364be968f806fc6d42b59d2")];
+ for (i,(k,language,sha)) in expected.into_iter().enumerate(){let r=reviewed_reference(k).unwrap();assert_eq!((r.key,r.language,r.sha256,r.release,r.architecture,r.landing_page),(k,language,sha,"22H2","x64",MS_WIN10_ISO_LANDING));assert_eq!(crate::windows_iso_preflight::LANGUAGES[i],k);assert_eq!(MediaKey::from_backend_token(k.backend_token().unwrap()),Some(k));}
+ let all=crate::windows_iso_preflight::LANGUAGES;let pins:std::collections::BTreeSet<_>=all.iter().map(|k|reviewed_reference(*k).unwrap().sha256).collect();assert_eq!(pins.len(),6);assert!(all[3..].iter().all(|k|!k.is_win10()));
+ for k in [MediaKey::NotChosen,MediaKey::OtherOfficialMediaNeedsReview,MediaKey::EnterpriseEvaluationNeedsReview]{assert!(k.backend_token().is_none());}
+ assert!(MediaKey::from_backend_token("WIN10-ru-RU").is_none());assert!(MediaKey::from_backend_token("win10-custom").is_none());
+}
+#[test]fn windows10_separate_license_and_version_bound_consent(){
+ let key=MediaKey::RetailWin10RuX64;let h=reviewed_reference(key).unwrap().sha256.to_string();
+ for local in [false,true]{
+  let mut f=Fixture::new(local);let old_license=f.l.clone();f.m.key=key;f.m.selection.selected_key=key;f.m.selection.reviewed_sha256=h.clone();if let Some(m)=f.m.local_iso.as_mut(){m.selected_key=key;m.sha256=h.clone();}
+  // Prior Win11 entitlement and consent neither imply Win10 entitlement nor approval.
+  assert!(!f.check().may_stage_official_media&&!f.check().may_request_clean_install);assert!(f.check().media_blockers.contains(&LicenseUnavailable));
+  f.l=LicenseEvidence::SeparateWin10ProGuestEntitlement{reviewed:Confirmed,user_confirmed:Confirmed,valid_until_unix:None};
+  assert!(!f.check().may_stage_official_media&&!f.check().may_request_clean_install);
+  let a=f.c.acquire.as_mut().unwrap();a.key=key;a.sha256=h.clone();let c=f.c.request_clean_install.as_mut().unwrap();c.key=key;c.sha256=h.clone();
+  let v=f.check();assert_eq!(v.official_landing_page,MS_WIN10_ISO_LANDING);assert_eq!(v.may_stage_official_media,!local);assert_eq!(v.may_request_clean_install,local);never_actions(&v);
+  f.l=old_license;assert!(!f.check().may_stage_official_media&&!f.check().may_request_clean_install);
+ }
+ let mut old=Fixture::new(true);old.l=LicenseEvidence::SeparateWin10ProGuestEntitlement{reviewed:Confirmed,user_confirmed:Confirmed,valid_until_unix:None};assert!(old.check().media_blockers.contains(&LicenseUnavailable));assert!(!old.check().may_request_clean_install);
+}

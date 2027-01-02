@@ -10,7 +10,7 @@ use std::{
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const INSTALL_FOLDER: &str = crate::signed_update::STABLE_LEAF;
 pub const DISPLAY_NAME: &str = "FRACTURE Desktop";
-pub const MANAGED_INITIAL_VERSION: &str = "0.6.5.2";
+pub const MANAGED_INITIAL_VERSION: &str = "0.6.6.0";
 pub const SHORTCUT: &str = "FRACTURE Desktop.lnk";
 pub const RECOVERY_LOG: &str = "FRACTURE-managed-v1-recovery.log";
 pub const THIS_KEY: &str = crate::signed_update::STABLE_KEY;
@@ -379,6 +379,12 @@ pub fn eligible_previous_cleanup_destination(s: &str, key: &str) -> bool {
 /// transaction, but may never be used to confirm starting one.
 pub const UI_WIDTH: i32 = 920;
 pub const UI_HEIGHT: i32 = 620;
+/// Exact native read-only destination field bounds, shared by layout and
+/// geometry tests. It is a review surface, not an editable install parameter.
+pub const fn destination_field_geometry(review:bool)->(i32,i32,i32,i32){
+    if review {(265,230,585,52)}else{(262,239,471,60)}
+}
+
 pub const MIN_READABLE_DPI: u32 = 64;
 pub fn scale_ui(dpi: u32, v: i32) -> i32 {
     (dpi as i32 * v + 48) / 96
@@ -1019,7 +1025,7 @@ mod tests {
     fn initial_marker_exact_and_only_lowercase_hash() {
         let h="a".repeat(64);
         let raw=managed_marker(&h,73).unwrap();
-        assert_eq!(String::from_utf8(raw.clone()).unwrap(), format!(r#"{{"schema":1,"product":"FRACTURE-managed-v1","initial_version":"0.6.5.2","initial_sha256":"{h}","initial_size":73}}"#));
+        assert_eq!(String::from_utf8(raw.clone()).unwrap(), format!(r#"{{"schema":1,"product":"FRACTURE-managed-v1","initial_version":"0.6.6.0","initial_sha256":"{h}","initial_size":73}}"#));
         assert!(managed_marker(&h.to_uppercase(),73).is_err());
         assert!(managed_marker(&h,0).is_err());
         assert!(managed_marker(&h,MAX_BLOB+1).is_err());
@@ -1066,7 +1072,7 @@ mod tests {
     }
     #[test]
     fn release_identities_are_disjoint() {
-        assert_eq!(VERSION, "0.6.5-preview.2");
+        assert_eq!(VERSION, "0.6.6-preview");
         assert_eq!(DISPLAY_NAME, "FRACTURE Desktop");
         assert_eq!(INSTALL_FOLDER, "FRACTURE-managed-v1");
         assert_eq!(SHORTCUT, "FRACTURE Desktop.lnk");
@@ -1688,4 +1694,19 @@ mod tests {
         tx.restore().unwrap();
         assert_eq!(fs::read(p.join("LICENSE")).unwrap(), b"text");
     }
+}
+
+#[cfg(test)]mod destination_field_tests{
+ use super::*;
+ #[test]fn path_field_fits_location_and_review_at_common_dpi(){
+  for dpi in [64,96,120,144,192,240] {for review in [false,true]{
+   let scale=|v|scale_ui(dpi,v);let(x,y,w,h)=destination_field_geometry(review);
+   let field=(scale(x),scale(y),scale(x+w),scale(y+h));
+   assert!(field.0>=scale(244)&&field.2<=scale(871));
+   assert!(field.1>=scale(190)&&field.3<=scale(if review{290}else{322}));
+   assert!(field.2-field.0>=scale(470)&&field.3-field.1>=scale(51));
+   if !review{assert!(field.2<scale(750),"Browse button does not overlap field");}
+   assert!(field.3<scale(548),"path field cannot cover navigation");
+  }}
+ }
 }

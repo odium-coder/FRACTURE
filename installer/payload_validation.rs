@@ -33,9 +33,9 @@ pub fn expected_application(b: &[u8]) -> bool {
                 // A second fixed version record is ambiguous; require exactly one.
                 if found.is_some() { return Some(false); }
                 found = Some(u32_at(data,candidate + 8)? == 0x00000006
-                    && u32_at(data,candidate + 12)? == 0x00050002
+                    && u32_at(data,candidate + 12)? == 0x00060000
                     && u32_at(data,candidate + 16)? == 0x00000006
-                    && u32_at(data,candidate + 20)? == 0x00050002
+                    && u32_at(data,candidate + 20)? == 0x00060000
                     && u32_at(data,candidate + 36)? == 1);
             }
         }
@@ -59,7 +59,7 @@ mod tests {
         b[264..272].copy_from_slice(b".rsrc\0\0\0");
         b[280..284].copy_from_slice(&512u32.to_le_bytes());
         b[284..288].copy_from_slice(&512u32.to_le_bytes());
-        for (o,n) in [(0,0xfeef04bdu32),(4,0x10000),(8,6),(12,0x00050002),(16,6),(20,0x00050002),(36,1)] {
+        for (o,n) in [(0,0xfeef04bdu32),(4,0x10000),(8,6),(12,0x00060000),(16,6),(20,0x00060000),(36,1)] {
             b[600+o..604+o].copy_from_slice(&n.to_le_bytes());
         }
         b
@@ -68,13 +68,13 @@ mod tests {
         let mut x = fixture();
         assert!(expected_application(&x));
         // Immediately prior preview, and internally inconsistent versions, are rejected.
-        x[612..616].copy_from_slice(&0x00050001u32.to_le_bytes());
+        x[612..616].copy_from_slice(&0x00050003u32.to_le_bytes());
         assert!(!expected_application(&x));
-        x[620..624].copy_from_slice(&0x00050001u32.to_le_bytes());
+        x[620..624].copy_from_slice(&0x00050003u32.to_le_bytes());
         assert!(!expected_application(&x));
         x[612..616].copy_from_slice(&0x00040003u32.to_le_bytes());
         assert!(!expected_application(&x));
-        x[612..616].copy_from_slice(&0x00050002u32.to_le_bytes());
+        x[612..616].copy_from_slice(&0x00060000u32.to_le_bytes());
         assert!(!expected_application(&x));
     }
     #[test] fn truncation_and_architecture_fail() {

@@ -9,14 +9,18 @@ pub fn frame_changed(old_width:u32,old_height:u32,old:&[u32],new_width:u32,new_h
 }
 #[derive(Clone,Copy,Debug,Eq,PartialEq)]
 pub struct Stamp{
- pub width:i32,pub height:i32,pub frame_revision:u64,pub state:u8,pub log_revision:u64,
+ pub width:i32,pub height:i32,pub frame_revision:u64,pub state:u8,pub log_revision:u64,pub status_revision:u64,
  pub ui_flags:u8,pub selected:i32,
 }
 impl Stamp {
  pub fn build(width:i32,height:i32,frame_revision:u64,state:u8,log_revision:u64,hud:bool,logs:bool,full:bool,selected:i32)->Self{
   let logs=hud&&logs;
-  Self{width,height,frame_revision,state,log_revision:if logs{log_revision}else{0},ui_flags:(hud as u8)|((logs as u8)<<1)|((full as u8)<<2),selected:if hud{selected}else{-1}}
+  Self{width,height,frame_revision,state,log_revision:if logs{log_revision}else{0},status_revision:0,ui_flags:(hud as u8)|((logs as u8)<<1)|((full as u8)<<2),selected:if hud{selected}else{-1}}
  }
+ /// Progress, elapsed time, ingress and other visibly rendered status must
+ /// repaint even when the log panel is closed. Hidden log-only changes still
+ /// do not invalidate the guest viewport.
+ pub fn with_visible_status(mut self,revision:u64)->Self{self.status_revision=revision;self}
 }
 #[derive(Default)]
 pub struct Gate{presented:Option<Stamp>,pending:Option<Stamp>,retry_at:Option<Instant>}
@@ -44,6 +48,12 @@ mod tests {
   let t=Instant::now();let mut g=Gate::default();let a=s(3,2,4,false,false,1000,650);g.presented(a);
   for b in [s(3,3,4,false,false,1000,650),s(3,2,4,true,false,1000,650),s(3,2,4,true,true,1000,650)]{assert!(g.request(b,t));g.presented(b);}
   assert!(g.request(s(3,2,5,true,true,1000,650),t));
+ }
+ #[test]fn progress_ticks_repaint_without_visible_log(){
+  let now=Instant::now();let mut g=Gate::default();let a=s(0,1,10,false,false,1000,650).with_visible_status(10);g.presented(a);
+  assert!(g.request(s(0,1,11,false,false,1000,650).with_visible_status(11),now));
+  g.presented(s(0,2,12,true,false,1000,650).with_visible_status(12));
+  assert!(g.request(s(0,2,13,true,false,1000,650).with_visible_status(13),now));
  }
  #[test]fn resize_and_reexposure_do_not_confuse_revisions(){
   let t=Instant::now();let mut g=Gate::default();g.presented(s(1,2,1,false,false,1000,650));

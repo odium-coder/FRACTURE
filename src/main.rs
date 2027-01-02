@@ -614,6 +614,49 @@ fn main() {
         }
     }
 
+    #[cfg(all(windows,feature="debian-whpx-live-menu-qa"))]
+    if args.first().is_some_and(|a|a==odium_fileguard::debian_live_menu_prompt::CLI){
+        if !odium_fileguard::debian_live_menu_prompt::exact_command(&args){eprintln!("Fixed private reviewed Live menu QA takes no arguments");std::process::exit(2)}
+        match win::run_fixed_debian_whpx_live_menu_qa(){
+            Ok(report)=>println!("Private one-reviewed-Live-Enter QA report (visual desktop confirmation required; file read not asserted): {}",report.display()),
+            Err(e)=>{eprintln!("{e}");std::process::exit(1)}
+        }
+        return;
+    }
+
+    #[cfg(all(windows,feature="debian-whpx-ingress-qa"))]
+    if args.first().is_some_and(|a|a==odium_fileguard::debian_whpx_ingress_qa::CLI){
+        if !odium_fileguard::debian_whpx_ingress_qa::exact_command(&args){eprintln!("Fixed private Debian QA takes no arguments");std::process::exit(2)}
+        match win::run_fixed_debian_whpx_ingress_qa(){
+            Ok(report)=>println!("Private fixed 1GiB Debian optical QA report (guest read not asserted): {}",report.display()),
+            Err(e)=>{eprintln!("{e}");std::process::exit(1)}
+        }
+        return;
+    }
+
+    #[cfg(all(windows,feature="qemu-windows-clean-qa"))]
+    if args.len()==1 && args[0]=="--fixed-whpx-bios-qa" {
+        if let Err(e)=win::run_fixed_whpx_bios_qa(){eprintln!("{e}");std::process::exit(1)}return;
+    }
+    #[cfg(all(windows,feature="qemu-windows-clean-qa"))]
+    if args.first().is_some_and(|a|a=="--qa-official-win10-optical-boot"||a=="--qa-official-win10-optical-boot-uefi"||a=="--qa-official-win10-optical-boot-uefi-confirm-reviewed-prompt") {
+        // Explicit private command. Reviewed media identity and absolute local
+        // ISO path only; no writable disk, no automated setup/acceptance.
+        let result=(||->std::io::Result<std::path::PathBuf>{
+            if args.len()!=3{return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput,"Expected exact Windows 10 media token and local ISO path"))}
+            let media=args[1].to_str().and_then(odium_fileguard::windows_guest_plan::MediaKey::from_backend_token).filter(|m|m.is_win10()).ok_or_else(||std::io::Error::new(std::io::ErrorKind::InvalidInput,"Reviewed Windows 10 token required"))?;
+            let firmware=if args[0]=="--qa-official-win10-optical-boot"{odium_fileguard::windows_optical_diag::Firmware::LegacyBios}else{odium_fileguard::windows_optical_diag::Firmware::Edk2Uefi};
+            let mode=if args[0]=="--qa-official-win10-optical-boot-uefi-confirm-reviewed-prompt"{odium_fileguard::windows_optical_prompt::Mode::OneReviewedCdPrompt}else{odium_fileguard::windows_optical_prompt::Mode::ObserveOnly};
+            if mode.enabled()&&media!=odium_fileguard::windows_guest_plan::MediaKey::RetailWin10RuX64{return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput,"Prompt confirmation is pinned to the observed Russian official Win10 ISO only"))}
+            win::run_official_whpx_iso_probe(std::path::Path::new(&args[2]),media,firmware,mode)
+        })();
+        match result{Ok(report)=>println!("Private optical diagnostic report (visual Setup confirmation required): {}",report.display()),Err(e)=>{eprintln!("{e}");std::process::exit(1)}}
+        return;
+    }
+    #[cfg(all(windows,feature="qemu-windows-clean-qa"))]
+    if args.len()==1 && args[0]=="--fixed-whpx-ingress-qa" {
+        if let Err(e)=win::run_fixed_whpx_ingress_qa(){eprintln!("{e}");std::process::exit(1)}return;
+    }
     #[cfg(all(windows,feature="desktop-qa"))]
     if args.len()==1 && args[0]=="--fixed-desktop-qa-selftest" {
         if let Err(e)=win::run_fixed_desktop_selftest(){eprintln!("{e}");std::process::exit(1)} return;

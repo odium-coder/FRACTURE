@@ -5,6 +5,7 @@ use std::{ffi::c_void,ptr::{null,null_mut},io::{self,Read},path::{Path,PathBuf},
 use windows_sys::Win32::{Networking::WinHttp::*,Storage::FileSystem::GetDiskFreeSpaceExW};
 use crate::platform::wide;
 use super::desktop_win;
+use odium_fileguard::desktop_verify::{self as dv,Check,Phase};
 struct Handle(*mut c_void);
 impl Handle {
  fn new(v:*mut c_void)->Result<Self,Fault>{if v.is_null(){Err(Fault::Network)}else{Ok(Self(v))}}
@@ -19,18 +20,24 @@ impl Read for Body<'_>{fn read(&mut self,b:&mut[u8])->io::Result<usize>{
  if n as usize>cap{return Err(io::Error::other("Invalid response length"))}Ok(n as usize)
 }}
 fn folder()->Result<PathBuf,Fault>{Ok(desktop_win::systems_root().map_err(|_|Fault::Local)?.join("desktop"))}
-pub(super) fn probe()->Local{
- let Ok(dir)=folder()else{return Local::Failed(Fault::Local)};
+fn verification_fault(e:&io::Error,fallback:Fault)->Fault{
+ match e.kind(){io::ErrorKind::Interrupted=>Fault::CheckCancelled,io::ErrorKind::TimedOut=>Fault::CheckTimeout,_=>fallback}
+}
+pub(super) fn probe(cancel:&AtomicBool,notify:impl FnMut(dv::Progress))->Local{
+ let mut check=Check::new(cancel,notify);let Ok(dir)=folder()else{return Local::Failed(Fault::Local)};
  let path=dir.join(d::ISO);
- // A missing ancestor or file is ordinary absence. Reparse and access errors
- // are not evidence of absence and may never trigger replacement.
  match std::fs::symlink_metadata(&path){
   Err(e) if e.kind()==io::ErrorKind::NotFound=>return Local::Missing,
   Err(_)=>return Local::Failed(Fault::Local),_=>{}
  }
+ let Ok(_dir)=paths::guard_directory(&dir)else{return Local::Failed(Fault::Locked)};
  let Ok(file)=paths::open_local_file(&path)else{return Local::Failed(Fault::Locked)};
- if file.metadata().map_or(true,|m|m.len()!=TOTAL)||d::verify_iso(&file).is_err(){return Local::Failed(Fault::Existing)}
- drop(file);Local::Image(desktop_win::readiness())
+ if file.metadata().map_or(true,|m|m.len()!=TOTAL){return Local::Failed(Fault::Existing)}
+ if let Err(e)=check.sha512(&file,TOTAL,d::ISO_SHA512,Phase::Image){return Local::Failed(verification_fault(&e,Fault::Existing))}
+ let Some(root)=dir.parent()else{return Local::Failed(Fault::Local)};
+ match desktop_win::rt::readiness_after_image(root,&mut check){
+  Ok(r)=>Local::Image(r),Err(e)=>Local::Failed(verification_fault(&e,Fault::Local))
+ }
 }
 fn create_folder(dir:&Path)->Result<paths::DirectoryGuard,Fault>{
  let root=desktop_win::systems_root().map_err(|_|Fault::Local)?;
@@ -70,9 +77,9 @@ fn request(cancel:&AtomicBool,mut run:impl FnMut(Body<'_>)->Result<(),Fault>)->R
  p::response(status,h.trim_end_matches('\0'),TOTAL)?;
  run(Body{req:&req,deadline:Instant::now()+Duration::from_secs(6*3600)})
 }
-pub(super) fn download(cancel:&AtomicBool,mut progress:impl FnMut(Progress),mut verifying:impl FnMut(),mut committed:impl FnMut())->Local{
- let outcome=(||->Result<(),Fault>{
-  let dir=folder()?;let _guard=create_folder(&dir)?;
+pub(super) fn download(cancel:&AtomicBool,mut progress:impl FnMut(Progress),mut verifying:impl FnMut(),mut committed:impl FnMut(),mut check_progress:impl FnMut(dv::Progress))->Local{
+ let outcome=(||->Result<d::Readiness,Fault>{
+  let dir=folder()?;drop(create_folder(&dir)?);
   match std::fs::symlink_metadata(dir.join(d::ISO)){
    Ok(_)=>return Err(Fault::Existing),Err(e) if e.kind()==io::ErrorKind::NotFound=>{},Err(_)=>return Err(Fault::Local)
   }
@@ -89,10 +96,15 @@ pub(super) fn download(cancel:&AtomicBool,mut progress:impl FnMut(Progress),mut 
    if sent!=TOTAL{progress(Progress::new(TOTAL,start.elapsed()))}
    verifying();
    if cancel.load(Ordering::Acquire){return Err(Fault::Cancelled)}
-   stage.commit(cancel).map_err(|_|Fault::Integrity)
+   stage.commit_with_progress(cancel,&mut check_progress).map_err(|e|verification_fault(&e,Fault::Integrity))
   })();
-  if result.is_err(){stage.cleanup().map_err(|_|Fault::Cleanup)?;return if cancel.load(Ordering::Acquire){Err(Fault::Cancelled)}else{result}}
-  Ok(())
+  if let Err(e)=result{stage.cleanup().map_err(|_|Fault::Cleanup)?;return Err(if cancel.load(Ordering::Acquire){Fault::Cancelled}else{e})}
+  // The exact published image still has its verified, exclusive handle.
+  // The callback marks the mutation phase complete; the remaining work only
+  // reads QEMU/CD evidence. No additional 3.85GB ISO digest is required here.
+  committed();let Some(root)=dir.parent()else{return Err(Fault::Local)};
+  let mut check=Check::new(cancel,check_progress);
+  desktop_win::rt::readiness_after_image(root,&mut check).map_err(|e|verification_fault(&e,Fault::Local))
  })();
- match outcome {Ok(())=>{committed();Local::Image(desktop_win::readiness())},Err(e)=>Local::Failed(e)}
+ match outcome {Ok(r)=>Local::Image(r),Err(e)=>Local::Failed(e)}
 }

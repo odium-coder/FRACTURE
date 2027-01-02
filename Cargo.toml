@@ -1,6 +1,6 @@
 [package]
 name = "odium-fileguard"
-version = "0.6.5-preview.2"
+version = "0.6.6-preview"
 edition = "2024"
 rust-version = "1.85"
 description = "Local Windows file triage and isolation readiness"
@@ -8,10 +8,10 @@ license = "MIT"
 default-run = "odium-fileguard"
 
 [features]
-desktop-qa = [] # developer-only pinned BIOS smoke, not distributed
-managed-update-native = [] # do not enable in public builds until native transaction QA passes
-managed-update-qa = ["managed-update-native"] # private fixed local signed .1 -> .2 fixture; never distribute
-windows-guest-admin = [] # developer-only licensed clean Hyper-V controller; no native QA yet
+managed-update-native = [] # Public signed update verification only.
+
+[lints.rust]
+unexpected_cfgs = { level = "allow" } # Historical dormant cfg branches, unavailable in this public source package.
 
 [dependencies]
 fracture-fixed-guest-runtime = { path="guest_runtime" }
@@ -60,3 +60,9 @@ windows-sys = { version = "0.59", features = [
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+
+# Developer GUI/native fixtures must not spend minutes hashing a 3.85 GB ISO
+# merely because a debugging build uses unoptimized RustCrypto compression.
+# Release retains its existing optimization profile; verification is identical.
+[profile.dev.package.sha2]
+opt-level = 3
